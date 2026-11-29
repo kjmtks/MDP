@@ -87,6 +87,7 @@ import { splitMarkdownToBlocks } from '../../features/slide/parser/slideParser';
 import type { MotionSpec } from '../../features/slide/parser/SlideContext';
 import { useDeckIndexBuilder } from '../../features/search/useDeckIndexBuilder';
 import { prewarmSvgs, invalidateSvg } from '../../features/slide/inlineSvg';
+import { fontsReadyWithin, settleImages, imageLabel, type PrintReport } from '../../features/remote/capture/captureReady';
 import type { ManipRuntime } from '../../features/slide/components/ManipulationLayer';
 import { storeLibraryImage, inlineLibraryImage, updateRegistry, deleteLibraryFile, rebaseLibraryValue } from '../../features/images/imageLibraryStore';
 import { useBookmarks } from './hooks/useBookmarks';
@@ -1696,107 +1697,149 @@ export default function EditorPage() {
     if (remoteActive) void prewarmSvgs(slides.map((s) => (s as { html?: string }).html || ''), basePath);
   }, [remoteActive, slides, basePath]);
 
-  const handlePrint = useCallback(async (to?: unknown) => {
+  // A PDF being prepared (the waits before the save dialog, or an MCP print): a second
+  // press of the menu meanwhile is ignored, an MCP print waits for it. Two at once
+  // shared the print styles and the window title (the second took the first's
+  // temporary title for the original one, and the title stayed changed).
+  const printingRef = useRef(false);
+  const handlePrint = useCallback(async (to?: unknown): Promise<PrintReport> => {
     // `to` (MCP export_pdf): a workspace path to print into, without the dialog. A
     // click handler passes its event here — anything but a string means the dialog.
     const target = typeof to === 'string' ? to : '';
-    const originalTitle = document.title;
-    let baseName = 'MDP_Presentation';
-    const deckTitle = (globalContext.meta?.title || '').trim();
-    if (appSettings.pdfNameSource === 'title' && deckTitle) {
-      // Use the deck's @title as the default PDF name (per the General setting).
-      baseName = deckTitle;
-    } else if (currentFileName) {
-      baseName = currentFileName.split('/').pop() || 'MDP_Presentation';
-      baseName = baseName.replace(/\.slide\.md$/i, '').replace(/\.md$/i, '');
+    if (printingRef.current) {
+      if (!target) {
+        notify('The PDF is still being prepared — the save dialog opens in a moment.', { severity: 'info', title: 'PDF' });
+        return { missingImages: [], loadingImages: [] };
+      }
+      const t0 = Date.now();
+      while (printingRef.current && Date.now() - t0 < 60000) await new Promise((r) => setTimeout(r, 200));
     }
-    const safeTitle = baseName.replace(/[\\/:*?"<>|\n\r\t]/g, '_').trim() || 'MDP_Presentation';
-    document.title = safeTitle;
-
-    // Warm the inline-SVG cache so drawio on never-previewed slides is ready
-    // before the print container captures (no missing/late diagrams).
-    try { await prewarmSvgs(slides.map((s) => (s as { html?: string }).html || ''), basePath); } catch { /* ignore */ }
-
-    // Defensive: clear any print styles a previous (interrupted) print may have
-    // left behind, so the off-screen print container can never get stuck visible.
-    document.getElementById('preload-print-style')?.remove();
-    document.getElementById('dynamic-print-size')?.remove();
-
-    const preloadStyle = document.createElement('style');
-    preloadStyle.id = 'preload-print-style';
-    preloadStyle.innerHTML = `
-      @media screen {
-        .print-container {
-          display: block !important;
-          position: absolute !important;
-          top: 0; left: 0;
-          width: 100vw !important;
-          height: 100vh !important;
-          opacity: 0.01 !important;
-          z-index: -9999 !important;
-          pointer-events: none !important;
-          overflow: hidden !important;
-        }
-      }
-    `;
-    document.head.appendChild(preloadStyle);
-
-    await document.fonts.ready;
-
-    const printImages = Array.from(document.querySelectorAll('.print-container img')) as HTMLImageElement[];
-    await Promise.all(printImages.map(img => {
-      if (img.complete && img.naturalHeight !== 0) return Promise.resolve();
-      return new Promise(resolve => {
-        img.addEventListener('load', resolve, { once: true });
-        img.addEventListener('error', resolve, { once: true });
-      });
-    }));
-
-    await new Promise(resolve => setTimeout(resolve, 800));
-
-    // The paper size is PrintContainer's @page alone (the slide's box). A `size`
-    // here would win with !important, and the slides would run across the pages.
-    const dynamicPrintStyle = document.createElement('style');
-    dynamicPrintStyle.id = 'dynamic-print-size';
-    dynamicPrintStyle.innerHTML = `
-      @media print {
-        @page {
-          margin: 0 !important;
-        }
-        * {
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .print-container {
-          opacity: 1 !important;
-          display: block !important;
-          visibility: visible !important;
-        }
-      }
-    `;
-    document.head.appendChild(dynamicPrintStyle);
-
+    printingRef.current = true;
+    const originalTitle = document.title;
+    let preloadStyle: HTMLStyleElement | null = null;
+    let dynamicPrintStyle: HTMLStyleElement | null = null;
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       document.title = originalTitle;
-      document.getElementById('dynamic-print-size')?.remove();
-      document.getElementById('preload-print-style')?.remove();
+      dynamicPrintStyle?.remove();
+      preloadStyle?.remove();
+      printingRef.current = false;
     };
+    let handedOver = false;
     try {
-      if (target) {
-        await apiClient.exportPdfTo(target);
-      } else if (isElectron()) {
-        await apiClient.exportPdf(safeTitle);
-      } else {
-        window.print();
+      let baseName = 'MDP_Presentation';
+      const deckTitle = (globalContext.meta?.title || '').trim();
+      if (appSettings.pdfNameSource === 'title' && deckTitle) {
+        // Use the deck's @title as the default PDF name (per the General setting).
+        baseName = deckTitle;
+      } else if (currentFileName) {
+        baseName = currentFileName.split('/').pop() || 'MDP_Presentation';
+        baseName = baseName.replace(/\.slide\.md$/i, '').replace(/\.md$/i, '');
       }
-    } finally {
-      // The MCP print is finished when the file is written.
-      if (target) cleanup();
-      // Always restore — even if export throws — so the off-screen print
-      // container never stays mounted (a stuck giant blank area).
-      setTimeout(cleanup, 1500);
-      // Hard safety net in case the timer is ever lost.
-      setTimeout(cleanup, 8000);
+      const safeTitle = baseName.replace(/[\\/:*?"<>|\n\r\t]/g, '_').trim() || 'MDP_Presentation';
+      document.title = safeTitle;
+
+      // Warm the inline-SVG cache so drawio on never-previewed slides is ready
+      // before the print container captures (no missing/late diagrams). Bounded: a
+      // file that never arrives (an SSH link gone quiet) must not stop the PDF.
+      try {
+        await Promise.race([
+          prewarmSvgs(slides.map((s) => (s as { html?: string }).html || ''), basePath),
+          new Promise((resolve) => setTimeout(resolve, 10000)),
+        ]);
+      } catch { /* ignore */ }
+
+      // Defensive: clear any print styles a previous (interrupted) print may have
+      // left behind, so the off-screen print container can never get stuck visible.
+      document.getElementById('preload-print-style')?.remove();
+      document.getElementById('dynamic-print-size')?.remove();
+
+      preloadStyle = document.createElement('style');
+      preloadStyle.id = 'preload-print-style';
+      preloadStyle.innerHTML = `
+        @media screen {
+          .print-container {
+            display: block !important;
+            position: absolute !important;
+            top: 0; left: 0;
+            width: 100vw !important;
+            height: 100vh !important;
+            opacity: 0.01 !important;
+            z-index: -9999 !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+          }
+        }
+      `;
+      document.head.appendChild(preloadStyle);
+
+      // Fonts and pictures, each for a bounded time. A picture that FAILED is settled
+      // too (settleImages): waiting for its long-past `error` event is what kept a deck
+      // with an unresolved raw-HTML <img> from ever reaching the save dialog.
+      const fontsReady = await fontsReadyWithin(document, 10000);
+      const { broken, pending } = await settleImages(
+        Array.from(document.querySelectorAll('.print-container img')) as HTMLImageElement[], 20000);
+      const report: PrintReport = {
+        missingImages: [...new Set(broken.map(imageLabel))],
+        loadingImages: [...new Set(pending.map(imageLabel))],
+        ...(fontsReady ? {} : { fontsPending: true }),
+      };
+
+      await new Promise(resolve => setTimeout(resolve, 800));
+
+      // The paper size is PrintContainer's @page alone (the slide's box). A `size`
+      // here would win with !important, and the slides would run across the pages.
+      dynamicPrintStyle = document.createElement('style');
+      dynamicPrintStyle.id = 'dynamic-print-size';
+      dynamicPrintStyle.innerHTML = `
+        @media print {
+          @page {
+            margin: 0 !important;
+          }
+          * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .print-container {
+            opacity: 1 !important;
+            display: block !important;
+            visibility: visible !important;
+          }
+        }
+      `;
+      document.head.appendChild(dynamicPrintStyle);
+
+      handedOver = true;
+      try {
+        if (target) {
+          await apiClient.exportPdfTo(target);
+        } else if (isElectron()) {
+          await apiClient.exportPdf(safeTitle);
+        } else {
+          window.print();
+        }
+      } finally {
+        // The MCP print is finished when the file is written.
+        if (target) cleanup();
+        // Always restore — even if export throws — so the off-screen print
+        // container never stays mounted (a stuck giant blank area).
+        setTimeout(cleanup, 1500);
+        // Hard safety net in case the timer is ever lost.
+        setTimeout(cleanup, 8000);
+      }
+      // The menu's PDF: say which pictures it lacks (MCP gets them in its answer).
+      if (!target && (report.missingImages.length || report.loadingImages.length)) {
+        const parts: string[] = [];
+        if (report.missingImages.length) parts.push(`These pictures could not be loaded and are blank in the PDF: ${report.missingImages.join(', ')}.`);
+        if (report.loadingImages.length) parts.push(`These were still loading and may be blank: ${report.loadingImages.join(', ')}.`);
+        reportError(parts.join(' '), { severity: 'warning', title: 'PDF' });
+      }
+      return report;
+    } catch (e) {
+      if (!handedOver) cleanup();
+      throw e;
     }
   }, [currentFileName, appSettings.pdfNameSource, globalContext, slides, basePath]);
 
@@ -2614,7 +2657,7 @@ export default function EditorPage() {
           </MenuItem>
         ))}
       </Menu>
-      <PrintContainer slides={slides} slideSize={slideSize} slideStyleVariables={slideStyleVariables} drawings={drawings} />
+      <PrintContainer slides={slides} slideSize={slideSize} slideStyleVariables={slideStyleVariables} drawings={drawings} basePath={basePath} />
 
       {isSlideshow && (
         <div ref={slideshowRef} className={`slideshow-overlay ${mode === 'laser' ? 'laser-mode' : ''}`}>

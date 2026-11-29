@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SlideView } from '../slide/components/SlideView';
 import { useSlideRasterizer } from '../remote/capture/useSlideRasterizer';
-import { waitForRenderReady } from '../remote/capture/captureReady';
+import { waitForRenderReady, type PrintReport } from '../remote/capture/captureReady';
 import { loadedModules, isModuleDisabled } from '../modules/moduleManager';
 import { loadedEffects } from '../effects/effectManager';
 import { buildSlideSpecPrompt, describeModulesByName, findModules, suggestModules, describeEffectsByName, suggestEffects } from '../ai/slideSpecPrompt';
@@ -93,7 +93,8 @@ export interface McpCtx {
   // export_pdf / export_pptx: the Export menu's PDF (printed into this workspace
   // path) and PowerPoint (saved there); the deck's answers — whether it has any,
   // whether they are hidden now, and the editor's own show/hide override.
-  exportPdf: (rel: string) => Promise<void>;
+  // Resolves with what the print could not wait for (missing pictures, late fonts).
+  exportPdf: (rel: string) => Promise<PrintReport>;
   exportPptx: (rel: string) => Promise<string | null>;
   // `deckHidden` = what the deck's own `@answers` says (the toggle aside).
   answers: { has: boolean; hidden: boolean; deckHidden: boolean; toggle: { deck: string; mode: 'show' | 'hide' } | null };
@@ -679,6 +680,7 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
       const before = answersState();
       let switched = false;
       let printed: { answers: string } | null = null;
+      let report: PrintReport | null = null;
       try {
         if (want && start.answers.has && (want === 'hide') !== start.answers.hidden) {
           const old = start.slides;
@@ -692,7 +694,7 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
           await new Promise((r) => setTimeout(r, 500));
         }
         const cc = ctxRef.current;
-        await cc.exportPdf(output);
+        report = await cc.exportPdf(output);
         printed = { answers: cc.answers.has ? (cc.answers.hidden ? 'hidden (a handout: each answer a blank of its size)' : 'shown') : 'the deck has no @answer' };
       } finally {
         if (switched) ctxRef.current.setAnswersToggle(prev);
@@ -705,10 +707,17 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
         after = answersState();
       }
       const restored = after.hidden === before.hidden && after.source === before.source;
+      const warnings: string[] = [];
+      if (!restored) warnings.push(`The editor's answers toggle is not as it was before the print (${before.hidden ? 'hidden' : 'shown'}) — set_answers puts it right.`);
+      if (report?.missingImages.length) warnings.push(`${report.missingImages.length} picture(s) could not be loaded and are BLANK in the PDF: ${report.missingImages.join(', ')} — check each path (a raw-HTML <img src> is relative to the deck's folder), then export again.`);
+      if (report?.loadingImages.length) warnings.push(`Still loading when the PDF was printed (may be blank): ${report.loadingImages.join(', ')}.`);
+      if (report?.fontsPending) warnings.push('The fonts had not finished loading after 10 s — look at the text with inspect_pdf.');
       return {
         saved: output, deck: d.path, ...printed,
+        ...(report?.missingImages.length ? { missingImages: report.missingImages } : {}),
+        ...(report?.loadingImages.length ? { loadingImages: report.loadingImages } : {}),
         ...(before.has ? { answersAfter: { ...after, restored } } : {}),
-        ...(restored ? {} : { warning: `The editor's answers toggle is not as it was before the print (${before.hidden ? 'hidden' : 'shown'}) — set_answers puts it right.` }),
+        ...(warnings.length ? { warning: warnings.join(' ') } : {}),
       };
     };
 
