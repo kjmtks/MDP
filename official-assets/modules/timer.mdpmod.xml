@@ -26,12 +26,13 @@ Example: <!-- @timer minutes: 5, size: lg, label: Break, autostart: true -->
 
 Commands from the @script (give the directive `tag: NAME`, then fire `cmd:NAME`):
   start | pause (= stop) | toggle | reset | set 90 (or set 1:30 — a new starting time).
-  [[emit-wait: cmd:NAME start timeout=70s | 考える時間]] starts it and PAUSES the narration
+  [[emit-wait: cmd:NAME start timeout=70s | 演習 1（1 分）]] starts it and PAUSES the narration
   until it reaches 0:00 (the other commands reply at once). The presenter view shows the
-  markers as clickable chips.
+  markers as clickable chips. Label a chip by what the time is for (演習 1（1 分）), not with
+  考える時間 (a literal translation of "think time").
 
-<!-- @timer tag: think, minutes: 1, size: lg -->
-<!-- @script: 一分間考えてみてください。[[emit-wait: cmd:think start timeout=70s | 1分]] では答えです。 -->
+<!-- @timer tag: ex1, minutes: 1, size: lg -->
+<!-- @script: 1 分ほど考えてみてください．[[emit-wait: cmd:ex1 start timeout=70s | 演習 1（1 分）]]では，解答です． -->
 ]]></aiSpec>
   <interactive>true</interactive>
 
