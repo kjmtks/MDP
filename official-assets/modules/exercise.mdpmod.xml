@@ -4,14 +4,15 @@
   <description>A question to think about with its timer and its answer: the question, a countdown timer beside it (left out of the PDF), and the answer revealed on the next build step and left blank in the handout. Body = the question, then the answer after `<!-- @ -->`.</description>
   <tags>callout, interactive</tags>
   <aiSpec><![CDATA[
-An EXERCISE / think-time question in ONE block: the question, a countdown TIMER
-beside it, and the ANSWER that appears on the next build step. It replaces the
+An EXERCISE (a question the audience works on during a timed pause) in ONE block:
+the question, a countdown TIMER beside it, and the ANSWER that appears on the next
+build step. It replaces the
 hand-built nest @pdfhide + @timer + @build + @answer (+ @multicolumn for the side
 layout) and its stack of @end lines.
   • The timer is left out of the PDF (like @pdfhide) and answers `cmd:TAG`
     (start | pause | toggle | reset | set 90 — `start` replies at 0:00), exactly as
     a @timer with that tag: the script writes
-    [[emit-wait: cmd:TAG start timeout=70s | 1分 考える時間]] (timeout = the timer's
+    [[emit-wait: cmd:TAG start timeout=70s | 問 1（1 分）]] (timeout = the timer's
     seconds + 10) and then [[step]] to show the answer.
   • The answer is an @answer block: in the handout (@answers hide / the editor's
     toggle) it is blank at its own size, so the students have room to write.
@@ -27,10 +28,13 @@ Parameters:
   • tag (text) — the name the script commands (cmd:TAG) and points at (#TAG-q…).
   • minutes (number, default 1), seconds (number, default 0) — the timer; 0 and 0
     = no timer (a question answered by a show of hands).
-  • label (text, default '') — the timer's caption, e.g. 考える時間.
+  • label (text, default '' = none) — a caption before the time. Usually leave it
+    empty: the question's lead already says what the time is for. Do not write
+    考える時間 (a literal translation of "think time", not a label of Japanese lectures).
   • size (select: sm | md | lg | xl, default md) — the timer's size.
-  • title (text, default '') — a bold lead before the question, e.g. 考えてみよう.
-  • answertitle (text, default '') — a bold lead before the answer, e.g. 答え.
+  • title (text, default '') — a bold lead before the question, e.g. 問, 問 1, 演習 2
+    (the labels of Japanese textbooks and lecture slides).
+  • answertitle (text, default '') — a bold lead before the answer, e.g. 解答.
   • step (number, default 1) — the build step the answer appears at (0 = shown at
     once; with builds before it on the slide, the next free step).
   • layout (select: side | stack, default side) — the timer to the right of the
@@ -39,21 +43,21 @@ Parameters:
     handout: a blank of its size, nothing, or printed.
 
 Example:
-<!-- @exercise tag: t3, minutes: 1, label: 考える時間, title: 考えてみよう, answertitle: 答え -->
+<!-- @exercise tag: t3, minutes: 1, title: 問, answertitle: 解答 -->
 \(n=5\)，\(\hat\sigma=4\) のとき，標本平均の標準誤差はいくつか．
 <!-- @ -->
 \(4/\sqrt5\approx1.79\)．\(\hat\sigma\) を \(\sqrt n\) で割る．
 <!-- @end -->
-with the script: …[[emit-wait: cmd:t3 start timeout=70s | 1分 考える時間]]それでは，答えです．[[step]]…
+with the script: …1 分ほどで求めてください．[[emit-wait: cmd:t3 start timeout=70s | 問（1 分）]]それでは，解答です．[[step]]…
 ]]></aiSpec>
   <parameters>
     <param name="tag" type="text" default="" label="Tag" desc="The name the script commands (cmd:TAG start) and points at (#TAG-q, #TAG-a)." />
     <param name="minutes" type="number" default="1" min="0" max="120" step="1" integer="true" label="Minutes" desc="The timer's minutes (0 and 0 seconds = no timer)." />
     <param name="seconds" type="number" default="0" min="0" max="59" step="1" integer="true" label="Seconds" desc="Extra seconds of the timer." />
-    <param name="label" type="text" default="" label="Timer caption" desc="Printed before the time, e.g. 考える時間." />
+    <param name="label" type="text" default="" label="Timer caption" desc="Printed before the time. Usually empty (not 考える時間)." />
     <param name="size" type="select" default="md" label="Timer size" options="sm:Small,md:Medium,lg:Large,xl:Extra large" desc="Size of the timer." />
-    <param name="title" type="text" default="" label="Question lead" desc="A bold lead before the question, e.g. 考えてみよう." />
-    <param name="answertitle" type="text" default="" label="Answer lead" desc="A bold lead before the answer, e.g. 答え." />
+    <param name="title" type="text" default="" label="Question lead" desc="A bold lead before the question, e.g. 問 or 演習 1." />
+    <param name="answertitle" type="text" default="" label="Answer lead" desc="A bold lead before the answer, e.g. 解答." />
     <param name="step" type="number" default="1" min="0" max="50" step="1" integer="true" label="Answer step" desc="The build step the answer appears at (0 = shown at once)." />
     <param name="layout" type="select" default="side" label="Timer place" options="side:Beside the question,stack:Under the question" desc="Where the timer goes." />
     <param name="handout" type="select" default="blank" label="Answer in the handout" options="blank:A blank of its size,gone:Nothing,show:Printed" desc="What the handout shows where the answer is." />
@@ -62,12 +66,12 @@ with the script: …[[emit-wait: cmd:t3 start timeout=70s | 1分 考える時間
     <snippet>
       <category>Education</category>
       <label>Exercise (question + timer + answer)</label>
-      <text><![CDATA[<!-- @exercise tag: t1, minutes: 1, label: 考える時間, title: 考えてみよう, answertitle: 答え -->
-問い
+      <text><![CDATA[<!-- @exercise tag: t1, minutes: 1, title: 問, answertitle: 解答 -->
+問題文
 <!-- @ -->
-答え
+解答
 <!-- @end -->]]></text>
-      <description>The script: [[emit-wait: cmd:t1 start timeout=70s | 1分 考える時間]] … [[step]] shows the answer.</description>
+      <description>The script: [[emit-wait: cmd:t1 start timeout=70s | 問 1（1 分）]] … [[step]] shows the answer.</description>
     </snippet>
   </snippets>
   <render><![CDATA[
