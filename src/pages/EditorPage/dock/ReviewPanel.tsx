@@ -12,11 +12,12 @@ import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { setReviewPinsShown, useReviewPins } from '../../../features/review/reviewPinsStore';
 import { usePreview } from './DockContext';
 import { splitMarkdownToBlocks } from '../../../features/slide/parser/slideParser';
-import { countItems, deckChanges, lineDiff, loopCommand, readinessChecks, type ClaudeReviewKit, type LocatedItem, type ReadinessFix, type ReviewDecision, type SlideChange, type SlideFact } from '../../../features/review/reviewModel';
+import { countItems, deckChanges, lineDiff, loopCommand, readinessChecks, type ClaudeReviewKit, type LocatedItem, type ReadinessCheck, type ReadinessFix, type ReadinessInput, type ReviewDecision, type SlideChange, type SlideFact } from '../../../features/review/reviewModel';
 import { apiClient } from '../../../api/apiClient';
-import { REVIEW_SHOW_EVENT } from '../../../features/review/useDeckReview';
+import { REVIEW_SHOW_EVENT, SNAPSHOT_ELSEWHERE } from '../../../features/review/useDeckReview';
 import { REVIEW_COLORS, itemColor, slideLabel } from '../../../features/review/reviewPlace';
 import { RichText } from '../../../features/review/RichText';
+import { N_, t, tc, tRich, translate, useLang, type Lang } from '../../../i18n';
 
 const TAB_KEY = 'mdp.review.tab';
 const blocksOf = (text: string) => splitMarkdownToBlocks(text).map((b) => b.rawContent);
@@ -24,18 +25,22 @@ const muted: React.CSSProperties = { color: 'var(--app-text-muted)', fontSize: 1
 // The person's judgment of an AI's finding (reviewModel applyDecision): the reviser and
 // the next reviewer follow it.
 const DECISION_BUTTONS: [ReviewDecision, string, string][] = [
-  ['fix', 'Fix', 'Fix it: the reviser does it first, right after your own comments'],
-  ['later', 'Later', 'Not now: it stays open, and the reviser leaves it alone'],
-  ['skip', "Won't fix", 'Will not fix: it is closed, and the reviewer does not raise this kind again — say why'],
+  ['fix', N_('Fix'), N_('Fix it: the reviser does it first, right after your own comments')],
+  ['later', N_('Later'), N_('Not now: it stays open, and the reviser leaves it alone')],
+  ['skip', N_("Won't fix"), N_('Will not fix: it is closed, and the reviewer does not raise this kind again — say why')],
 ];
-const DECISION_LABEL: Record<ReviewDecision, string> = { fix: 'you: fix', later: 'later', skip: "won't fix" };
-const ASPECT: Record<string, string> = { clarity: 'clarity', uptake: 'uptake', accuracy: 'accuracy', effect: 'effect', flow: 'flow', style: 'style', other: 'other' };
+const DECISION_LABEL: Record<ReviewDecision, string> = { fix: N_('you: fix'), later: N_('later'), skip: N_("won't fix") };
+// the aspects shown on a card (their words are marked in reviewPlace REVIEW_WORDS)
+const ASPECTS = new Set(['clarity', 'uptake', 'accuracy', 'effect', 'flow', 'style', 'other']);
+// a changed slide's state in the Changes tab
+const CHANGE_STATUS: Record<string, string> = { changed: N_('changed'), added: N_('added'), removed: N_('removed') };
 
 /** The Review panel: the previewed deck's findings (the person's comments, an AI
  *  reviewer's, the AI's questions) by slide, and what changed since a snapshot, with a
  *  slide put back. (Its Flow tab gave way to the Story panel on 2026-12-17.) `focusId`
  *  = the item whose pin was clicked on the preview. */
 export const ReviewSection: React.FC<{ focusId: string | null }> = ({ focusId }) => {
+  useLang();
   const p = usePreview();
   const r = p.review;
   const [tab, setTab] = useState<'findings' | 'changes'>(() => {
@@ -50,14 +55,14 @@ export const ReviewSection: React.FC<{ focusId: string | null }> = ({ focusId })
   }
 
   if (!r) {
-    return <div style={{ padding: 14, ...muted }}>Preview a deck (<code>*.slide.md</code>) to see its review: your comments, an AI reviewer&apos;s findings, what changed since a snapshot.</div>;
+    return <div style={{ padding: 14, ...muted }}>{tRich('Preview a deck (<0>*.slide.md</0>) to see its review: your comments, an AI reviewer\'s findings, what changed since a snapshot.', { 0: <code /> })}</div>;
   }
   const open = r.items.filter((x) => x.status === 'open').length;
   return (
     <div className="mdp-review-panel" style={{ height: '100%', display: 'flex', flexDirection: 'column', color: 'var(--app-text)', background: 'var(--app-bg-panel)' }}>
       <Tabs value={tab} onChange={(_, v) => pickTab(v)} variant="fullWidth" sx={{ minHeight: 34, borderBottom: '1px solid var(--app-border)', '& .MuiTab-root': { minHeight: 34, minWidth: 0, px: 1, py: 0.5, textTransform: 'none', fontSize: 13, whiteSpace: 'nowrap' } }}>
-        <Tab value="findings" label={`Findings${open ? ` (${open})` : ''}`} />
-        <Tab value="changes" label="Changes" />
+        <Tab value="findings" label={open ? t('Findings ({n})', { n: open }) : t('Findings')} />
+        <Tab value="changes" label={t('Changes')} />
       </Tabs>
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         {tab === 'findings' && <FindingsTab focusId={focusId} />}
@@ -70,13 +75,64 @@ export const ReviewSection: React.FC<{ focusId: string | null }> = ({ focusId })
 // ---- an AI review: what it needs, the command for Claude Code ---------------------------------
 
 const AI_BOX_KEY = 'mdp.review.aiBox';
-const FIX_LABEL: Record<ReadinessFix, string> = { loop: 'the loop does it', 'loop + you': 'the loop drafts it, you confirm', you: 'you', optional: 'optional' };
+const FIX_LABEL: Record<ReadinessFix, string> = { loop: N_('the loop does it'), 'loop + you': N_('the loop drafts it, you confirm'), you: N_('you'), optional: N_('optional') };
+// the readiness checks' names as shown (reviewModel readinessChecks gives them in English)
+const CHECK_NAME: Record<string, string> = {
+  audience: N_('audience'), skills: N_('skills'), flow: N_('flow'), 'slide ids': N_('slide ids'),
+  snapshot: N_('snapshot'), 'Claude Code kit': N_('Claude Code kit'),
+};
+
+/** A readiness check's note in the UI's language. reviewModel words it in English — the words of the
+ *  MCP tool review_readiness, kept equal to app/review.cjs — so it is worded again here, from the
+ *  same input (KEEP IN STEP with readinessChecks). */
+function readinessNote(lang: Lang, c: ReadinessCheck, inp: ReadinessInput): string {
+  if (lang === 'en') return c.note;
+  const sep = tc('list separator', ', ');
+  const personas = inp.personas || [];
+  const f = inp.flow;
+  switch (c.item) {
+    case 'audience':
+      return personas.length
+        ? t('{n} persona(s) from {dir}: {names}', { n: personas.length, dir: personas[0].configDir, names: personas.map((x) => (x.primary ? t('{name} (primary)', { name: x.name }) : x.name)).join(sep) })
+        : t('No persona for this folder: the loop drafts one from the course\'s skill and decks, and the person confirms it (write_audience).');
+    case 'skills':
+      return c.ok ? c.note : t('No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.');
+    case 'flow': {
+      if (!f) return t('No flow file: the loop has the reviser write one from the deck first (write_flow).');
+      if (c.ok) return t('{n} step(s), clean', { n: f.steps });
+      const problems = [
+        f.missing.length ? t('{n} id(s) no slide has', { n: f.missing.length }) : '',
+        f.unnamed.length ? t('{n} slide(s) no step names', { n: f.unnamed.length }) : '',
+        f.noId.length ? t('{n} slide(s) without @id', { n: f.noId.length }) : '',
+        f.noSlides.length ? t('step(s) {steps} name no slide', { steps: f.noSlides.join(sep) }) : '',
+        f.noQuestion.length ? t('step(s) {steps} without the students\' question', { steps: f.noQuestion.join(sep) }) : '',
+      ].filter(Boolean);
+      return t('{n} step(s): {problems}', { n: f.steps, problems: problems.join(tc('list separator', '; ')) || t('no step') });
+    }
+    case 'slide ids': {
+      const noId = (inp.facts || []).filter((x) => !x.cover && !x.hidden && !x.id).length;
+      return noId
+        ? t('{n} content slide(s) without an invisible <!-- @id … --> (the flow names slides by it): the reviser adds them with the flow.', { n: noId })
+        : t('every content slide has an @id');
+    }
+    case 'snapshot':
+      return inp.lastSnapshot ? t('last: "{label}" ({at})', { label: inp.lastSnapshot.label, at: inp.lastSnapshot.at }) : t('None yet: the loop takes one before it starts.');
+    case 'Claude Code kit':
+      if (!inp.kit) return c.note;
+      return c.ok ? t('the reviewer, the reviser and the loop skill are installed in {home}', { home: inp.kit.home })
+        : inp.kit.state === 'missing' ? t('Not installed in {home}: install it from MDP\'s Review panel (AI review → Install).', { home: inp.kit.home })
+          : t('Different from this MDP\'s in {home}: install it from MDP\'s Review panel (AI review → Install).', { home: inp.kit.home });
+    default:
+      return c.note;
+  }
+}
 
 /** Is the deck ready for an AI review (the reviewer / reviser subagents in Claude Code)?
  *  The same checks as the MCP tool review_readiness, the command to paste, and the
  *  Claude Code kit installed from here (desktop). Open when something waits for the
  *  person, unless they closed it. */
 const AiReviewBox: React.FC = () => {
+  const lang = useLang();
   const p = usePreview();
   const r = p.review!;
   const [kit, setKit] = useState<ClaudeReviewKit | null>(null);
@@ -90,16 +146,18 @@ const AiReviewBox: React.FC = () => {
     window.addEventListener('focus', get);
     return () => { live = false; window.removeEventListener('focus', get); };
   }, []);
-  const last = r.file.snapshots[r.file.snapshots.length - 1];
-  const { checks, canStart } = useMemo(() => readinessChecks({
+  // the newest snapshot THIS computer has (one taken on another computer cannot be compared here)
+  const last = useMemo(() => [...r.file.snapshots].reverse().find((s) => !r.snapshotsHere || r.snapshotsHere[s.id] !== false), [r.file.snapshots, r.snapshotsHere]);
+  const input = useMemo<ReadinessInput>(() => ({
     personas: r.audience, skills: [...r.skills, ...r.paradigms], flow: r.flow ? r.flow.check : null, facts: r.facts, lastSnapshot: last ? { label: last.label, at: last.at } : null, kit,
   }), [r.audience, r.skills, r.paradigms, r.flow, r.facts, last, kit]);
+  const { checks, canStart } = useMemo(() => readinessChecks(input), [input]);
   const todo = checks.filter((c) => !c.ok && c.fix !== 'optional');
   const open = pref ?? todo.length > 0;
   const command = loopCommand(r.deckPath);
   const toggle = () => { const v = !open; setPref(v); try { localStorage.setItem(AI_BOX_KEY, v ? '1' : '0'); } catch { /* not remembered */ } };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(command); setSaid('Copied — paste it into Claude Code'); }
+    try { await navigator.clipboard.writeText(command); setSaid(t('Copied — paste it into Claude Code')); }
     catch { setSaid(command); }
     window.setTimeout(() => setSaid(''), 4000);
   };
@@ -108,22 +166,22 @@ const AiReviewBox: React.FC = () => {
     try {
       const k = await apiClient.claudeReviewKit('install');
       setKit(k);
-      setSaid(k && k.backedUp && k.backedUp.length ? `Installed (your previous copy kept in ${k.home}/${k.backedUp[0].split(/[\\/]/).slice(0, 3).join('/')})` : 'Installed');
-    } catch (e) { setSaid(`Could not install: ${(e as Error)?.message || e}`); }
+      setSaid(k && k.backedUp && k.backedUp.length ? t('Installed (your previous copy kept in {home}/{folder})', { home: k.home, folder: k.backedUp[0].split(/[\\/]/).slice(0, 3).join('/') }) : t('Installed'));
+    } catch (e) { setSaid(t('Could not install: {error}', { error: (e as Error)?.message || e })); }
     setBusy(false);
   };
   return (
     <div className="mdp-ai-review" style={{ border: '1px solid var(--app-border)', borderRadius: 6, padding: '5px 8px', marginBottom: 8, background: 'var(--app-bg-elevated)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button type="button" onClick={toggle} className="mdp-ai-review-toggle" style={{ all: 'unset', cursor: 'pointer', fontSize: 12.5, fontWeight: 700 }}>
-          {open ? '▾' : '▸'} AI review
+          {open ? '▾ ' : '▸ '}{t('AI review')}
         </button>
         <span className="mdp-ai-review-state" style={{ fontSize: 11, padding: '0 6px', borderRadius: 8, color: '#fff', background: !canStart ? '#e53935' : todo.length ? '#fb8c00' : '#43a047' }}>
-          {!canStart ? 'needs you' : todo.length ? `${todo.length} left — the loop does ${todo.length > 1 ? 'them' : 'it'}` : 'ready'}
+          {!canStart ? t('needs you') : (todo.length ? todo.length > 1 ? t('{n} left — the loop does them', { n: todo.length }) : t('{n} left — the loop does it', { n: todo.length }) : t('ready'))}
         </span>
         <div style={{ flex: 1 }} />
-        <Tooltip title={`Copy "${command}" — paste it into Claude Code (a session with the MDP tools): a reviewer reads the deck as the students would, a reviser fixes, a few rounds, then a report`}>
-          <Button size="small" onClick={() => void copy()} className="mdp-ai-review-copy" sx={{ textTransform: 'none', minWidth: 0, py: 0 }}>Copy command</Button>
+        <Tooltip title={t('Copy "{command}" — paste it into Claude Code (a session with the MDP tools): a reviewer reads the deck as the students would, a reviser fixes, a few rounds, then a report', { command })}>
+          <Button size="small" onClick={() => void copy()} className="mdp-ai-review-copy" sx={{ textTransform: 'none', minWidth: 0, py: 0 }}>{t('Copy command')}</Button>
         </Tooltip>
       </div>
       {said && <div style={{ fontSize: 11.5, marginTop: 3, color: 'var(--app-text-secondary)', wordBreak: 'break-all' }}>{said}</div>}
@@ -133,16 +191,16 @@ const AiReviewBox: React.FC = () => {
             <div key={c.item} className="mdp-ai-review-check" data-ok={c.ok ? '1' : '0'} style={{ display: 'flex', gap: 6, fontSize: 12, margin: '2px 0', alignItems: 'baseline' }}>
               <span style={{ width: 12, flexShrink: 0, color: c.ok ? '#43a047' : c.fix === 'optional' ? 'var(--app-text-muted)' : c.fix === 'you' ? '#e53935' : '#fb8c00' }}>{c.ok ? '✓' : c.fix === 'optional' ? '–' : '✗'}</span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <b>{c.item}</b> <span style={{ color: 'var(--app-text-secondary)' }}>{c.note}</span>
-                {!c.ok && c.fix && <span style={{ ...muted, fontSize: 11 }}> ({FIX_LABEL[c.fix]})</span>}
+                <b>{CHECK_NAME[c.item] ? t(CHECK_NAME[c.item]) : c.item}</b> <span style={{ color: 'var(--app-text-secondary)' }}>{readinessNote(lang, c, input)}</span>
+                {!c.ok && c.fix && <span style={{ ...muted, fontSize: 11 }}> ({t(FIX_LABEL[c.fix])})</span>}
               </span>
               {c.item === 'Claude Code kit' && !c.ok && (
-                <Button size="small" variant="outlined" disabled={busy} onClick={() => void install()} className="mdp-ai-review-install" sx={{ textTransform: 'none', minWidth: 0, py: 0, flexShrink: 0 }}>Install</Button>
+                <Button size="small" variant="outlined" disabled={busy} onClick={() => void install()} className="mdp-ai-review-install" sx={{ textTransform: 'none', minWidth: 0, py: 0, flexShrink: 0 }}>{t('Install')}</Button>
               )}
             </div>
           ))}
           <div style={{ ...muted, fontSize: 11, marginTop: 3 }}>
-            Paste the command into Claude Code. The loop takes a snapshot, makes what is missing (asking you to confirm a persona), has the reviewer read the deck as its students and the reviser fix it, and reports; its findings and changes show up here.
+            {t('Paste the command into Claude Code. The loop takes a snapshot, makes what is missing (asking you to confirm a persona), has the reviewer read the deck as its students and the reviser fix it, and reports; its findings and changes show up here.')}
           </div>
         </div>
       )}
@@ -153,6 +211,7 @@ const AiReviewBox: React.FC = () => {
 // ---- findings ------------------------------------------------------------------------------
 
 const FindingsTab: React.FC<{ focusId: string | null }> = ({ focusId }) => {
+  useLang();
   const p = usePreview();
   const r = p.review!;
   const [all, setAll] = useState(false);
@@ -174,26 +233,30 @@ const FindingsTab: React.FC<{ focusId: string | null }> = ({ focusId }) => {
     <div ref={rootRef} style={{ padding: '8px 10px' }}>
       <AiReviewBox />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-        <span style={muted}>{counts.open} open{counts.major ? ` · ${counts.major} major` : ''}{counts.questions ? ` · ${counts.questions} question${counts.questions > 1 ? 's' : ''}` : ''}{counts.toDecide ? ` · ${counts.toDecide} to decide` : ''}{counts.later ? ` · ${counts.later} later` : ''}</span>
+        <span style={muted}>{[
+          t('{n} open', { n: counts.open }),
+          counts.major ? t('{n} major', { n: counts.major }) : '',
+          counts.questions ? (counts.questions > 1 ? t('{n} questions', { n: counts.questions }) : t('{n} question', { n: counts.questions })) : '',
+          counts.toDecide ? t('{n} to decide', { n: counts.toDecide }) : '',
+          counts.later ? t('{n} later', { n: counts.later }) : '',
+        ].filter(Boolean).join(' · ')}</span>
         <div style={{ flex: 1 }} />
-        <Tooltip title={pins
-          ? 'Pins shown on the slide — where each open finding / comment points (preview only). Click to hide'
-          : 'Pins hidden. Click to show where each open finding / comment points on the slide (preview only)'}>
+        <Tooltip title={pins ? t('Pins shown on the slide — where each open finding / comment points (preview only). Click to hide') : t('Pins hidden. Click to show where each open finding / comment points on the slide (preview only)')}>
           <IconButton size="small" onClick={() => setReviewPinsShown(!pins)} className="mdp-review-pins-toggle" aria-pressed={pins} sx={{ p: 0.4, color: pins ? 'var(--app-accent)' : 'var(--app-text-muted)' }}>
             {pins ? <PushPinIcon sx={{ fontSize: 17 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 17 }} />}
           </IconButton>
         </Tooltip>
-        <Button size="small" onClick={() => setAll((v) => !v)} sx={{ textTransform: 'none', minWidth: 0 }}>{all ? 'Open only' : 'Show all'}</Button>
+        <Button size="small" onClick={() => setAll((v) => !v)} sx={{ textTransform: 'none', minWidth: 0 }}>{all ? t('Open only') : t('Show all')}</Button>
       </div>
       <div className="mdp-review-legend" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 10px', marginBottom: 8, ...muted, fontSize: 11 }}>
         {Object.values(REVIEW_COLORS).map((c) => (
-          <span key={c.short} title={c.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'help' }}>
-            <span style={{ width: 9, height: 9, borderRadius: '50%', background: c.color, display: 'inline-block' }} />{c.short}
+          <span key={c.short} title={t(c.label)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'help' }}>
+            <span style={{ width: 9, height: 9, borderRadius: '50%', background: c.color, display: 'inline-block' }} />{t(c.short)}
           </span>
         ))}
-        <span>· click a card: its place on the slide</span>
+        <span>{t('· click a card: its place on the slide')}</span>
       </div>
-      {!shown.length && <div style={{ ...muted, padding: '10px 2px' }}>{r.items.length ? 'Nothing open.' : 'No findings yet. Right-click a slide in the preview → "Add comment…", or let an AI reviewer add findings (add_review).'}</div>}
+      {!shown.length && <div style={{ ...muted, padding: '10px 2px' }}>{r.items.length ? t('Nothing open.') : t('No findings yet. Right-click a slide in the preview → "Add comment…", or let an AI reviewer add findings (add_review).')}</div>}
       {bySlide.map(([slide, list]) => {
         const fact = slide ? r.facts[slide - 1] : undefined;
         return (
@@ -201,7 +264,7 @@ const FindingsTab: React.FC<{ focusId: string | null }> = ({ focusId }) => {
             <button
               type="button" className="mdp-review-slide" onClick={() => slide && p.gotoSlide?.(slide - 1)}
               style={{ all: 'unset', cursor: slide ? 'pointer' : 'default', display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--app-text-secondary)', margin: '4px 0' }}
-              title={slide ? 'Show this slide' : undefined}
+              title={slide ? t('Show this slide') : undefined}
             >
               {slideLabel(slide || null, fact)}{fact?.heading ? ` — ${fact.heading}` : ''}
             </button>
@@ -214,11 +277,12 @@ const FindingsTab: React.FC<{ focusId: string | null }> = ({ focusId }) => {
 };
 
 const FindingCard: React.FC<{ it: LocatedItem; n: number; focused: boolean }> = ({ it, n, focused }) => {
+  useLang();
   const p = usePreview();
   const r = p.review!;
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState('');
-  const [hint, setHint] = useState('Reply…');
+  const [hint, setHint] = useState<string>(N_('Reply…')); // a key, translated where shown
   const color = itemColor(it);
   const done = it.status !== 'open';
   // an AI's finding: the person judges it (fix / later / won't fix)
@@ -226,7 +290,7 @@ const FindingCard: React.FC<{ it: LocatedItem; n: number; focused: boolean }> = 
   const decide = (d: ReviewDecision) => {
     const next = it.decision === d ? null : d;
     void r.update(it.id, { decision: next });
-    if (next === 'later' || next === 'skip') { setHint(next === 'skip' ? 'Why not? (the reviewer will not raise this kind again)' : 'Why not now? (optional)'); setReplying(true); }
+    if (next === 'later' || next === 'skip') { setHint(next === 'skip' ? N_('Why not? (the reviewer will not raise this kind again)') : N_('Why not now? (optional)')); setReplying(true); }
   };
   const sendReply = () => { if (reply.trim()) { void r.update(it.id, { reply }); setReply(''); setReplying(false); } };
   // a click on the card (not on its buttons, a link or the reply box, nor the end of a
@@ -249,24 +313,24 @@ const FindingCard: React.FC<{ it: LocatedItem; n: number; focused: boolean }> = 
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--app-text-muted)' }}>
         {!done && n > 0 && <span style={{ background: color, color: '#fff', borderRadius: 10, padding: '0 6px', fontWeight: 700 }}>{n}</span>}
-        <span>{it.kind === 'question' ? 'question' : it.by === 'human' ? 'you' : it.by}</span>
-        <span>· {ASPECT[it.aspect]}</span>
-        {it.severity !== 'minor' && <span>· {it.severity}</span>}
-        {it.round ? <span>· round {it.round}</span> : null}
-        {it.moved && <span title="Its slide was found again by a guess (the slide changed)">· ?</span>}
-        {it.decision && <span className="mdp-review-decision-label" style={{ fontWeight: 700 }}>· {DECISION_LABEL[it.decision]}</span>}
-        {done && it.decision !== 'skip' && <span style={{ fontWeight: 700 }}>· {it.status}</span>}
+        <span>{it.kind === 'question' ? t('question') : (it.by === 'human' ? t('you') : it.by)}</span>
+        <span>· {ASPECTS.has(it.aspect) ? t(it.aspect) : ''}</span>
+        {it.severity !== 'minor' && <span>· {t(it.severity)}</span>}
+        {it.round ? <span>{t('· round {round}', { round: it.round })}</span> : null}
+        {it.moved && <span title={t('Its slide was found again by a guess (the slide changed)')}>· ?</span>}
+        {it.decision && <span className="mdp-review-decision-label" style={{ fontWeight: 700 }}>· {t(DECISION_LABEL[it.decision])}</span>}
+        {done && it.decision !== 'skip' && <span style={{ fontWeight: 700 }}>· {t(it.status)}</span>}
         <div style={{ flex: 1 }} />
-        <Tooltip title={it.rule ? 'A rule to keep (the AI records it in the skill)' : 'Keep as a rule'}>
+        <Tooltip title={it.rule ? t('A rule to keep (the AI records it in the skill)') : t('Keep as a rule')}>
           <IconButton size="small" onClick={() => void r.update(it.id, { rule: !it.rule })} sx={{ p: 0.25, color: it.rule ? '#f9a825' : 'inherit' }}>
             {it.rule ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
           </IconButton>
         </Tooltip>
-        <Tooltip title="Reply"><IconButton size="small" onClick={() => setReplying((v) => !v)} sx={{ p: 0.25 }}><ReplyIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+        <Tooltip title={t('Reply')}><IconButton size="small" onClick={() => setReplying((v) => !v)} sx={{ p: 0.25 }}><ReplyIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
         {done
-          ? <Tooltip title="Open again"><IconButton size="small" onClick={() => void r.update(it.id, { status: 'open' })} sx={{ p: 0.25 }}><ReplayIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
-          : <Tooltip title="Done"><IconButton size="small" onClick={() => void r.update(it.id, { status: it.kind === 'question' ? 'answered' : 'resolved' })} sx={{ p: 0.25 }}><CheckIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
-        <Tooltip title="Delete"><IconButton size="small" onClick={() => void r.remove(it.id)} sx={{ p: 0.25 }}><DeleteOutlineIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          ? <Tooltip title={t('Open again')}><IconButton size="small" onClick={() => void r.update(it.id, { status: 'open' })} sx={{ p: 0.25 }}><ReplayIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          : <Tooltip title={t('Done')}><IconButton size="small" onClick={() => void r.update(it.id, { status: it.kind === 'question' ? 'answered' : 'resolved' })} sx={{ p: 0.25 }}><CheckIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
+        <Tooltip title={t('Delete')}><IconButton size="small" onClick={() => void r.remove(it.id)} sx={{ p: 0.25 }}><DeleteOutlineIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
       </div>
       {(it.at.target || it.at.quote) && (
         <div style={{ fontSize: 11.5, color: 'var(--app-text-secondary)', marginTop: 2, wordBreak: 'break-all' }}>
@@ -281,30 +345,30 @@ const FindingCard: React.FC<{ it: LocatedItem; n: number; focused: boolean }> = 
       )}
       {judged && (!done || it.decision === 'skip') && (
         <div className="mdp-review-decision" style={{ display: 'flex', gap: 4, marginTop: 5, alignItems: 'center' }}>
-          <span style={{ ...muted, fontSize: 11 }}>Your call:</span>
+          <span style={{ ...muted, fontSize: 11 }}>{t('Your call:')}</span>
           {DECISION_BUTTONS.map(([d, label, tip]) => (
-            <Tooltip key={d} title={tip}>
+            <Tooltip key={d} title={t(tip)}>
               <Button
                 size="small" variant={it.decision === d ? 'contained' : 'outlined'} onClick={() => decide(d)}
                 className={`mdp-review-decide mdp-review-decide-${d}`} aria-pressed={it.decision === d}
                 sx={{ textTransform: 'none', minWidth: 0, py: 0, px: 0.75, fontSize: 11.5, lineHeight: 1.6 }}
-              >{label}</Button>
+              >{t(label)}</Button>
             </Tooltip>
           ))}
         </div>
       )}
       {it.thread.map((t, i) => (
         <div key={i} style={{ display: 'flex', gap: 4, fontSize: 12.5, marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--app-border-strong)' }}>
-          <span style={{ fontWeight: 700, flexShrink: 0 }}>{t.by === 'human' ? 'you' : t.by}:</span><RichText block text={t.text} />
+          <span style={{ fontWeight: 700, flexShrink: 0 }}>{t.by === 'human' ? translate('you') : t.by}:</span><RichText block text={t.text} />
         </div>
       ))}
       {replying && (
         <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
           <TextField
-            size="small" fullWidth multiline autoFocus placeholder={hint} value={reply} onChange={(e) => setReply(e.target.value)}
+            size="small" fullWidth multiline autoFocus placeholder={t(hint)} value={reply} onChange={(e) => setReply(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(); } }}
           />
-          <Button size="small" variant="contained" onClick={sendReply} disabled={!reply.trim()}>Send</Button>
+          <Button size="small" variant="contained" onClick={sendReply} disabled={!reply.trim()}>{t('Send')}</Button>
         </div>
       )}
     </div>
@@ -314,21 +378,30 @@ const FindingCard: React.FC<{ it: LocatedItem; n: number; focused: boolean }> = 
 // ---- changes -------------------------------------------------------------------------------
 
 const ChangesTab: React.FC = () => {
+  useLang();
   const p = usePreview();
   const r = p.review!;
   const snaps = useMemo(() => [...r.file.snapshots].reverse(), [r.file.snapshots]);
+  // a snapshot's text is kept on the computer that took it: by default the newest one HERE
+  const here = r.snapshotsHere;
+  const isHere = (id: string) => !here || here[id] !== false;
+  const noneHere = !!here && snaps.length > 0 && snaps.every((s) => here[s.id] === false);
   const [sel, setSel] = useState<string>('');
   const [base, setBase] = useState<{ id: string; text: string } | null>(null);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState<{ id: string; text: string; elsewhere: boolean } | null>(null);
   const [openRow, setOpenRow] = useState<string | null>(null);
   const [label, setLabel] = useState('');
-  const want = sel || snaps[0]?.id || '';
+  const want = (sel && isHere(sel) ? sel : '') || snaps.find((s) => isHere(s.id))?.id || '';
   useEffect(() => {
     if (!want) return undefined;
     let alive = true;
-    r.readSnapshot(want).then((text) => { if (alive) { setBase({ id: want, text }); setErr(''); } }, (e) => { if (alive) setErr(String(e?.message || e)); });
+    r.readSnapshot(want).then(
+      (text) => { if (alive) { setBase({ id: want, text }); setErr(null); } },
+      (e) => { if (alive) setErr({ id: want, text: String(e?.message || e), elsewhere: e?.code === SNAPSHOT_ELSEWHERE }); },
+    );
     return () => { alive = false; };
   }, [want, r]);
+  const shownErr = err && err.id === want ? err : null;
   const now = p.reviewEdit?.deckText() ?? null;
   const changes: SlideChange[] = useMemo(() => (base && base.id === want && now != null ? deckChanges(blocksOf(base.text), blocksOf(now)) : []), [base, want, now]);
   const snapshotNow = () => {
@@ -340,20 +413,29 @@ const ChangesTab: React.FC = () => {
   return (
     <div style={{ padding: '8px 10px' }}>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
-        <TextField size="small" placeholder="Snapshot label" value={label} onChange={(e) => setLabel(e.target.value)} sx={{ flex: 1, '& input': { fontSize: 12.5, py: 0.6 } }} />
-        <Tooltip title={now == null ? 'Open the deck in the editor first' : 'Keep the deck as it is now, to compare with later'}>
-          <span><Button size="small" startIcon={<CameraAltOutlinedIcon />} onClick={snapshotNow} disabled={now == null} sx={{ textTransform: 'none' }}>Snapshot</Button></span>
+        <TextField size="small" placeholder={t('Snapshot label')} value={label} onChange={(e) => setLabel(e.target.value)} sx={{ flex: 1, '& input': { fontSize: 12.5, py: 0.6 } }} />
+        <Tooltip title={now == null ? t('Open the deck in the editor first') : t('Keep the deck as it is now, to compare with later')}>
+          <span><Button size="small" startIcon={<CameraAltOutlinedIcon />} onClick={snapshotNow} disabled={now == null} sx={{ textTransform: 'none' }}>{t('Snapshot')}</Button></span>
         </Tooltip>
       </div>
-      {!snaps.length && <div style={{ ...muted, padding: '6px 2px' }}>No snapshot yet. Take one before an AI revises the deck (it does so itself in a review loop: snapshot_deck) — then the changes show here.</div>}
-      {!!snaps.length && (
-        <TextField select size="small" fullWidth label="Since" value={want} onChange={(e) => setSel(e.target.value)} sx={{ mb: 1, '& .MuiSelect-select': { fontSize: 12.5, py: 0.8 } }}>
-          {snaps.map((s) => <MenuItem key={s.id} value={s.id} sx={{ fontSize: 12.5 }}>{s.label || s.id} · {new Date(s.at).toLocaleString()}{s.by ? ` · ${s.by}` : ''}</MenuItem>)}
+      {!snaps.length && <div style={{ ...muted, padding: '6px 2px' }}>{t('No snapshot yet. Take one before an AI revises the deck (it does so itself in a review loop: snapshot_deck) — then the changes show here.')}</div>}
+      {noneHere && (
+        <div className="mdp-review-snap-elsewhere" style={{ ...muted, padding: '6px 2px' }}>
+          {t('This deck\'s snapshots were taken on another computer — a snapshot\'s text is kept on the computer that took it. Take a snapshot here to compare from now on.')}
+        </div>
+      )}
+      {!!snaps.length && !noneHere && (
+        <TextField select size="small" fullWidth label={t('Since')} value={want} onChange={(e) => setSel(e.target.value)} sx={{ mb: 1, '& .MuiSelect-select': { fontSize: 12.5, py: 0.8 } }}>
+          {snaps.map((s) => (
+            <MenuItem key={s.id} value={s.id} disabled={!isHere(s.id)} sx={{ fontSize: 12.5 }}>
+              {s.label || s.id} · {new Date(s.at).toLocaleString()}{s.by ? ` · ${s.by}` : ''}{isHere(s.id) ? '' : t(' · on another computer')}
+            </MenuItem>
+          ))}
         </TextField>
       )}
-      {err && <div style={{ color: 'var(--app-danger)', fontSize: 12 }}>{err}</div>}
-      {!!snaps.length && now == null && <div style={muted}>Open the deck in the editor to compare and put slides back.</div>}
-      {!!snaps.length && now != null && base && !changes.length && <div style={muted}>No change since this snapshot.</div>}
+      {shownErr && <div style={shownErr.elsewhere ? muted : { color: 'var(--app-danger)', fontSize: 12 }}>{shownErr.text}</div>}
+      {!!snaps.length && !noneHere && now == null && <div style={muted}>{t('Open the deck in the editor to compare and put slides back.')}</div>}
+      {!!snaps.length && now != null && base && base.id === want && !changes.length && <div style={muted}>{t('No change since this snapshot.')}</div>}
       {changes.map((c) => {
         const k = rowKey(c);
         const fact: SlideFact | undefined = c.slide ? r.facts[c.slide - 1] : undefined;
@@ -362,11 +444,11 @@ const ChangesTab: React.FC = () => {
           <div key={k} className="mdp-review-change" style={{ border: '1px solid var(--app-border)', borderLeft: `4px solid ${tag}`, borderRadius: 6, padding: '5px 8px', marginBottom: 6, background: 'var(--app-bg-elevated)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button type="button" onClick={() => setOpenRow((v) => (v === k ? null : k))} style={{ all: 'unset', cursor: 'pointer', flex: 1, fontSize: 12.5 }}>
-                <b>{c.status}</b> · {c.status === 'removed' ? `was slide ${c.oldSlide}` : slideLabel(c.slide ?? null, fact)}{c.heading ? ` — ${c.heading}` : ''}
+                <b>{CHANGE_STATUS[c.status] ? t(CHANGE_STATUS[c.status]) : c.status}</b> · {c.status === 'removed' ? t('was slide {oldSlide}', { oldSlide: c.oldSlide }) : slideLabel(c.slide ?? null, fact)}{c.heading ? ` — ${c.heading}` : ''}
               </button>
-              {c.slide && <Button size="small" onClick={() => p.gotoSlide?.(c.slide! - 1)} sx={{ textTransform: 'none', minWidth: 0, fontSize: 12 }}>Show</Button>}
-              <Tooltip title={c.status === 'added' ? 'Take this slide out (undo with Ctrl+Z)' : 'Put the snapshot\'s version back (undo with Ctrl+Z)'}>
-                <Button size="small" onClick={() => p.reviewEdit?.putBack(c)} sx={{ textTransform: 'none', minWidth: 0, fontSize: 12 }}>{c.status === 'added' ? 'Remove' : 'Put back'}</Button>
+              {c.slide && <Button size="small" onClick={() => p.gotoSlide?.(c.slide! - 1)} sx={{ textTransform: 'none', minWidth: 0, fontSize: 12 }}>{t('Show')}</Button>}
+              <Tooltip title={c.status === 'added' ? t('Take this slide out (undo with Ctrl+Z)') : t('Put the snapshot\'s version back (undo with Ctrl+Z)')}>
+                <Button size="small" onClick={() => p.reviewEdit?.putBack(c)} sx={{ textTransform: 'none', minWidth: 0, fontSize: 12 }}>{c.status === 'added' ? t('Remove') : t('Put back')}</Button>
               </Tooltip>
             </div>
             {openRow === k && (

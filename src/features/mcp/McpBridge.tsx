@@ -37,9 +37,17 @@ import { specExtrasFor } from '../aiSupport/personas/personaApi';
 import { editorFormOf, type DiskSync, type SaveResult } from '../fileTree/hooks/useFileManager';
 import { invalidateSvg } from '../slide/inlineSvg';
 import { describeChanges, merge3 } from './merge3';
+import { N_, translate } from '../../i18n';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
+
+// What an asset is called in the confirmation the person sees (confirmAssetWrite); only
+// that dialog is translated — everything this file returns goes to an AI client.
+const ASSET_KIND_WORD: Record<string, string> = {
+  module: N_('module'), effect: N_('effect'), theme: N_('theme'), snippet: N_('snippet'),
+  skill: N_('skill'), glossary: N_('glossary'), persona: N_('persona'), asset: N_('asset'),
+};
 
 // Everything the MCP live tools need from the editor page. Passed fresh each
 // render; the handler reads it through a ref so callbacks never go stale.
@@ -1340,17 +1348,27 @@ Match the user's style throughout (cached profile if present, else get_style_sam
           // Settings → MCP policy.
           const action: 'create' | 'update' | 'delete' = params.action === 'update' || params.action === 'delete' ? params.action : 'create';
           if (c.assetWritePolicy === 'auto' && action !== 'delete') return { approved: true };
+          // the person's dialog: in the UI's language (the answer to the bridge stays a flag)
           const scriptWarn = params.hasScript
-            ? '\n\n⚠️ This module contains a <script> that will RUN inside MDP. Only approve it if you trust the source.'
+            ? `\n\n${translate('⚠️ This module contains a <script> that will RUN inside MDP. Only approve it if you trust the source.')}`
             : '';
           const kind = String(params.kind || 'asset');
+          const kindWord = ASSET_KIND_WORD[kind] ? translate(ASSET_KIND_WORD[kind]) : kind;
+          const named = kind === 'skill' || kind === 'glossary' || kind === 'persona';
+          const v = { kind: kindWord, name: String(params.name ?? '') };
+          const head = action === 'delete'
+            ? (named ? translate('An MCP client wants to delete the {kind} "{name}" at:', v) : translate('An MCP client wants to delete a {kind} at:', v))
+            : action === 'update'
+              ? (named ? translate('An MCP client wants to update the {kind} "{name}" at:', v) : translate('An MCP client wants to update a {kind} at:', v))
+              : (named ? translate('An MCP client wants to create the {kind} "{name}" at:', v) : translate('An MCP client wants to create a {kind} at:', v));
+          const section = action === 'delete' ? translate('— details —') : action === 'update' ? translate('— change —') : translate('— preview —');
           const preview = String(params.content || '').slice(0, 1200);
           const approved = await confirmDialog(
-            `An MCP client wants to ${action} ${kind === 'skill' || kind === 'glossary' || kind === 'persona' ? `the ${kind} "${params.name}"` : `a ${kind}`} at:\n${params.rel}${scriptWarn}\n\n— ${action === 'delete' ? 'details' : action === 'update' ? 'change' : 'preview'} —\n${preview}${String(params.content || '').length > 1200 ? '\n…(truncated)' : ''}${action !== 'create' ? '\n\n(The previous version is kept in .mdp/mcp-backups.)' : ''}`,
+            `${head}\n${params.rel}${scriptWarn}\n\n${section}\n${preview}${String(params.content || '').length > 1200 ? `\n${translate('…(truncated)')}` : ''}${action !== 'create' ? `\n\n${translate('(The previous version is kept in .mdp/mcp-backups.)')}` : ''}`,
             {
-              title: action === 'delete' ? `Allow AI to delete this ${kind}?` : action === 'update' ? `Allow AI to update this ${kind}?` : 'Allow AI to create this asset?',
-              confirmText: action === 'delete' ? 'Delete' : 'Save',
-              cancelText: 'Decline',
+              title: action === 'delete' ? translate('Allow AI to delete this {kind}?', v) : action === 'update' ? translate('Allow AI to update this {kind}?', v) : translate('Allow AI to create this asset?'),
+              confirmText: action === 'delete' ? translate('Delete') : translate('Save'),
+              cancelText: translate('Decline'),
               severity: 'warning',
             },
           );

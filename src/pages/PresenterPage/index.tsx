@@ -44,6 +44,7 @@ import { Button, TextField } from '@mui/material';
 
 import '../../App.css';
 import './PresenterPage.css';
+import { t, useLang } from '../../i18n';
 
 // The script pane's text already read (CSS.highlights).
 const READ_HIGHLIGHT = 'mdp-script-read';
@@ -100,6 +101,7 @@ const extractScriptBlocks = (slide: any): string[] =>
   [...String(slide?.raw || '').matchAll(/<!--\s*@script:\s*([\s\S]*?)\s*-->/g)].map((m) => m[1].trim());
 
 export default function PresenterPage() {
+  useLang();
   const { settings: appSettings } = useAppSettings();
   const [channelId] = useState<string | null>(() => {
     const query = window.location.hash.split('?')[1] || window.location.search;
@@ -643,8 +645,8 @@ export default function PresenterPage() {
     };
   }, [mode, stylusOnly]);
 
-  if (!channelId) return <div style={{padding:20, color:'white'}}>Invalid Channel ID</div>;
-  if (slides.length === 0) return <div style={{padding:20, color:'white'}}>Waiting for connection...</div>;
+  if (!channelId) return <div style={{padding:20, color:'white'}}>{t('Invalid Channel ID')}</div>;
+  if (slides.length === 0) return <div style={{padding:20, color:'white'}}>{t('Waiting for connection...')}</div>;
 
   // ---- Speaking-time bookkeeping for the footer + the shrinking bars ----------
   const elapsedSec = elapsedTime / 1000;
@@ -681,14 +683,14 @@ export default function PresenterPage() {
   return (
     <div className="presenter-container" style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', touchAction: 'none' }}>
       <div className="presenter-header" style={{ flexShrink: 0 }}>
-        <div style={{ fontWeight: 'bold', fontSize: '1.2rem' }}>Presenter View</div>
+        <div style={{ fontWeight: 'bold', fontSize: '1.2rem' }}>{t('Presenter View')}</div>
         <Button
           size="small"
           startIcon={<GridViewIcon fontSize="small" />}
           onClick={sendToggleOverview}
           sx={{ color: isOverview ? '#fff' : '#aaa', bgcolor: isOverview ? 'rgba(59,130,246,0.4)' : 'transparent', textTransform: 'none', '&:hover': { color: '#fff' } }}
         >
-          Overview
+          {t('Overview')}
         </Button>
         <div style={{fontSize:'1.5rem'}}>{currentTime.toLocaleTimeString()}</div>
       </div>
@@ -728,7 +730,7 @@ export default function PresenterPage() {
           <Panel id="current" defaultSize="65%" minSize="20%">
             <div className="presenter-main-view" style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', position: 'relative' }}>
               <span className="presenter-label" style={{position:'absolute', top:10, left:20, zIndex:10}}>
-                CURRENT: {currentIndex + 1} / {slides.length}
+                {t('CURRENT: {n} / {total}', { n: currentIndex + 1, total: slides.length })}
               </span>
               <SlideScaler width={slideSize.width} height={slideSize.height}>
                 {currentSlide && (
@@ -771,7 +773,7 @@ export default function PresenterPage() {
              <Group orientation="vertical" id="mdp-presenter-side" defaultLayout={sideLayout.defaultLayout} onLayoutChanged={sideLayout.onLayoutChanged} style={{ height: '100%' }}>
                 <Panel id="next" defaultSize="30%" minSize="8%">
                   <div className="presenter-next-preview" style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: '#2a2a2a', padding: '15px', boxSizing: 'border-box' }}>
-                    <span className="presenter-label">NEXT SLIDE</span>
+                    <span className="presenter-label">{t('NEXT SLIDE')}</span>
                     <div style={{ flex: 1, position: 'relative', background: '#000', borderRadius:'4px', overflow:'hidden' }}>
                       <SlideScaler width={slideSize.width} height={slideSize.height}>
                         {nextSlide ? (
@@ -792,7 +794,7 @@ export default function PresenterPage() {
                               moduleRole="mirror"
                           />
                         ) : (
-                          <div style={{color:'#666', display:'flex', alignItems:'center', justifyContent:'center', height:'100%'}}>End of Slides</div>
+                          <div style={{color:'#666', display:'flex', alignItems:'center', justifyContent:'center', height:'100%'}}>{t('End of Slides')}</div>
                         )}
                       </SlideScaler>
                     </div>
@@ -816,27 +818,27 @@ export default function PresenterPage() {
                           {stepField(flowStep, /^(種類|kind|type)$/i) && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1e1e1e', background: '#c4b5fd', borderRadius: 8, padding: '0 6px', marginRight: 6, verticalAlign: 'middle' }}>{stepField(flowStep, /^(種類|kind|type)$/i)}</span>}
                           {flowStep.num || flowStep.n}. <RichText text={flowStep.title} />
                         </div>
-                        {questionOf(flowStep) && <div><span style={{ color: '#a8a29e' }}>問い:</span> <RichText text={questionOf(flowStep)} /></div>}
-                        {stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i) && <div><span style={{ color: '#a8a29e' }}>腹落ち:</span> <RichText text={stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i)} /></div>}
-                        {stepField(flowStep, /^(つなぎ|link|transition)$/i) && <div><span style={{ color: '#a8a29e' }}>つなぎ:</span> <RichText text={stepField(flowStep, /^(つなぎ|link|transition)$/i)} /></div>}
+                        {questionOf(flowStep) && <div><span style={{ color: '#a8a29e' }}>{t('Question:')}</span> <RichText text={questionOf(flowStep)} /></div>}
+                        {stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i) && <div><span style={{ color: '#a8a29e' }}>{t('Takeaway:')}</span> <RichText text={stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i)} /></div>}
+                        {stepField(flowStep, /^(つなぎ|link|transition)$/i) && <div><span style={{ color: '#a8a29e' }}>{t('Leads to:')}</span> <RichText text={stepField(flowStep, /^(つなぎ|link|transition)$/i)} /></div>}
                       </div>
                     )}
                     <div style={{ flexShrink: 0, marginBottom: 12 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="presenter-label" style={{ color: '#8ab4f8' }}>SCRIPT — read aloud</span>
+                        <span className="presenter-label" style={{ color: '#8ab4f8' }}>{t('SCRIPT — read aloud')}</span>
                         {hasPlan && !isEditingScript && (
-                          <span title="→ で台本の順にビルド・強調・イベント（点線の枠）を出し、出し切ったら次のスライドへ。← でひとつ戻る（イベントは取り消さない）。チップを押すと、→ はその次から。↓ / ↑ はビルド・強調・イベントを飛ばして次 / 前のスライドへ" style={{ marginLeft: 'auto', marginRight: 8, fontSize: '0.75rem', color: '#a8a29e' }}>
-                            {nextKey && <><kbd className="presenter-kbd">{nextKey}</kbd> {movesLeft > 0 ? <>台本の順に · あと {movesLeft}</> : <>次のスライドへ</>}</>}
-                            {slideKey && movesLeft > 0 && <>{nextKey ? '　' : ''}<kbd className="presenter-kbd">{slideKey}</kbd> 次のスライドへ</>}
+                          <span title={t('→ shows the builds, emphases and events (dotted frames) in the script\'s order, then goes to the next slide. ← goes back one (events are not taken back). After a chip is pressed, → goes on from it. ↓ / ↑ skip the builds, emphases and events and go to the next / previous slide.')} style={{ marginLeft: 'auto', marginRight: 8, fontSize: '0.75rem', color: '#a8a29e' }}>
+                            {nextKey && <><kbd className="presenter-kbd">{nextKey}</kbd> {movesLeft > 0 ? t('in script order · {n} left', { n: movesLeft }) : t('to the next slide')}</>}
+                            {slideKey && movesLeft > 0 && <>{nextKey ? '　' : ''}<kbd className="presenter-kbd">{slideKey}</kbd> {t('to the next slide')}</>}
                           </span>
                         )}
                         {!isEditingScript && currentSlide?.scriptHtml && (
                           <Button
                             size="small" onClick={toggleBreath} className="presenter-breath-toggle"
-                            title="台本を一息で読む長さごとに改行する（読点や節の切れ目で切る）"
+                            title={t('Break the script into lines of one breath each (at commas and clause ends)')}
                             sx={{ color: breath ? '#8ab4f8' : '#7f93ad', textTransform: 'none', minWidth: 0, mr: 0.5 }}
                           >
-                            {breath ? '息継ぎで改行 ✓' : '息継ぎで改行'}
+                            {t('Breath lines')}{breath ? ' ✓' : ''}
                           </Button>
                         )}
                         <Button
@@ -845,7 +847,7 @@ export default function PresenterPage() {
                           onClick={handleToggleEditScript}
                           sx={{ color: '#7f93ad', textTransform: 'none', '&:hover': { color: '#8ab4f8' } }}
                         >
-                          {isEditingScript ? 'Save' : 'Edit'}
+                          {isEditingScript ? t('Save') : t('Edit')}
                         </Button>
                       </div>
                       {isEditingScript ? (
@@ -857,7 +859,7 @@ export default function PresenterPage() {
                             <div key={i} style={{ marginBottom: 8 }}>
                               {scriptDrafts.length > 1 && (
                                 <div style={{ fontSize: '0.62rem', color: '#777', letterSpacing: 1, marginBottom: 2 }}>
-                                  BLOCK {i + 1} / {scriptDrafts.length}
+                                  {t('BLOCK {n} / {total}', { n: i + 1, total: scriptDrafts.length })}
                                 </div>
                               )}
                               <TextField
@@ -867,7 +869,7 @@ export default function PresenterPage() {
                                 value={draft}
                                 onChange={(e) => setScriptDrafts((prev) => prev.map((d, j) => (j === i ? e.target.value : d)))}
                                 variant="outlined"
-                                placeholder="Read-aloud manuscript… ([[step]] / [[emit: …]] markers are kept)"
+                                placeholder={t('Read-aloud manuscript… ([[step]] / [[emit: …]] markers are kept)')}
                                 sx={{
                                   '& .MuiInputBase-root': { color: '#ddd', padding: '8px', fontFamily: 'monospace', fontSize: '0.9rem', background: '#232a36' },
                                   '& fieldset': { borderColor: '#3b5170' },
@@ -923,7 +925,7 @@ export default function PresenterPage() {
                         />
                       ) : (
                         <div style={{ marginTop: 6, fontSize: '0.85rem', color: '#666', fontStyle: 'italic' }}>
-                          No script for this slide.
+                          {t('No script for this slide.')}
                         </div>
                       )}
                       <style>{`
@@ -961,14 +963,14 @@ export default function PresenterPage() {
                 <Panel id="notes" defaultSize="30%" minSize="8%">
                   <div className="presenter-notes" style={{ width: '100%', height: '100%', padding: '12px 15px', boxSizing: 'border-box', overflowY: 'auto', backgroundColor: '#1e1e1e', color: '#ddd', display: 'flex', flexDirection: 'column' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', borderBottom: '1px solid #444', paddingBottom: '8px', flexShrink: 0 }}>
-                      <span className="presenter-label">NOTES</span>
+                      <span className="presenter-label">{t('NOTES')}</span>
                       <Button
                         size="small"
                         startIcon={isEditingNote ? <SaveIcon /> : <EditIcon />}
                         onClick={handleToggleEditNote}
                         sx={{ color: '#aaa', textTransform: 'none', '&:hover': { color: '#fff' } }}
                       >
-                        {isEditingNote ? 'Save' : 'Edit'}
+                        {isEditingNote ? t('Save') : t('Edit')}
                       </Button>
                     </div>
 
@@ -979,7 +981,7 @@ export default function PresenterPage() {
                         value={noteDraft}
                         onChange={(e) => setNoteDraft(e.target.value)}
                         variant="outlined"
-                        placeholder="Type your notes here... (Markdown is supported)"
+                        placeholder={t('Type your notes here... (Markdown is supported)')}
                         sx={{
                           flex: 1,
                           overflowY: 'auto',
@@ -993,7 +995,7 @@ export default function PresenterPage() {
                       <div className="markdown-body" style={{ flex: 1, overflowY: 'auto' }} dangerouslySetInnerHTML={{ __html: currentSlide.noteHtml }} />
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: '#666', fontStyle: 'italic', border: '1px dashed #444', borderRadius: '4px' }}>
-                        No notes for this slide.
+                        {t('No notes for this slide.')}
                       </div>
                     )}
                   </div>
@@ -1013,13 +1015,13 @@ export default function PresenterPage() {
           was left at this point in the last saved rehearsal. */}
       <div className="presenter-timebars" style={{ flexShrink: 0, padding: '5px 20px 3px', background: '#2b2b2b', borderTop: '1px solid #444', display: 'flex', flexDirection: 'column', gap: 4 }}>
         {([
-          { label: 'SLIDE', remain: slideRemain, budget: currentBudgetSec, plan: undefined,
+          { id: 'slide', label: t('SLIDE'), remain: slideRemain, budget: currentBudgetSec, plan: undefined,
             // "Last time" mark only when the previous run stayed inside the budget
             // (otherwise it would sit on the left edge and look like a glitch).
             last: lastSlideSec != null && currentBudgetSec > 0 && lastSlideSec <= currentBudgetSec ? frac(currentBudgetSec - lastSlideSec, currentBudgetSec) : undefined },
-          { label: 'TOTAL', remain: totalRemain, budget: deckSeconds, plan: frac(deckSeconds - plannedElapsedSec, deckSeconds),
+          { id: 'total', label: t('TOTAL'), remain: totalRemain, budget: deckSeconds, plan: frac(deckSeconds - plannedElapsedSec, deckSeconds),
             last: lastTotalSec != null && deckSeconds > 0 && lastTotalSec <= deckSeconds ? frac(deckSeconds - lastTotalSec, deckSeconds) : undefined },
-        ] as { label: string; remain: number; budget: number; plan?: number; last?: number }[]).map((b) => {
+        ] as { id: string; label: string; remain: number; budget: number; plan?: number; last?: number }[]).map((b) => {
           // A slide without a budget (e.g. `@time 0s` backup slides) has nothing to
           // count down: neutral empty track, no "over" alarm.
           const noBudget = b.budget <= 0;
@@ -1027,17 +1029,17 @@ export default function PresenterPage() {
           const width = noBudget ? 0 : frac(b.remain, b.budget) * 100;
           const color = noBudget ? '#666' : col(b.remain, b.budget);
           return (
-            <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: '0.62rem', color: '#888', letterSpacing: 1, width: 44, textAlign: 'right', flexShrink: 0 }}>{b.label}</span>
               <div style={{ position: 'relative', flex: 1, height: 7, borderRadius: 4, background: over ? 'rgba(240,71,71,0.35)' : 'rgba(255,255,255,0.10)', overflow: 'visible' }}>
                 {/* No CSS transition: the width is recomputed every animation frame
                     while the stopwatch runs, and a slide change must snap to full. */}
                 <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${width}%`, borderRadius: 4, background: color }} />
                 {b.plan != null && b.budget > 0 && elapsedTime > 0 && (
-                  <div title="Where the plan says you should be" style={{ position: 'absolute', left: `${b.plan * 100}%`, top: -3, width: 2, height: 13, background: '#fff', transform: 'translateX(-1px)' }} />
+                  <div title={t('Where the plan says you should be')} style={{ position: 'absolute', left: `${b.plan * 100}%`, top: -3, width: 2, height: 13, background: '#fff', transform: 'translateX(-1px)' }} />
                 )}
                 {b.last != null && (
-                  <div title="Time left at this point in the last rehearsal" style={{ position: 'absolute', left: `${b.last * 100}%`, top: -2, width: 2, height: 11, background: '#5ea0ff', transform: 'translateX(-1px)' }} />
+                  <div title={t('Time left at this point in the last rehearsal')} style={{ position: 'absolute', left: `${b.last * 100}%`, top: -2, width: 2, height: 11, background: '#5ea0ff', transform: 'translateX(-1px)' }} />
                 )}
               </div>
               <span style={{ fontSize: '0.68rem', fontFamily: 'monospace', color, width: 58, flexShrink: 0, textAlign: 'right' }}>{noBudget ? '—' : formatClock(b.remain)}</span>
@@ -1051,17 +1053,17 @@ export default function PresenterPage() {
           <span style={{fontSize:'2rem', fontWeight:'bold', color: isTimerRunning ? '#4caf50' : '#eee', width:'160px', fontFamily:'monospace'}}>
             {formatTime(elapsedTime)}
           </span>
-          <button onClick={toggleTimer} title={isTimerRunning ? "Pause (saves the rehearsal so far)" : "Start (records a rehearsal run)"}>
+          <button onClick={toggleTimer} title={isTimerRunning ? t('Pause (saves the rehearsal so far)') : t('Start (records a rehearsal run)')}>
             {isTimerRunning ? <PauseIcon /> : <PlayArrowIcon />}
           </button>
-          <button onClick={resetTimer} title="Reset (ends and saves the run)">
+          <button onClick={resetTimer} title={t('Reset (ends and saves the run)')}>
             <RefreshIcon />
           </button>
           {/* Recorder state: every timed run is saved next to the deck as a
               rehearsal (per-slide seconds vs. budget) for later adjustment. */}
           <span style={{ marginLeft: 10, fontSize: '0.66rem', letterSpacing: 1, whiteSpace: 'nowrap',
             color: recStatus === 'recording' ? '#f04747' : recStatus === 'idle' ? '#555' : '#8a8a8a' }}>
-            {recStatus === 'recording' ? '● REC' : recStatus === 'paused' ? '‖ PAUSED · saved' : recStatus === 'saved' ? '✓ RUN SAVED' : 'REHEARSAL: press ▶'}
+            {recStatus === 'recording' ? t('● REC') : (recStatus === 'paused' ? t('‖ PAUSED · saved') : (recStatus === 'saved' ? t('✓ RUN SAVED') : t('REHEARSAL: press ▶')))}
           </span>
         </div>
 
@@ -1082,15 +1084,17 @@ export default function PresenterPage() {
           );
           return (
             <div style={{ display: 'flex', gap: 24, alignItems: 'center', paddingRight: 12 }}>
-              <Cell label="THIS SLIDE" value={formatClock(slideRemain)} valueColor={col(slideRemain, currentBudgetSec)} valueSize="1.7rem" width={110}
-                sub={`${currentHasExplicit ? '' : '≈ '}budget ${formatClock(currentBudgetSec)}${lastSlideSec != null ? ` · last ${formatClock(Math.round(lastSlideSec))}` : ''}`} />
-              <Cell label="TOTAL LEFT" value={formatClock(totalRemain)} valueColor={col(totalRemain, deckSeconds)} valueSize="1.7rem" width={110}
-                sub={`of ${formatClock(deckSeconds)}${lastTotalSec != null ? ` · last ${formatClock(Math.round(lastTotalSec))}` : ''}`} />
+              <Cell label={t('THIS SLIDE')} value={formatClock(slideRemain)} valueColor={col(slideRemain, currentBudgetSec)} valueSize="1.7rem" width={110}
+                sub={(currentHasExplicit ? t('budget {time}', { time: formatClock(currentBudgetSec) }) : t('≈ budget {time}', { time: formatClock(currentBudgetSec) }))
+                  + (lastSlideSec != null ? ` · ${t('last {time}', { time: formatClock(Math.round(lastSlideSec)) })}` : '')} />
+              <Cell label={t('TOTAL LEFT')} value={formatClock(totalRemain)} valueColor={col(totalRemain, deckSeconds)} valueSize="1.7rem" width={110}
+                sub={t('of {time}', { time: formatClock(deckSeconds) })
+                  + (lastTotalSec != null ? ` · ${t('last {time}', { time: formatClock(Math.round(lastTotalSec)) })}` : '')} />
               {/* Pace sits BESIDE the deck clock (its own column), a size down, so
                   the footer keeps its three-line height. */}
-              <Cell label="PACE" valueColor={paceCol} valueSize="1.2rem" width={96}
+              <Cell label={t('PACE')} valueColor={paceCol} valueSize="1.2rem" width={96}
                 value={elapsedTime === 0 ? '—' : onTime ? '±0:00' : `${behind ? '▲' : '▼'} ${formatClock(Math.abs(paceSec))}`}
-                sub={elapsedTime === 0 ? 'not started' : onTime ? 'on schedule' : behind ? 'behind' : 'ahead'} />
+                sub={elapsedTime === 0 ? t('not started') : (onTime ? t('on schedule') : (behind ? t('behind') : t('ahead')))} />
             </div>
           );
         })()}

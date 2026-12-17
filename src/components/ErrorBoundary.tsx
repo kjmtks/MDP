@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n';
 
 // A resettable React error boundary. Any throw during the render of its children is
 // caught and shown as an inline fallback INSTEAD of unmounting the whole app (which
@@ -71,13 +72,15 @@ export class ErrorBoundary extends React.Component<Props, State> {
         }}
       >
         <div style={{ fontWeight: 700, marginBottom: 6 }}>
-          {this.props.label || 'Something'} couldn’t be displayed
+          {this.props.label
+            ? t('{label} couldn’t be displayed', { label: this.props.label })
+            : t('Something couldn’t be displayed')}
         </div>
         <div style={{ opacity: 0.85, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
           {error.message || String(error)}
         </div>
         <div style={{ opacity: 0.7, marginTop: 8, fontSize: 12 }}>
-          Check the markup around this point — editing usually recovers automatically.
+          {t('Check the markup around this point — editing usually recovers automatically.')}
         </div>
         <button
           type="button"
@@ -88,7 +91,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             background: 'var(--app-bg-elevated, #2d2d2d)', color: 'var(--app-text, #eee)',
           }}
         >
-          Try again
+          {t('Try again')}
         </button>
       </div>
     );

@@ -4,6 +4,7 @@ import type { TransformEdit, DirectiveSelector } from '../../modules/moduleDocEd
 import { useAppSettings } from '../../settings/AppSettingsContext';
 import { matchAction } from '../../settings/shortcuts/matcher';
 import { ACTIONS_BY_SCOPE } from '../../settings/shortcuts/registry';
+import { t, useLang } from '../../../i18n';
 
 // Runtime wiring supplied by the editor preview. Commit/delete go through the
 // editor view (moduleDocEdits) so changes land in the markdown with native undo.
@@ -129,6 +130,7 @@ const CtxItem: React.FC<{ onClick: () => void; danger?: boolean; children: React
 };
 
 export const ManipulationLayer: React.FC<Props> = ({ container, headerContainer, footerContainer, runtime }) => {
+  useLang();
   const { enabled, snap, snapStep, onCommit, onDelete, onSelect, onRequestProperty, onReorder, onCopyText, onPaste, onPasteAt } = runtime;
   const { settings } = useAppSettings();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -762,20 +764,20 @@ export const ManipulationLayer: React.FC<Props> = ({ container, headerContainer,
             boxShadow: '0 6px 20px rgba(0,0,0,0.35)', fontSize: '0.85rem',
           }}>
             {ctxMenu.key === null ? (
-              <CtxItem onClick={() => { doPasteAt(ctxMenu.px, ctxMenu.py); setCtxMenu(null); }}>📋  Paste here</CtxItem>
+              <CtxItem onClick={() => { doPasteAt(ctxMenu.px, ctxMenu.py); setCtxMenu(null); }}>📋  {t('Paste here')}</CtxItem>
             ) : (
             <>
-            <CtxItem onClick={() => { doReorder(ctxMenu.key!, 1); setCtxMenu(null); }}>⬆  Bring forward</CtxItem>
-            <CtxItem onClick={() => { doReorder(ctxMenu.key!, -1); setCtxMenu(null); }}>⬇  Send backward</CtxItem>
+            <CtxItem onClick={() => { doReorder(ctxMenu.key!, 1); setCtxMenu(null); }}>⬆  {t('Bring forward')}</CtxItem>
+            <CtxItem onClick={() => { doReorder(ctxMenu.key!, -1); setCtxMenu(null); }}>⬇  {t('Send backward')}</CtxItem>
             <div style={{ height: 1, background: 'var(--app-border)', margin: '4px 0' }} />
-            <CtxItem onClick={() => { doCopy(ctxMenu.key!); setCtxMenu(null); }}>⧉  Copy</CtxItem>
-            <CtxItem onClick={() => { doCopy(ctxMenu.key!); doPaste(ctxMenu.key!); setCtxMenu(null); }}>⧉  Duplicate</CtxItem>
+            <CtxItem onClick={() => { doCopy(ctxMenu.key!); setCtxMenu(null); }}>⧉  {t('Copy')}</CtxItem>
+            <CtxItem onClick={() => { doCopy(ctxMenu.key!); doPaste(ctxMenu.key!); setCtxMenu(null); }}>⧉  {t('Duplicate')}</CtxItem>
             {moduleClipboard && (
-              <CtxItem onClick={() => { doPaste(ctxMenu.key!); setCtxMenu(null); }}>📋  Paste</CtxItem>
+              <CtxItem onClick={() => { doPaste(ctxMenu.key!); setCtxMenu(null); }}>📋  {t('Paste')}</CtxItem>
             )}
             <div style={{ height: 1, background: 'var(--app-border)', margin: '4px 0' }} />
-            <CtxItem onClick={() => { onRequestProperty?.(selOf(ctxMenu.key!)); setCtxMenu(null); }}>⚙  Property…</CtxItem>
-            <CtxItem danger onClick={() => { onDelete([selOf(ctxMenu.key!)]); setSelected([]); setCtxMenu(null); }}>🗑  Delete</CtxItem>
+            <CtxItem onClick={() => { onRequestProperty?.(selOf(ctxMenu.key!)); setCtxMenu(null); }}>⚙  {t('Property…')}</CtxItem>
+            <CtxItem danger onClick={() => { onDelete([selOf(ctxMenu.key!)]); setSelected([]); setCtxMenu(null); }}>🗑  {t('Delete')}</CtxItem>
             </>
             )}
           </div>

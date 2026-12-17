@@ -2,6 +2,7 @@ import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view
 import type { ViewUpdate } from '@uiw/react-codemirror';
 import type { DecorationSet } from '@uiw/react-codemirror';
 import { RangeSetBuilder } from '@codemirror/state';
+import { t } from '../../../i18n';
 
 export class DrawDataCollapseWidget extends WidgetType {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -9,7 +10,7 @@ export class DrawDataCollapseWidget extends WidgetType {
   ignoreEvent() { return false; }
   toDOM() {
     const span = document.createElement("span");
-    span.textContent = "🖌️ Drawing Data";
+    span.textContent = `🖌️ ${t('Drawing Data')}`;
     span.style.cssText = `
       background-color: var(--app-bg-elevated);
       color: var(--app-text-muted);

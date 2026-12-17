@@ -5,6 +5,7 @@ import type { GlossaryFile, GlossaryEditArgs, GlossaryEditResult } from '../feat
 import type { AudiencePersona } from '../features/audience/audience';
 import type { ClaudeReviewKit } from '../features/review/reviewModel';
 import type { StoryRequest, StoryResult } from '../features/aiSupport/story/storyTypes';
+import { t } from '../i18n';
 declare const __APP_VERSION__: string;
 // Baked in at build time (Vite `define`). Falls back gracefully if undefined.
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
@@ -206,7 +207,7 @@ export const apiClient = {
   mcpRegisterHost: async (host: string, overridePath?: string): Promise<{ success: boolean; path?: string; error?: string; backup?: string }> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (isElectron()) return await (window as any).electronAPI.mcpRegisterHost(host, overridePath);
-    return { success: false, error: 'Not available on the web build.' };
+    return { success: false, error: t('Not available on the web build.') };
   },
   // Open a native picker so the user chooses the host config JSON themselves.
   mcpPickHostConfig: async (host: string): Promise<{ canceled: boolean; path?: string; error?: string }> => {

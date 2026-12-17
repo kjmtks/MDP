@@ -20,6 +20,7 @@ import { storyMenuPaper } from './story/storyStyles';
 import { useRemarkPersonas, type RemarkPersona } from './checks/checkMarks';
 import { PersonaAvatar } from './personas/PersonaAvatar';
 import { personaKey, setPersonaShown, setSlideLayer, useSlideLayer, type SlideLayer } from '../review/reviewPinsStore';
+import { t, useLang } from '../../i18n';
 
 /** The preview toolbar's AI button: the panels for working with an AI, each with how
  *  the previewed deck stands there. Mounted only while open (the story is read then). */
@@ -32,6 +33,7 @@ export const AiPanelsMenu: React.FC<{ anchorEl: HTMLElement | null; onClose: () 
 };
 
 const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  useLang();
   const p = usePreview();
   const ai = p.aiSupport;
   const r = p.review;
@@ -49,11 +51,17 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const sv = story.res?.view;
   const sErr = sv ? sv.analysis.findings.filter((f) => f.level === 'error').length : 0;
   const sWarn = sv ? sv.analysis.findings.filter((f) => f.level === 'warn').length : 0;
+  const nNodes = sv?.nodes.length ?? 0;
   const storyLine = !story.res
-    ? (story.error ? 'could not be read' : 'reading…')
+    ? (story.error ? t('could not be read') : t('reading…'))
     : !sv?.nodes.length
-      ? 'no story yet — design it, or let an AI build it'
-      : `${sv.nodes.length} node${sv.nodes.length === 1 ? '' : 's'} · ${sErr ? `✗ ${sErr} · ` : ''}${sWarn ? `⚠ ${sWarn}` : sErr ? '' : '✓'} · slides in a node ${sv.analysis.summary.coveredSlides}/${sv.analysis.summary.contentSlides}`;
+      ? t('no story yet — design it, or let an AI build it')
+      : [
+        nNodes === 1 ? t('{n} node', { n: nNodes }) : t('{n} nodes', { n: nNodes }),
+        sErr ? `✗ ${sErr}` : '',
+        sWarn ? `⚠ ${sWarn}` : sErr ? '' : '✓',
+        t('slides in a node {covered}/{content}', { covered: sv.analysis.summary.coveredSlides, content: sv.analysis.summary.contentSlides }),
+      ].filter(Boolean).join(' · ');
   const counts = r ? countItems(r.file) : null;
   const waiting = r ? r.items.filter((x) => x.status === 'open' && x.decision !== 'later').length : 0;
   const mineOpen = r ? r.items.filter((x) => x.status === 'open' && x.by === 'human').length : 0;
@@ -61,85 +69,121 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const reviewLine = !r || !counts
     ? ''
     : r.items.length
-      ? `${waiting} open${counts.major ? ` · ${counts.major} major` : ''}${counts.toDecide ? ` · ${counts.toDecide} for you to decide` : ''}${counts.later ? ` · ${counts.later} later` : ''}`
-      : 'no findings yet';
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+      ? [
+        t('{n} open', { n: waiting }),
+        counts.major ? t('{n} major', { n: counts.major }) : '',
+        counts.toDecide ? t('{n} for you to decide', { n: counts.toDecide }) : '',
+        counts.later ? t('{n} later', { n: counts.later }) : '',
+      ].filter(Boolean).join(' · ')
+      : t('no findings yet');
+  const nAud = personas ? personas.audience.length : 0;
+  const nPres = personas ? personas.presenter.length : 0;
   const personasLine = !personas
-    ? 'reading…'
-    : `${plural(personas.audience.length, 'audience persona')} · ${plural(personas.presenter.length, 'presenter')}${personas.legacy.length ? ` · ${personas.legacy.length} in the old folder` : ''}`;
+    ? t('reading…')
+    : [
+      nAud === 1 ? t('{n} audience persona', { n: nAud }) : t('{n} audience personas', { n: nAud }),
+      nPres === 1 ? t('{n} presenter', { n: nPres }) : t('{n} presenters', { n: nPres }),
+      personas.legacy.length ? t('{n} in the old folder', { n: personas.legacy.length }) : '',
+    ].filter(Boolean).join(' · ');
   const planLine = ai?.deckPath
-    ? 'who each page is for, its presenter and its paradigms'
-    : 'preview a deck to plan its pages';
+    ? t('who each page is for, its presenter and its paradigms')
+    : t('preview a deck to plan its pages');
   const pct = (x?: number) => (x == null ? '—' : `${Math.round(x * 100)}%`);
   const ca = checks?.latest.audience;
   const cp = checks?.latest.presenter;
+  const audienceText = !ca ? ''
+    : ca.status === 'running'
+      ? (ca.stale ? t('audience: recording… (deck changed since)') : t('audience: recording…'))
+      : (ca.stale ? t('audience: {pct} above target (deck changed since)', { pct: pct(ca.metrics.metShare) }) : t('audience: {pct} above target', { pct: pct(ca.metrics.metShare) }));
+  const presenterText = !cp ? ''
+    : cp.status === 'running'
+      ? t('presenter: recording…')
+      : cp.metrics.briefing?.items
+        ? t('presenter: briefing {understood} of {items}', { understood: cp.metrics.briefing.understood ?? 0, items: cp.metrics.briefing.items })
+        : t('presenter: {met} of {cells} comfortable', { met: cp.metrics.met ?? 0, cells: cp.metrics.cells ?? 0 });
   const checksLine = !ai?.deckPath
-    ? 'preview a deck to check it with its personas'
+    ? t('preview a deck to check it with its personas')
     : !checks
-      ? 'reading…'
+      ? t('reading…')
       : !ca && !cp
-        ? 'no check yet — how each persona takes each slide'
-        : [
-          ca ? `audience: ${ca.status === 'running' ? 'recording…' : `${pct(ca.metrics.metShare)} above target`}${ca.stale ? ' (deck changed since)' : ''}` : '',
-          cp ? `presenter: ${cp.status === 'running' ? 'recording…' : cp.metrics.briefing?.items ? `briefing ${cp.metrics.briefing.understood ?? 0} of ${cp.metrics.briefing.items}` : `${cp.metrics.met ?? 0} of ${cp.metrics.cells ?? 0} comfortable`}` : '',
-        ].filter(Boolean).join(' · ');
+        ? t('no check yet — how each persona takes each slide')
+        : [audienceText, presenterText].filter(Boolean).join(' · ');
   const going = runs?.runs.find((x) => x.status === 'running');
   const lastRun = runs?.runs[0];
   const own = strategies ? strategies.filter((x) => !x.builtin).length : 0;
   const proposals = strategies ? strategies.filter((x) => x.by === 'ai').length : 0;
+  const runningText = !going ? ''
+    : going.current
+      ? (going.orphaned
+        ? t('running: {title} · round {round} · {step} (its job has ended)', { title: going.title, round: going.round, step: going.current.label })
+        : t('running: {title} · round {round} · {step}', { title: going.title, round: going.round, step: going.current.label }))
+      : (going.orphaned
+        ? t('running: {title} · round {round} (its job has ended)', { title: going.title, round: going.round })
+        : t('running: {title} · round {round}', { title: going.title, round: going.round }));
+  const lastRunText = !lastRun ? ''
+    : lastRun.status === 'done' ? t('last run: done')
+      : lastRun.status === 'stopped' ? t('last run: stopped')
+        : lastRun.status === 'failed' ? t('last run: failed')
+          : t('last run: {status}', { status: lastRun.status });
   const strategyLine = going
-    ? `running: ${going.title} · round ${going.round}${going.current ? ` · ${going.current.label}` : ''}${going.orphaned ? ' (its job has ended)' : ''}`
+    ? runningText
     : [
-      strategies ? (own ? `${own} ${own === 1 ? 'strategy' : 'strategies'} in this folder` : 'the built-in ones — design your own') : 'reading…',
-      proposals ? `${proposals} AI proposal${proposals === 1 ? '' : 's'}` : '',
-      lastRun ? `last run: ${lastRun.status}` : '',
+      strategies ? (own ? (own === 1 ? t('{n} strategy in this folder', { n: own }) : t('{n} strategies in this folder', { n: own })) : t('the built-in ones — design your own')) : t('reading…'),
+      proposals ? (proposals === 1 ? t('{n} AI proposal', { n: proposals }) : t('{n} AI proposals', { n: proposals })) : '',
+      lastRunText,
     ].filter(Boolean).join(' · ');
+  const nSkills = r ? r.skills.length : 0;
+  const nParadigms = paradigms ? paradigms.length : 0;
   const folderLine = r
-    ? `${plural(r.skills.length, 'slide skill')}${paradigms ? ` · ${plural(paradigms.length, 'slide paradigm')}` : ''}`
+    ? [
+      nSkills === 1 ? t('{n} slide skill', { n: nSkills }) : t('{n} slide skills', { n: nSkills }),
+      paradigms ? (nParadigms === 1 ? t('{n} slide paradigm', { n: nParadigms }) : t('{n} slide paradigms', { n: nParadigms })) : '',
+    ].filter(Boolean).join(' · ')
     : '';
   const jq = jobs ? jobs.jobs.filter((j) => j.status === 'queued').length : 0;
   const jr = jobs ? jobs.jobs.filter((j) => j.status === 'running').length : 0;
+  const nJobs = jobs ? jobs.jobs.length : 0;
   const jobsLine = !jobs
     ? ''
     : jq || jr
-      ? [jr ? `${jr} running` : '', jq ? `${jq} waiting for an AI` : ''].filter(Boolean).join(' · ')
-      : jobs.jobs.length ? `${plural(jobs.jobs.length, 'job')} — none running` : 'checks, stories, icons asked of an AI';
+      ? [jr ? t('{n} running', { n: jr }) : '', jq ? t('{n} waiting for an AI', { n: jq }) : ''].filter(Boolean).join(' · ')
+      : nJobs ? (nJobs === 1 ? t('{n} job — none running', { n: nJobs }) : t('{n} jobs — none running', { n: nJobs })) : t('checks, stories, icons asked of an AI');
   const secondary = { fontSize: 11.5, color: 'var(--app-text-muted)' };
   const icon = { minWidth: 32, color: 'var(--app-text-muted)' };
   return (
     <>
-      <ListSubheader sx={{ lineHeight: 1.6, py: 0.5, fontSize: 11.5, bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>Working with an AI — the presentation itself never needs these</ListSubheader>
+      <ListSubheader sx={{ lineHeight: 1.6, py: 0.5, fontSize: 11.5, bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>{t('Working with an AI — the presentation itself never needs these')}</ListSubheader>
       <MenuItem onClick={() => open('story')} data-ai-panel="story">
         <ListItemIcon sx={icon}><AccountTreeOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="Story" secondary={storyLine} slotProps={{ secondary: { sx: secondary } }} />
+        <ListItemText primary={t('Story')} secondary={storyLine} slotProps={{ secondary: { sx: secondary } }} />
       </MenuItem>
       <MenuItem onClick={() => open('slidePlan')} data-ai-panel="slidePlan">
         <ListItemIcon sx={icon}><TableChartOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="Slide Plan" secondary={planLine} slotProps={{ secondary: { sx: secondary } }} />
+        <ListItemText primary={t('Slide Plan')} secondary={planLine} slotProps={{ secondary: { sx: secondary } }} />
       </MenuItem>
       <MenuItem onClick={() => open('checks')} data-ai-panel="checks">
         <ListItemIcon sx={icon}><FactCheckOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="Checks" secondary={checksLine} slotProps={{ secondary: { sx: secondary } }} />
+        <ListItemText primary={t('Checks')} secondary={checksLine} slotProps={{ secondary: { sx: secondary } }} />
       </MenuItem>
       <MenuItem onClick={() => open('strategy')} data-ai-panel="strategy">
         <ListItemIcon sx={icon}><AltRouteOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="Strategy" secondary={strategyLine} slotProps={{ secondary: { sx: { ...secondary, ...(going ? { color: 'var(--app-accent)' } : {}) } } }} />
+        <ListItemText primary={t('Strategy')} secondary={strategyLine} slotProps={{ secondary: { sx: { ...secondary, ...(going ? { color: 'var(--app-accent)' } : {}) } } }} />
       </MenuItem>
       <MenuItem onClick={() => open('personas')} data-ai-panel="personas">
         <ListItemIcon sx={icon}><PeopleAltOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="Personas" secondary={personasLine} slotProps={{ secondary: { sx: secondary } }} />
+        <ListItemText primary={t('Personas')} secondary={personasLine} slotProps={{ secondary: { sx: secondary } }} />
       </MenuItem>
       <MenuItem onClick={() => open('review')} data-ai-panel="review">
         <ListItemIcon sx={icon}><RateReviewOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="Review" secondary={reviewLine} slotProps={{ secondary: { sx: { ...secondary, ...(waiting ? { color: 'var(--app-warning)' } : {}) } } }} />
+        <ListItemText primary={t('Review')} secondary={reviewLine} slotProps={{ secondary: { sx: { ...secondary, ...(waiting ? { color: 'var(--app-warning)' } : {}) } } }} />
       </MenuItem>
       <MenuItem onClick={() => open('aiFolder')} data-ai-panel="aiFolder">
         <ListItemIcon sx={icon}><FolderSpecialOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="AI Folder" secondary={folderLine} slotProps={{ secondary: { sx: secondary } }} />
+        <ListItemText primary={t('AI Folder')} secondary={folderLine} slotProps={{ secondary: { sx: secondary } }} />
       </MenuItem>
       <MenuItem onClick={() => open('aiJobs')} data-ai-panel="aiJobs">
         <ListItemIcon sx={icon}><SmartToyOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary="AI Jobs" secondary={jobsLine} slotProps={{ secondary: { sx: { ...secondary, ...(jr ? { color: 'var(--app-accent)' } : jq ? { color: 'var(--app-warning)' } : {}) } } }} />
+        <ListItemText primary={t('AI Jobs')} secondary={jobsLine} slotProps={{ secondary: { sx: { ...secondary, ...(jr ? { color: 'var(--app-accent)' } : jq ? { color: 'var(--app-warning)' } : {}) } } }} />
       </MenuItem>
       <OnTheSlide deck={ai?.deckPath || null} mineOpen={mineOpen} aiOpen={aiOpen} />
     </>
@@ -149,6 +193,7 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 /** "On the slide": what the preview pins on the slide, each on or off (per computer) —
  *  the person's comments, the AI review, the personas' remarks (persona by persona). */
 const OnTheSlide: React.FC<{ deck: string | null; mineOpen: number; aiOpen: number }> = ({ deck, mineOpen, aiOpen }) => {
+  useLang();
   const layer = useSlideLayer();
   const speakers = useRemarkPersonas(deck);
   const aud = speakers.filter((x) => x.check === 'audience');
@@ -175,12 +220,12 @@ const OnTheSlide: React.FC<{ deck: string | null; mineOpen: number; aiOpen: numb
   return (
     <>
       <Divider sx={{ my: 0.5, borderColor: 'var(--app-border)' }} />
-      <ListSubheader sx={{ lineHeight: 1.6, py: 0.5, fontSize: 11.5, bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>On the slide — pinned on the preview only</ListSubheader>
-      {row('mine', 'Your comments', mineOpen ? `${mineOpen} open in this deck` : 'none open')}
-      {row('ai', 'AI review findings', aiOpen ? `${aiOpen} open in this deck` : 'none open')}
-      {row('audience', 'Audience personas\' remarks', aud.length ? `${count(aud)} from the newest audience check` : 'none — a check with remarks puts them here')}
+      <ListSubheader sx={{ lineHeight: 1.6, py: 0.5, fontSize: 11.5, bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>{t('On the slide — pinned on the preview only')}</ListSubheader>
+      {row('mine', t('Your comments'), mineOpen ? t('{n} open in this deck', { n: mineOpen }) : t('none open'))}
+      {row('ai', t('AI review findings'), aiOpen ? t('{n} open in this deck', { n: aiOpen }) : t('none open'))}
+      {row('audience', t('Audience personas\' remarks'), aud.length ? t('{n} from the newest audience check', { n: count(aud) }) : t('none — a check with remarks puts them here'))}
       {aud.map((x) => who(x, layer.audience))}
-      {row('presenter', 'Presenter\'s remarks', pre.length ? `${count(pre)} from the newest presenter check` : 'none yet')}
+      {row('presenter', t('Presenter\'s remarks'), pre.length ? t('{n} from the newest presenter check', { n: count(pre) }) : t('none yet'))}
       {pre.map((x) => who(x, layer.presenter))}
     </>
   );

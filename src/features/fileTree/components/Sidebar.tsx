@@ -49,6 +49,7 @@ import { useDeckIndex } from '../../search/useDeckIndex';
 import { searchSlides } from '../../search/searchEngine';
 import { SearchBox } from '../../search/components/SearchBox';
 import { SearchResults } from '../../search/components/SearchResults';
+import { N_, t, useLang } from '../../../i18n';
 
 interface SidebarProps {
   currentFileName: string | null;
@@ -96,6 +97,28 @@ interface SidebarProps {
 // ordinary folder so the backing files can be browsed.
 const SPECIAL_PATHS = SPECIAL_SUBFOLDERS.map((s) => `${MDP_DIR}/${s}`);
 
+// The "New X File" item of each special folder, worded as one phrase per folder.
+const NEW_SPECIAL_FILE: Record<string, string> = {
+  templates: N_('New template File'),
+  snippets: N_('New snippet File'),
+  themes: N_('New theme File'),
+  modules: N_('New module File'),
+  effects: N_('New effect File'),
+  fonts: N_('New font File'),
+  skills: N_('New skill File'),
+};
+const newSpecialFileLabel = (folder: string): string =>
+  NEW_SPECIAL_FILE[folder] ? t(NEW_SPECIAL_FILE[folder]) : t('New {kind} File', { kind: folder.replace(/s$/, '') });
+
+// The create dialog's title: what is made, and where.
+const createTitle = (type: 'file' | 'directory' | 'slide' | 'special', parentPath: string): string => {
+  const vars = { folder: parentPath };
+  if (type === 'slide') return parentPath ? t('Create New Slide in /{folder}', vars) : t('Create New Slide in Root');
+  if (type === 'file') return parentPath ? t('Create New File in /{folder}', vars) : t('Create New File in Root');
+  if (type === 'special') return parentPath ? t('Create New Item in /{folder}', vars) : t('Create New Item in Root');
+  return parentPath ? t('Create New Folder in /{folder}', vars) : t('Create New Folder in Root');
+};
+
 const SECTION_INDEX: Record<'thumbnail' | 'files' | 'bookmarks', number> = {
   thumbnail: 0,
   files: 1,
@@ -111,6 +134,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenDeck,
   section
 }) => {
+  useLang();
   const { settings } = useAppSettings();
   const [leftTabIndex, setLeftTabIndex] = useState(0);
   const activeIndex = section ? SECTION_INDEX[section] : leftTabIndex;
@@ -390,7 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const paths = await task();
       refreshAfter(paths && paths.length ? paths : null);
     } catch (e) {
-      reportError('Operation failed.', { detail: e });
+      reportError(t('Operation failed.'), { detail: e });
     } finally {
       setIsProcessing(false);
     }
@@ -478,7 +502,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }
       const newPath = `${folder}/${finalName}`;
       if (allPaths.has(newPath)) {
-        reportError(`"${finalName}" already exists in /${folder}.`, { title: 'Cannot Create', severity: 'warning' });
+        reportError(t('"{finalName}" already exists in /{folder}.', { finalName, folder }), { title: t('Cannot Create'), severity: 'warning' });
         return;
       }
       await withProcessing(async () => {
@@ -498,7 +522,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     const newPath = parentPath ? `${parentPath}/${finalName}` : finalName;
     if (allPaths.has(newPath)) {
-      reportError(`"${finalName}" already exists${parentPath ? ` in /${parentPath}` : ''}.`, { title: 'Cannot Create', severity: 'warning' });
+      reportError(parentPath
+        ? t('"{finalName}" already exists in /{folder}.', { finalName, folder: parentPath })
+        : t('"{finalName}" already exists.', { finalName }), { title: t('Cannot Create'), severity: 'warning' });
       return;
     }
     await withProcessing(async () => {
@@ -739,9 +765,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             '& .MuiTab-root': { color: 'var(--app-text-disabled)', '&.Mui-selected': { color: '#ffffff' } }
           }}
         >
-          <Tab label="Thumbnail" />
-          <Tab label="Files" />
-          <Tab label="Bookmarks" />
+          <Tab label={t('Thumbnail')} />
+          <Tab label={t('Files')} />
+          <Tab label={t('Bookmarks')} />
         </Tabs>
       </Box>
       )}
@@ -790,7 +816,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <PdfThumbnails path={currentFileName} version={lastUpdated} />
           ) : (
             <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2 }}>
-              {currentFileName ? "Thumbnails available for slides and PDFs." : "No file selected."}
+              {currentFileName ? t('Thumbnails available for slides and PDFs.') : t('No file selected.')}
             </Typography>
           )}
         </CustomTabPanel>
@@ -799,7 +825,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
             <SearchBox
               query={query} onQueryChange={setQuery}
-              status={indexStatus} placeholder="Search slides — title, headings, slide text…"
+              status={indexStatus} placeholder={t('Search slides — title, headings, slide text…')}
             />
             {searchActive ? (
               <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', bgcolor: 'var(--app-bg-panel)', pb: 10 }}>
@@ -827,7 +853,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   />
                 ))
               ) : (
-                <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2, pointerEvents: 'none' }}>Drag & Drop files here</Typography>
+                <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2, pointerEvents: 'none' }}>{t('Drag & Drop files here')}</Typography>
               )}
             </Box>
             )}
@@ -858,23 +884,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
           // (fonts are added through Configure (.mdp) → Fonts, not as blank files)
           <MenuItem onClick={() => handleOpenDialog('special')}>
             <ListItemIcon><NoteAddIcon fontSize="small" color="secondary" /></ListItemIcon>
-            {contextMenu.node.name === 'skills' ? 'New Skill' : `New ${contextMenu.node.name.replace(/s$/, '')} File`}
+            {contextMenu.node.name === 'skills' ? t('New Skill') : newSpecialFileLabel(contextMenu.node.name)}
           </MenuItem>
         ) : ctxFileInSpecial ? (
           <MenuItem onClick={() => handleOpenDialog('special')}>
             <ListItemIcon><NoteAddIcon fontSize="small" color="secondary" /></ListItemIcon>
-            New {ctxParts[1].replace(/s$/, '')} File
+            {newSpecialFileLabel(ctxParts[1])}
           </MenuItem>
         ) : (
           ctxShowGenericNew && [
             <MenuItem key="new-slide" onClick={() => handleOpenDialog('slide')}>
-              <ListItemIcon><SlideshowIcon fontSize="small" color="primary" /></ListItemIcon> New Slide
+              <ListItemIcon><SlideshowIcon fontSize="small" color="primary" /></ListItemIcon> {t('New Slide')}
             </MenuItem>,
             <MenuItem key="new-file" onClick={() => handleOpenDialog('file')}>
-              <ListItemIcon><NoteAddIcon fontSize="small" /></ListItemIcon> New File
+              <ListItemIcon><NoteAddIcon fontSize="small" /></ListItemIcon> {t('New File')}
             </MenuItem>,
             <MenuItem key="new-folder" onClick={() => handleOpenDialog('directory')}>
-              <ListItemIcon><CreateNewFolderIcon fontSize="small" /></ListItemIcon> New Folder
+              <ListItemIcon><CreateNewFolderIcon fontSize="small" /></ListItemIcon> {t('New Folder')}
             </MenuItem>,
             ...(linksAvailable ? [<MenuItem key="new-link" onClick={() => {
               const parentPath = contextMenu?.node?.type === 'file'
@@ -883,7 +909,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               setLinkDialog({ open: true, parentPath });
               setContextMenu(null);
             }}>
-              <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon> Add Link (.mdplink)…
+              <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon> {t('Add Link (.mdplink)…')}
             </MenuItem>] : [])
           ]
         )}
@@ -892,18 +918,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {contextMenu?.node && !contextMenu.node.isSpecial && (
           <MenuItem onClick={handleCopy}>
             <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon>
-            Copy{selectedPaths.size > 1 ? ` (${selectedPaths.size})` : ''}
+            {selectedPaths.size > 1 ? t('Copy ({n})', { n: selectedPaths.size }) : t('Copy')}
           </MenuItem>
         )}
         {clipboard.length > 0 && (
           <MenuItem onClick={() => handlePaste(pasteTargetDir())}>
             <ListItemIcon><ContentPasteIcon fontSize="small" /></ListItemIcon>
-            Paste{clipboard.length > 1 ? ` (${clipboard.length})` : ''}
+            {clipboard.length > 1 ? t('Paste ({n})', { n: clipboard.length }) : t('Paste')}
           </MenuItem>
         )}
         {contextMenu?.node?.isLink && (
           <MenuItem onClick={() => { setLinkDialog({ open: true, parentPath: '', editPath: contextMenu.path }); setContextMenu(null); }}>
-            <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon> Link settings…
+            <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon> {t('Link settings…')}
           </MenuItem>
         )}
         {contextMenu?.node?.isLink && contextMenu.node.linkType === 'ssh' && (
@@ -913,30 +939,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
             setContextMenu(null); onManualRefresh();
           }}>
             <ListItemIcon>{sshBypassJump ? <HubIcon fontSize="small" /> : <CheckIcon fontSize="small" />}</ListItemIcon>
-            {sshBypassJump ? 'Use jump host (this machine)' : 'Using jump host — click to connect directly'}
+            {sshBypassJump ? t('Use jump host (this machine)') : t('Using jump host — click to connect directly')}
           </MenuItem>
         )}
         {contextMenu?.node?.isLink && contextMenu.node.linkType === 'ssh' && (
           <MenuItem onClick={() => { setCacheDialogOpen(true); setContextMenu(null); }}>
-            <ListItemIcon><StorageIcon fontSize="small" /></ListItemIcon> Offline cache…
+            <ListItemIcon><StorageIcon fontSize="small" /></ListItemIcon> {t('Offline cache…')}
           </MenuItem>
         )}
         {linksAvailable && contextMenu?.node && contextMenu.node.type === 'file' && contextMenu.node.name.endsWith('.slide.md') && (
           <MenuItem onClick={async () => {
             const p = contextMenu.path; setContextMenu(null);
-            notify('Caching deck for offline…', { severity: 'info' });
+            notify(t('Caching deck for offline…'), { severity: 'info' });
             try {
               const r = await apiClient.prefetchDeck(p);
-              if (r.error) reportError('Could not cache the deck for offline.', { detail: r.error });
-              else notify(`Cached for offline: deck + ${r.ok}/${r.total} referenced files${r.fail ? ` (${r.fail} failed)` : ''}.`);
-            } catch (e) { reportError('Could not cache the deck for offline.', { detail: e }); }
+              if (r.error) reportError(t('Could not cache the deck for offline.'), { detail: r.error });
+              else notify(r.fail
+                ? t('Cached for offline: deck + {ok}/{total} referenced files ({fail} failed).', { ok: r.ok, total: r.total, fail: r.fail })
+                : t('Cached for offline: deck + {ok}/{total} referenced files.', { ok: r.ok, total: r.total }));
+            } catch (e) { reportError(t('Could not cache the deck for offline.'), { detail: e }); }
           }}>
-            <ListItemIcon><CloudDownloadIcon fontSize="small" /></ListItemIcon> Pin deck for offline
+            <ListItemIcon><CloudDownloadIcon fontSize="small" /></ListItemIcon> {t('Pin deck for offline')}
           </MenuItem>
         )}
         {contextMenu?.node && !contextMenu.node.isSpecial && !contextMenu.node.isLink && (
           <MenuItem onClick={handleRenameClick} disabled={selectedPaths.size > 1}>
-            <ListItemIcon><DriveFileRenameOutlineIcon fontSize="small" /></ListItemIcon> Rename
+            <ListItemIcon><DriveFileRenameOutlineIcon fontSize="small" /></ListItemIcon> {t('Rename')}
           </MenuItem>
         )}
         {/* A file or a folder (a link too): a folder's bookmark opens it in this tree. */}
@@ -945,18 +973,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <ListItemIcon>
               {isBookmarked(contextMenu.path) ? <BookmarkIcon fontSize="small" color="primary" /> : <BookmarkBorderIcon fontSize="small" />}
             </ListItemIcon>
-            {isBookmarked(contextMenu.path) ? 'Remove Bookmark' : 'Add Bookmark'}
+            {isBookmarked(contextMenu.path) ? t('Remove Bookmark') : t('Add Bookmark')}
           </MenuItem>
         )}
         {contextMenu?.node && !contextMenu.node.isSpecial && (
           <MenuItem onClick={() => { setDeleteDialogOpen(true); setContextMenu(null); }} sx={{ color: 'error.main' }}>
-            <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon> Delete
+            <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon> {t('Delete')}
           </MenuItem>
         )}
         {/* Electron only: open this folder (or the workspace root) in the OS file manager. */}
         {contextMenu?.node && isMdpFolder(contextMenu.node) && (
           <MenuItem onClick={() => { setConfigureMdp({ open: true, configDir: contextMenu.path }); setContextMenu(null); }}>
-            <ListItemIcon><TuneIcon fontSize="small" /></ListItemIcon> Configure (.mdp)…
+            <ListItemIcon><TuneIcon fontSize="small" /></ListItemIcon> {t('Configure (.mdp)…')}
           </MenuItem>
         )}
         {/* Hidden for remote (SSH) links and anything beneath them — they have no
@@ -964,51 +992,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {isElectron() && contextMenu?.isFolder && !contextMenu?.node?.isVirtual && !contextMenu?.node?.remote && (
           <MenuItem onClick={() => { apiClient.openInFileManager(contextMenu.path); setContextMenu(null); }}>
             <ListItemIcon><LaunchIcon fontSize="small" /></ListItemIcon>
-            Reveal in {/Mac/i.test(navigator.userAgent) ? 'Finder' : /Win/i.test(navigator.userAgent) ? 'Explorer' : 'File Manager'}
+            {/Mac/i.test(navigator.userAgent) ? t('Reveal in Finder') : (/Win/i.test(navigator.userAgent) ? t('Reveal in Explorer') : t('Reveal in File Manager'))}
           </MenuItem>
         )}
         <Divider />
         <MenuItem onClick={() => { onManualRefresh(); setContextMenu(null); }}>
-          <ListItemIcon><RefreshIcon fontSize="small" /></ListItemIcon> Refresh
+          <ListItemIcon><RefreshIcon fontSize="small" /></ListItemIcon> {t('Refresh')}
         </MenuItem>
       </Menu>
 
       <Dialog open={renameDialogOpen} onClose={() => setRenameDialogOpen(false)}>
-        <DialogTitle>Rename</DialogTitle>
+        <DialogTitle>{t('Rename')}</DialogTitle>
         <DialogContent>
-          <TextField autoFocus margin="dense" label="New Name" fullWidth variant="standard" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && executeRename()} />
+          <TextField autoFocus margin="dense" label={t('New Name')} fullWidth variant="standard" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && executeRename()} />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRenameDialogOpen(false)}>Cancel</Button>
-          <Button onClick={executeRename} variant="contained">Rename</Button>
+          <Button onClick={() => setRenameDialogOpen(false)}>{t('Cancel')}</Button>
+          <Button onClick={executeRename} variant="contained">{t('Rename')}</Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={deleteDialogOpen} onClose={() => setDeleteDialogOpen(false)}>
-        <DialogTitle>Confirm Delete</DialogTitle>
+        <DialogTitle>{t('Confirm Delete')}</DialogTitle>
         <DialogContent>
-          <Typography>Are you sure you want to delete {selectedPaths.size} item(s)?</Typography>
-          <Typography variant="caption" color="error">This action cannot be undone.</Typography>
+          <Typography>{t('Are you sure you want to delete {size} item(s)?', { size: selectedPaths.size })}</Typography>
+          <Typography variant="caption" color="error">{t('This action cannot be undone.')}</Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleteDialogOpen(false)}>Cancel</Button>
-          <Button onClick={executeDelete} variant="contained" color="error">Delete</Button>
+          <Button onClick={() => setDeleteDialogOpen(false)}>{t('Cancel')}</Button>
+          <Button onClick={executeDelete} variant="contained" color="error">{t('Delete')}</Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={dialogConfig.open} onClose={() => setDialogConfig({ ...dialogConfig, open: false })} fullWidth maxWidth="sm">
         <DialogTitle>
-          Create New {
-            dialogConfig.type === 'slide' ? 'Slide' :
-            dialogConfig.type === 'file' ? 'File' :
-            dialogConfig.type === 'special' ? 'Item' : 'Folder'
-          }
-          {dialogConfig.parentPath ? ` in /${dialogConfig.parentPath}` : ' in Root'}
+          {createTitle(dialogConfig.type, dialogConfig.parentPath)}
         </DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
           <TextField
             autoFocus
-            label="Name"
+            label={t('Name')}
             fullWidth
             variant="standard"
             value={newItemName}
@@ -1017,7 +1040,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
           {dialogConfig.type === 'slide' && templates.length > 0 && (
             <Box>
-              <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 1 }}>Template</Typography>
+              <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 1 }}>{t('Template')}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1, maxHeight: 320, overflowY: 'auto', pr: 0.5 }}>
                 {templates.map(t => {
                   const selected = t.path === selectedTemplatePath;
@@ -1051,9 +1074,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDialogConfig({ ...dialogConfig, open: false })}>Cancel</Button>
+          <Button onClick={() => setDialogConfig({ ...dialogConfig, open: false })}>{t('Cancel')}</Button>
           <Button variant="contained" onClick={handleSubmitCreate} disabled={!newItemName.trim()}>
-            Create
+            {t('Create')}
           </Button>
         </DialogActions>
       </Dialog>

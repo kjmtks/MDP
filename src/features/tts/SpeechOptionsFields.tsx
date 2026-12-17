@@ -4,6 +4,7 @@ import {
   flattenOptions, formatExtra, languageValue, nestOptions, optionLabel, parseExtra,
   type SpeechOptionSpec, type SpeechServerDescription,
 } from './speechOptions';
+import { t, useLang } from '../../i18n';
 
 // The TTS server's own options (speechOptions.ts) as controls: each option its
 // description names — a choice list, a number, on/off, text — and, for anything
@@ -23,8 +24,8 @@ const help = (o: SpeechOptionSpec): string => {
   return [range, o.description || ''].filter(Boolean).join(' · ');
 };
 const defaultText = (o: SpeechOptionSpec): string =>
-  (o.default === undefined || o.default === null || o.default === '' ? 'server default'
-    : `server default (${o.type === 'boolean' ? (o.default ? 'on' : 'off') : String(o.default)})`);
+  (o.default === undefined || o.default === null || o.default === '' ? t('server default')
+    : t('server default ({value})', { value: o.type === 'boolean' ? (o.default ? t('on') : t('off')) : String(o.default) }));
 
 // A text or number box that shows what is typed while it has the focus — the value
 // it commits may be written differently ("0." → 0), which must not jump under the caret.
@@ -59,6 +60,7 @@ export const SpeechOptionsFields: React.FC<{
   /** Said instead of where the description came from (e.g. "asking the server…"). */
   note?: string;
 }> = ({ description, value, onChange, lang, muted = 'var(--app-text-disabled)', fieldSx, disabled, note }) => {
+  useLang();
   const flat: Flat = flattenOptions(value || {});
   const shown = (description?.options || []).filter((o) => o.role !== 'instructions');
   const shownKeys = new Set(shown.map((o) => o.key));
@@ -82,10 +84,12 @@ export const SpeechOptionsFields: React.FC<{
     const label = optionLabel(o);
     if (o.type === 'select' || o.type === 'boolean') {
       const auto = o.role === 'language'
-        ? (lang ? `automatic — ${String(languageValue(lang, o) ?? 'not spoken by this server')} (the line’s language)` : 'automatic — the line’s language')
+        ? (lang
+          ? t('automatic — {value} (the line’s language)', { value: String(languageValue(lang, o) ?? t('not spoken by this server')) })
+          : t('automatic — the line’s language'))
         : defaultText(o);
       const choices = o.type === 'boolean'
-        ? [{ value: 'true', label: 'on' }, { value: 'false', label: 'off' }]
+        ? [{ value: 'true', label: t('on') }, { value: 'false', label: t('off') }]
         : (o.choices || []).map((c) => ({ value: String(c.value), label: c.label ? `${c.label} (${c.value})` : String(c.value) }));
       const cur = v === undefined ? '' : String(v);
       return (
@@ -123,11 +127,11 @@ export const SpeechOptionsFields: React.FC<{
   };
 
   const source = note ? note
-    : !description ? 'Connect to see what this server takes.'
-    : description.source === 'server' ? 'Described by the server itself.'
-      : description.source === 'profile' ? `Described by MDP’s profile “${description.name || description.profileId}”.`
-        : description.source === 'openapi' ? 'Read from the server’s API schema (OpenAPI).'
-          : 'This server does not describe its options — any written here are sent as written.';
+    : !description ? t('Connect to see what this server takes.')
+    : description.source === 'server' ? t('Described by the server itself.')
+      : description.source === 'profile' ? t('Described by MDP’s profile “{name}”.', { name: description.name || description.profileId })
+        : description.source === 'openapi' ? t('Read from the server’s API schema (OpenAPI).')
+          : t('This server does not describe its options — any written here are sent as written.');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -140,9 +144,9 @@ export const SpeechOptionsFields: React.FC<{
           ))}
         </div>
       )}
-      <DraftField label={shown.length ? 'Other options' : 'Options'} value={formatExtra(others)} disabled={disabled} sx={fieldSx}
-        placeholder="name=value, name2=value2" error={notTaken.length > 0}
-        helperText={notTaken.length ? `Not sent — this server does not take ${notTaken.join(', ')}.` : undefined}
+      <DraftField label={shown.length ? t('Other options') : t('Options')} value={formatExtra(others)} disabled={disabled} sx={fieldSx}
+        placeholder={t('name=value, name2=value2')} error={notTaken.length > 0}
+        helperText={notTaken.length ? t('Not sent — this server does not take {names}.', { names: notTaken.join(', ') }) : undefined}
         onCommit={setOthers} />
       <div style={{ fontSize: 12, color: muted, marginTop: -4 }}>{source}</div>
     </div>

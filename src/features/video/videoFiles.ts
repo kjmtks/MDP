@@ -6,6 +6,7 @@
 // the real name or deletes it.
 import { apiClient, isElectron } from '../../api/apiClient';
 import { WEB_BASE } from '../../api/base';
+import { t } from '../../i18n';
 
 interface Bridge {
   streamFileOpen: (relPath: string) => Promise<string>;
@@ -73,13 +74,13 @@ const KEEPALIVE_MS = 30_000;
 async function refusal(res: Response): Promise<Error> {
   let why = '';
   try { why = String((await res.json()).error || ''); } catch { /* not JSON */ }
-  return new Error(why || `The server did not accept the video file (HTTP ${res.status}).`);
+  return new Error(why || t('The server did not accept the video file (HTTP {status}).', { status: res.status }));
 }
 
 export async function openVideoFile(relPath: string): Promise<VideoFile> {
   if (isElectron()) {
     const api = bridge();
-    if (!api?.streamFileOpen || !api.streamFileWrite || !api.streamFileClose) throw new Error('Video export needs the desktop app.');
+    if (!api?.streamFileOpen || !api.streamFileWrite || !api.streamFileClose) throw new Error(t('Video export needs the desktop app.'));
     const id = await api.streamFileOpen(relPath);
     return {
       write: async (position, data) => { await api.streamFileWrite!({ id, position, data }); },

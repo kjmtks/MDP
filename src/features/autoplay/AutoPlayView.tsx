@@ -32,6 +32,7 @@ import { firstHeading, newRunId, type NarrationMeasure } from '../rehearsal/rehe
 import { TimeEstimatesPanel, type DeckTimingInfo } from '../rehearsal/TimeEstimatesPanel';
 import { narratorLabel } from '../video/videoTypes';
 import { useDeckGlossary } from '../glossary/glossary';
+import { N_, t, tRich, useLang } from '../../i18n';
 
 // KaTeX delimiters for rendering a caption's inline/display math.
 const KATEX_DELIMS = [
@@ -80,7 +81,7 @@ const readTab = (): SetupTab => {
 const readUpdate = (): boolean => { try { return localStorage.getItem(UPDATE_KEY) === '1'; } catch { return false; } };
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not remembered */ } };
 
-const SETUP_TABS: ReadonlyArray<readonly [SetupTab, string]> = [['narrator', 'Narrator'], ['show', 'Playback'], ['timing', 'Timing']];
+const SETUP_TABS: ReadonlyArray<readonly [SetupTab, string]> = [['narrator', N_('Narrator')], ['show', N_('Playback')], ['timing', N_('Timing')]];
 
 // No focus shown (the slide index -1 matches no slide).
 const NO_SHOWN_FOCUS: { slide: number; state: FocusState } = { slide: -1, state: NO_FOCUS };
@@ -107,9 +108,9 @@ function slideName(s: AutoPlaySlide): string {
   const raw = s.raw || '';
   const heading = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(raw.replace(/<!--[\s\S]*?-->/g, ''));
   if (heading) return heading[1].replace(/[*_`]/g, '').replace(/\\[()[\]]/g, '').trim();
-  if (/<!--\s*@cover\b/.test(raw)) return 'Cover';
+  if (/<!--\s*@cover\b/.test(raw)) return t('Cover');
   const text = (s.html || '').replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim();
-  return text ? (text.length > 40 ? `${text.slice(0, 40)}…` : text) : 'Untitled';
+  return text ? (text.length > 40 ? `${text.slice(0, 40)}…` : text) : t('Untitled');
 }
 
 // A standalone, full-screen NARRATED auto-slideshow: reads each slide's @script
@@ -136,6 +137,7 @@ export const AutoPlayView: React.FC<{
   /** Forget the deck's measured times (back to the estimates from the scripts). */
   onForgetTimes?: () => void | Promise<void>;
 }> = ({ open, onClose, slides, slideSize, basePath, globalTransition, exportMode, startSlide, onMeasured, timing, onForgetTimes }) => {
+  useLang();
   const { settings, updateTts } = useAppSettings();
   // Human reading speed → only the script-less dwell.
   const cpm = exportMode?.cpm ?? (settings.readingCharsPerMin || 320);
@@ -408,10 +410,11 @@ export const AutoPlayView: React.FC<{
   });
 
   const warnNoReply = (kind: string, topic: string, ms: number) => {
-    const msg = `[[${kind}: ${topic}]] — no reply within ${Math.round(ms / 1000)}s; the narration continued.`;
+    const sec = Math.round(ms / 1000);
+    const msg = `[[${kind}: ${topic}]] — no reply within ${sec}s; the narration continued.`;
     console.warn(`[MDP narration] ${msg} Check the \`tag:\` name, and that this workspace's module `
       + 'definition supports ctx.onCommand (re-sync the official assets if it is an old copy).');
-    setError(msg);
+    setError(t('[[{kind}: {topic}]] — no reply within {sec}s; the narration continued.', { kind, topic, sec }));
   };
 
   // Execute a [[emit…]]/[[wait…]]/[[pause…]] script action at its position. False
@@ -499,8 +502,8 @@ export const AutoPlayView: React.FC<{
           // Paused / skipped / closed while this line was being synthesized: the
           // abort is ours, not a failure to report.
           if (tokenRef.current !== my) { await releaseTemp(i + 1, nextClip); return; }
-          setError(e instanceof Error ? e.message : 'Speech failed.');
-          emitExport({ type: 'error', message: e instanceof Error ? e.message : 'Speech failed.' });
+          setError(e instanceof Error ? e.message : t('Speech failed.'));
+          emitExport({ type: 'error', message: e instanceof Error ? e.message : t('Speech failed.') });
           setPlaying(false); tokenRef.current++;
           await releaseTemp(i + 1, nextClip); return;
         }
@@ -555,7 +558,7 @@ export const AutoPlayView: React.FC<{
         setPrep(null);
         // Cancelled (or the view closed): our own abort, not an error to show.
         if (prepTokenRef.current !== my) return false;
-        prepErrorRef.current = e instanceof Error ? e.message : 'Speech synthesis failed.';
+        prepErrorRef.current = e instanceof Error ? e.message : t('Speech synthesis failed.');
         setError(prepErrorRef.current);
         return false;
       }
@@ -615,13 +618,13 @@ export const AutoPlayView: React.FC<{
     let alive = true;
     void (async () => {
       if (!canPregen) {
-        emitExport({ type: 'error', message: 'Web Speech gives no audio data — choose VOICEVOX or a TTS server to make a narrated video.' });
+        emitExport({ type: 'error', message: t('Web Speech gives no audio data — choose VOICEVOX or a TTS server to make a narrated video.') });
         return;
       }
       prepErrorRef.current = '';
       const ok = await pregenAll();
       if (!alive) return;
-      if (!ok) { emitExport({ type: 'error', message: prepErrorRef.current || 'The narration could not be prepared.' }); return; }
+      if (!ok) { emitExport({ type: 'error', message: prepErrorRef.current || t('The narration could not be prepared.') }); return; }
       setStarted(true);
       try { await document.fonts.ready; } catch { /* draw with what there is */ }
       await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -698,6 +701,7 @@ export const AutoPlayView: React.FC<{
     background: '#1b1d22', color: '#eee', border: '1px solid #3a3d44',
   };
   const scriptedCount = slides.filter((s) => scriptSegments(s.raw).length > 0).length;
+  const pregenLines = playlist.filter((it, i) => it.text && i >= startItem).length;
 
   return (
     <div ref={rootRef} onMouseMove={exportOn ? undefined : peekBar} style={{ position: 'fixed', inset: 0, zIndex: 3000, background: '#000', display: 'flex', flexDirection: 'column' }}>
@@ -717,17 +721,16 @@ export const AutoPlayView: React.FC<{
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
               <SmartDisplayIcon style={{ color: '#8ab4f8' }} />
-              <div style={{ fontSize: 19, fontWeight: 800 }}>Auto-narration slideshow</div>
+              <div style={{ fontSize: 19, fontWeight: 800 }}>{t('Auto-narration slideshow')}</div>
               <div style={{ flex: 1 }} />
-              <Tooltip title="Close"><IconButton size="small" onClick={closeAll} sx={{ color: '#aab' }}><CloseIcon fontSize="small" /></IconButton></Tooltip>
+              <Tooltip title={t('Close')}><IconButton size="small" onClick={closeAll} sx={{ color: '#aab' }}><CloseIcon fontSize="small" /></IconButton></Tooltip>
             </div>
             <div style={{ color: '#9aa0aa', fontSize: 12.5, marginBottom: 12 }}>
-              Reads each slide’s <code style={{ color: '#c7d2fe' }}>@script</code> aloud and auto-advances, in full screen.
-              {' '}{slides.length} slides · {scriptedCount} with a script.
+              {tRich('Reads each slide’s <0>@script</0> aloud and auto-advances, in full screen. {length} slides · {scriptedCount} with a script.', { 0: <code style={{ color: '#c7d2fe' }} /> }, { length: slides.length, scriptedCount })}
             </div>
 
             {/* The settings, in tabs; what Start will do and the button stay below them. */}
-            <div role="tablist" aria-label="Auto-play settings"
+            <div role="tablist" aria-label={t('Auto-play settings')}
               style={{ display: 'flex', gap: 2, borderBottom: '1px solid #2c2f37', marginBottom: 16 }}
               onKeyDown={(e) => {
                 if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -747,9 +750,9 @@ export const AutoPlayView: React.FC<{
                       background: 'none', border: 'none', borderBottom: `2px solid ${sel ? '#4f8cf7' : 'transparent'}`,
                       color: sel ? '#e8e8ea' : '#9aa0aa', fontSize: 14, fontWeight: 700, cursor: 'pointer',
                     }}>
-                    {label}
+                    {t(label)}
                     {id === 'timing' && updateTimes && (
-                      <span title="Updates the time estimates" style={{ width: 7, height: 7, borderRadius: 999, background: '#4f8cf7' }} />
+                      <span title={t('Updates the time estimates')} style={{ width: 7, height: 7, borderRadius: 999, background: '#4f8cf7' }} />
                     )}
                   </button>
                 );
@@ -767,12 +770,12 @@ export const AutoPlayView: React.FC<{
               <>
                 {/* Engine */}
                 <div style={{ marginBottom: 16 }}>
-                  <div style={{ fontWeight: 700, marginBottom: 7 }}>Voice engine</div>
+                  <div style={{ fontWeight: 700, marginBottom: 7 }}>{t('Voice engine')}</div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     {([
-                      ['webspeech', 'Web Speech', 'Built-in OS voices · no setup'],
-                      ['voicevox', 'VOICEVOX', 'Local engine · natural JP voices'],
-                      ['openai', 'TTS server', 'OpenAI-compatible · Irodori-TTS, OpenAI…'],
+                      ['webspeech', 'Web Speech', t('Built-in OS voices · no setup')],
+                      ['voicevox', 'VOICEVOX', t('Local engine · natural JP voices')],
+                      ['openai', t('TTS server'), t('OpenAI-compatible · Irodori-TTS, OpenAI…')],
                     ] as const).map(([id, label, sub]) => {
                       const sel = engine === id;
                       const avail = id === 'webspeech' ? webSpeechAvailable() : true;
@@ -794,7 +797,7 @@ export const AutoPlayView: React.FC<{
 
                 {/* Voice speed — also what a measurement of the narration is taken at */}
                 <div style={{ maxWidth: 320, marginBottom: 14 }}>
-                  <div style={{ fontWeight: 700, marginBottom: 2 }}>Speed <span style={{ color: '#9aa0aa', fontWeight: 400 }}>{settings.tts.rate.toFixed(1)}×</span></div>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>{tRich('Speed <0>{rate}×</0>', { 0: <span style={{ color: '#9aa0aa', fontWeight: 400 }} /> }, { rate: settings.tts.rate.toFixed(1) })}</div>
                   <Slider size="small" min={0.5} max={2} step={0.1} value={settings.tts.rate}
                     onChange={(_, v) => patchTts({ rate: v as number })} sx={{ color: '#8ab4f8' }} />
                 </div>
@@ -802,36 +805,36 @@ export const AutoPlayView: React.FC<{
                 {/* Voice / speaker */}
                 {engine === 'openai' ? (
                   <div style={{ marginBottom: 16 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 9 }}>TTS server (OpenAI-compatible)</div>
+                    <div style={{ fontWeight: 700, marginBottom: 9 }}>{t('TTS server (OpenAI-compatible)')}</div>
                     <SpeechServerControls tts={settings.tts} patchTts={patchTts} dark slideRaws={slideRaws} />
                   </div>
                 ) : engine === 'webspeech' ? (
                   <div style={{ marginBottom: 16 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 7 }}>Voice</div>
+                    <div style={{ fontWeight: 700, marginBottom: 7 }}>{t('Voice')}</div>
                     <select style={selectStyle} value={settings.tts.webspeechVoiceURI}
                       onChange={(e) => patchTts({ webspeechVoiceURI: e.target.value })}>
-                      <option value="">System default</option>
+                      <option value="">{t('System default')}</option>
                       {jaFirstVoices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}
                     </select>
-                    {!jaFirstVoices.length && <div style={{ fontSize: 12, color: '#9aa0aa', marginTop: 6 }}>Loading voices… (uses the system default if none appear)</div>}
+                    {!jaFirstVoices.length && <div style={{ fontSize: 12, color: '#9aa0aa', marginTop: 6 }}>{t('Loading voices… (uses the system default if none appear)')}</div>}
                   </div>
                 ) : (
                   <div style={{ marginBottom: 16 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 7 }}>VOICEVOX engine</div>
+                    <div style={{ fontWeight: 700, marginBottom: 7 }}>{t('VOICEVOX engine')}</div>
                     <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                       <input style={{ ...selectStyle, flex: 1 }} value={settings.tts.voicevoxUrl}
                         onChange={(e) => patchTts({ voicevoxUrl: e.target.value })} placeholder="http://127.0.0.1:50021" />
                       <button type="button" onClick={() => void refreshVvSpeakers()} style={{
                         padding: '0 14px', borderRadius: 6, cursor: 'pointer', border: '1px solid #3a3d44',
                         background: '#242730', color: '#e8e8ea', whiteSpace: 'nowrap',
-                      }}>{vvStatus === 'loading' ? '…' : 'Connect'}</button>
+                      }}>{vvStatus === 'loading' ? '…' : t('Connect')}</button>
                     </div>
-                    {vvStatus === 'error' && <div style={{ fontSize: 12, color: '#f87171', marginBottom: 8 }}>Couldn’t reach the engine. Start the VOICEVOX app, then Connect.</div>}
+                    {vvStatus === 'error' && <div style={{ fontSize: 12, color: '#f87171', marginBottom: 8 }}>{t('Couldn’t reach the engine. Start the VOICEVOX app, then Connect.')}</div>}
                     <select style={selectStyle} value={settings.tts.voicevoxSpeaker} disabled={!vvSpeakers.length}
                       onChange={(e) => patchTts({ voicevoxSpeaker: Number(e.target.value) })}>
                       {vvSpeakers.length
                         ? vvSpeakers.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)
-                        : <option value={settings.tts.voicevoxSpeaker}>Connect to list speakers…</option>}
+                        : <option value={settings.tts.voicevoxSpeaker}>{t('Connect to list speakers…')}</option>}
                     </select>
                   </div>
                 )}
@@ -844,36 +847,34 @@ export const AutoPlayView: React.FC<{
                 <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 12, flexWrap: 'wrap' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
                     <input type="checkbox" checked={showCaptions} onChange={(e) => setShowCaptions(e.target.checked)} />
-                    Subtitles
+                    {t('Subtitles')}
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }} title="Uncheck for a clean frame when recording the show as a video (OBS / screen capture). Move the mouse to peek at the controls; Space pauses.">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }} title={t('Uncheck for a clean frame when recording the show as a video (OBS / screen capture). Move the mouse to peek at the controls; Space pauses.')}>
                     <input type="checkbox" checked={showBar} onChange={(e) => setShowBar(e.target.checked)} />
-                    Control bar
+                    {t('Control bar')}
                   </label>
                   <label
                     style={{
                       display: 'flex', alignItems: 'center', gap: 8, userSelect: 'none',
                       cursor: canPregen ? 'pointer' : 'not-allowed', opacity: canPregen ? 1 : 0.5,
                     }}
-                    title={canPregen
-                      ? 'Synthesize every line BEFORE the show starts, then play from memory. Slower to start, but no stutter on machines that cannot synthesize in real time.'
-                      : 'VOICEVOX / TTS server only — Web Speech synthesizes while it speaks, so there is nothing to prepare in advance.'}>
+                    title={canPregen ? t('Synthesize every line BEFORE the show starts, then play from memory. Slower to start, but no stutter on machines that cannot synthesize in real time.') : t('VOICEVOX / TTS server only — Web Speech synthesizes while it speaks, so there is nothing to prepare in advance.')}>
                     <input type="checkbox" disabled={!canPregen}
                       checked={pregenMode}
                       onChange={(e) => patchTts({ pregenerate: e.target.checked })} />
-                    Pre-generate audio
+                    {t('Pre-generate audio')}
                   </label>
                 </div>
                 {pregenMode && (
                   <div style={{ margin: '0 0 10px', fontSize: 12, color: '#9aa0aa' }}>
-                    ⏳ All {playlist.filter((it, i) => it.text && i >= startItem).length} lines{startFrom > 0 ? ` from slide ${startFrom + 1} on` : ''} are synthesized before the show starts (progress is shown);
-                    playback then runs from memory — for machines that stutter on real-time synthesis.
-                    The speed is baked in, so it can’t be changed during the show.
+                    {startFrom > 0
+                      ? t('⏳ All {n} lines from slide {slide} on are synthesized before the show starts (progress is shown); playback then runs from memory — for machines that stutter on real-time synthesis. The speed is baked in, so it can’t be changed during the show.', { n: pregenLines, slide: startFrom + 1 })
+                      : t('⏳ All {n} lines are synthesized before the show starts (progress is shown); playback then runs from memory — for machines that stutter on real-time synthesis. The speed is baked in, so it can’t be changed during the show.', { n: pregenLines })}
                   </div>
                 )}
                 {!showBar && (
                   <div style={{ margin: '0 0 10px', fontSize: 12, color: '#9aa0aa' }}>
-                    🎬 Clean-recording mode: no control bar in the frame. Space = pause/resume, ←/→ = slides, mouse move = peek controls, Esc = exit fullscreen.
+                    {t('🎬 Clean-recording mode: no control bar in the frame. Space = pause/resume, ←/→ = slides, mouse move = peek controls, Esc = exit fullscreen.')}
                   </div>
                 )}
               </>
@@ -890,20 +891,20 @@ export const AutoPlayView: React.FC<{
                 Start will do: in view whichever tab is open (the one choice made per run). */}
             {slides.length > 1 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 16, flexShrink: 0 }}>
-                <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Start from</span>
-                <select style={{ ...selectStyle, flex: 1, minWidth: 0 }} value={startFrom} aria-label="Start from"
+                <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{t('Start from')}</span>
+                <select style={{ ...selectStyle, flex: 1, minWidth: 0 }} value={startFrom} aria-label={t('Start from')}
                   disabled={!!prep} onChange={(e) => setStartChoice(Number(e.target.value))}>
                   {slides.map((s, i) => (
                     <option key={i} value={i}>
-                      {i + 1}. {slideName(s)}{scriptSegments(s.raw).length ? '' : ' — no script'}{startSlide != null && i === editingSlide ? ' (editing)' : ''}
+                      {i + 1}. {slideName(s)}{scriptSegments(s.raw).length ? '' : t(' — no script')}{startSlide != null && i === editingSlide ? t(' (editing)') : ''}
                     </option>
                   ))}
                 </select>
               </div>
             )}
             <div style={{ color: '#9aa0aa', fontSize: 12, margin: '10px 0 12px', overflowWrap: 'anywhere', flexShrink: 0 }}>
-              {narratorLabel(settings.tts)}{showCaptions ? ' · subtitles' : ''}{pregenMode ? ' · pre-generated' : ''}
-              {updateTimes ? <span style={{ color: '#8ab4f8' }}> · updates the time estimates</span> : null}
+              {narratorLabel(settings.tts, true)}{showCaptions ? ` · ${t('subtitles')}` : ''}{pregenMode ? ` · ${t('pre-generated')}` : ''}
+              {updateTimes ? <span style={{ color: '#8ab4f8' }}> · {t('updates the time estimates')}</span> : null}
             </div>
 
             {prep ? (
@@ -911,12 +912,10 @@ export const AutoPlayView: React.FC<{
                  synthesized, so playback afterwards never has to wait for the engine. */
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 7 }}>
-                  <span style={{ fontWeight: 700 }}>Generating audio…</span>
+                  <span style={{ fontWeight: 700 }}>{t('Generating audio…')}</span>
                   <span style={{ color: '#9aa0aa', fontVariantNumeric: 'tabular-nums' }}>
                     {prep.done} / {prep.total}
-                    {prep.etaSec != null && prep.etaSec > 0
-                      ? ` · ~${Math.floor(prep.etaSec / 60)}:${String(prep.etaSec % 60).padStart(2, '0')} left`
-                      : ''}
+                    {prep.etaSec != null && prep.etaSec > 0 ? ` · ${t('~{time} left', { time: `${Math.floor(prep.etaSec / 60)}:${String(prep.etaSec % 60).padStart(2, '0')}` })}` : ''}
                   </span>
                 </div>
                 <LinearProgress
@@ -928,10 +927,10 @@ export const AutoPlayView: React.FC<{
                   width: '100%', marginTop: 14, padding: '10px 0', borderRadius: 10, cursor: 'pointer',
                   border: '1px solid #3a3d44', background: '#1b1d22', color: '#e8e8ea', fontSize: 14, fontWeight: 700,
                 }}>
-                  Cancel
+                  {t('Cancel')}
                 </button>
                 <div style={{ textAlign: 'center', color: '#787e88', fontSize: 11.5, marginTop: 10 }}>
-                  Cancel stops the synthesis right away
+                  {t('Cancel stops the synthesis right away')}
                 </div>
               </div>
             ) : (
@@ -941,11 +940,11 @@ export const AutoPlayView: React.FC<{
                   background: 'linear-gradient(90deg,#4f8cf7,#6aa1ff)', color: '#fff', fontSize: 16, fontWeight: 800,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                 }}>
-                  <PlayArrowIcon /> {pregenMode ? 'Generate audio & start' : 'Start in full screen'}{startFrom > 0 ? ` (slide ${startFrom + 1})` : ''}
+                  <PlayArrowIcon /> {pregenMode ? t('Generate audio & start') : t('Start in full screen')}{startFrom > 0 ? t(' (slide {n})', { n: startFrom + 1 }) : ''}
                 </button>
                 {error && <div style={{ color: '#f87171', fontSize: 12.5, marginTop: 10, textAlign: 'center' }}>{error}</div>}
                 <div style={{ textAlign: 'center', color: '#787e88', fontSize: 11.5, marginTop: 10 }}>
-                  Esc exits full screen · Space/▶ pause · these settings are saved
+                  {t('Esc exits full screen · Space/▶ pause · these settings are saved')}
                 </div>
               </>
             )}
@@ -983,22 +982,22 @@ export const AutoPlayView: React.FC<{
         height: 60, display: 'flex', alignItems: 'center', gap: 6, padding: '0 14px', background: 'rgba(20,20,22,.92)', color: '#eee',
         ...(showBar ? {} : { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 5 }),
       }}>
-        <Tooltip title="Previous slide"><span><IconButton size="small" onClick={() => jump(-1)} sx={{ color: '#ddd' }} disabled={slideIdx <= 0}><SkipPreviousIcon /></IconButton></span></Tooltip>
+        <Tooltip title={t('Previous slide')}><span><IconButton size="small" onClick={() => jump(-1)} sx={{ color: '#ddd' }} disabled={slideIdx <= 0}><SkipPreviousIcon /></IconButton></span></Tooltip>
         {playing
-          ? <Tooltip title="Pause"><IconButton onClick={pause} sx={{ color: '#fff' }}><PauseIcon /></IconButton></Tooltip>
-          : <Tooltip title={finished ? 'Play from start' : 'Play'}><IconButton onClick={play} sx={{ color: '#fff' }}><PlayArrowIcon /></IconButton></Tooltip>}
-        <Tooltip title="Next slide"><span><IconButton size="small" onClick={() => jump(1)} sx={{ color: '#ddd' }} disabled={slideIdx >= slides.length - 1}><SkipNextIcon /></IconButton></span></Tooltip>
-        <Tooltip title="Restart"><IconButton size="small" onClick={restart} sx={{ color: '#ddd' }}><ReplayIcon /></IconButton></Tooltip>
-        <Tooltip title={showCaptions ? 'Hide subtitles' : 'Show subtitles'}><IconButton size="small" onClick={() => setShowCaptions((v) => !v)} sx={{ color: showCaptions ? '#fff' : '#889' }}>{showCaptions ? <SubtitlesIcon /> : <SubtitlesOffIcon />}</IconButton></Tooltip>
+          ? <Tooltip title={t('Pause')}><IconButton onClick={pause} sx={{ color: '#fff' }}><PauseIcon /></IconButton></Tooltip>
+          : <Tooltip title={finished ? t('Play from start') : t('Play')}><IconButton onClick={play} sx={{ color: '#fff' }}><PlayArrowIcon /></IconButton></Tooltip>}
+        <Tooltip title={t('Next slide')}><span><IconButton size="small" onClick={() => jump(1)} sx={{ color: '#ddd' }} disabled={slideIdx >= slides.length - 1}><SkipNextIcon /></IconButton></span></Tooltip>
+        <Tooltip title={t('Restart')}><IconButton size="small" onClick={restart} sx={{ color: '#ddd' }}><ReplayIcon /></IconButton></Tooltip>
+        <Tooltip title={showCaptions ? t('Hide subtitles') : t('Show subtitles')}><IconButton size="small" onClick={() => setShowCaptions((v) => !v)} sx={{ color: showCaptions ? '#fff' : '#889' }}>{showCaptions ? <SubtitlesIcon /> : <SubtitlesOffIcon />}</IconButton></Tooltip>
 
         <div style={{ fontVariantNumeric: 'tabular-nums', marginLeft: 8, fontSize: 14 }}>
           {slideIdx + 1} / {slides.length}
         </div>
         <div style={{ fontSize: 12, color: '#9aa', marginLeft: 12 }}>
           {engineLabel(settings.tts.engine)}
-          {usingPregen ? <span style={{ color: '#86efac', marginLeft: 8 }}>· pre-generated</span> : null}
+          {usingPregen ? <span style={{ color: '#86efac', marginLeft: 8 }}>· {t('pre-generated')}</span> : null}
           {error ? <span style={{ color: '#f87171', marginLeft: 10 }}>{error}</span> : null}
-          {finished && !error ? <span style={{ color: '#86efac', marginLeft: 10 }}>Finished</span> : null}
+          {finished && !error ? <span style={{ color: '#86efac', marginLeft: 10 }}>{t('Finished')}</span> : null}
           {measureNote ? <span style={{ color: '#8ab4f8', marginLeft: 10 }}>{measureNote}</span> : null}
         </div>
 
@@ -1006,17 +1005,17 @@ export const AutoPlayView: React.FC<{
 
         {/* Voice playback speed (independent of the talk-time reading speed). Locked
             for a pre-generated show — the speed is already baked into the audio. */}
-        <Tooltip title={usingPregen ? 'Speed is fixed: the audio was pre-generated at this rate' : 'Voice speed'}>
+        <Tooltip title={usingPregen ? t('Speed is fixed: the audio was pre-generated at this rate') : t('Voice speed')}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 150, opacity: usingPregen ? 0.55 : 1 }}>
-            <span style={{ fontSize: 12, color: '#9aa' }}>Speed</span>
+            <span style={{ fontSize: 12, color: '#9aa' }}>{t('Speed')}</span>
             <Slider size="small" min={0.5} max={2} step={0.1} value={settings.tts.rate} disabled={usingPregen}
               onChange={(_, v) => patchTts({ rate: v as number })} sx={{ width: 90, color: '#8ab4f8' }} />
             <span style={{ fontSize: 12, width: 30 }}>{settings.tts.rate.toFixed(1)}×</span>
           </div>
         </Tooltip>
 
-        <Tooltip title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}><IconButton size="small" onClick={toggleFullscreen} sx={{ color: '#ddd' }}>{isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}</IconButton></Tooltip>
-        <Tooltip title="Close"><IconButton onClick={closeAll} sx={{ color: '#ddd' }}><CloseIcon /></IconButton></Tooltip>
+        <Tooltip title={isFullscreen ? t('Exit fullscreen') : t('Fullscreen')}><IconButton size="small" onClick={toggleFullscreen} sx={{ color: '#ddd' }}>{isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}</IconButton></Tooltip>
+        <Tooltip title={t('Close')}><IconButton onClick={closeAll} sx={{ color: '#ddd' }}><CloseIcon /></IconButton></Tooltip>
       </div>
       )}
     </div>

@@ -23,6 +23,7 @@ import { scriptsInReadingOrder } from '../slide/readingCalibration';
 import {
   deleteRecordingSet, listRecordingSets, newRecordingSet, saveRecordingSet, type VoiceRecordingSet,
 } from './voiceStore';
+import { t, tc, tRich, useLang } from '../../i18n';
 
 type Tts = AppSettings['tts'];
 
@@ -122,6 +123,7 @@ export const VoiceCalibrationDialog: React.FC<{
   /** A voice was registered on the server: select it. */
   onRegistered: (voiceId: string) => void;
 }> = ({ mode, tts, slideRaws, onClose, onRegistered }) => {
+  useLang();
   const { settings, update } = useAppSettings();
   const cpm = settings.readingCharsPerMin || 320;
   const server = useMemo(() => speechServerOf(tts), [tts]);
@@ -268,7 +270,7 @@ export const VoiceCalibrationDialog: React.FC<{
     try {
       await saveRecordingSet(next);
     } catch (e) {
-      setError(`The take could not be saved: ${msg(e)}`);
+      setError(t('The take could not be saved: {error}', { error: msg(e) }));
       return;
     } finally {
       setStoring(false);
@@ -392,7 +394,7 @@ export const VoiceCalibrationDialog: React.FC<{
     setLoadingFile(true); setError(''); setFile(null); setRegistered(''); setConfirmReplace(false);
     try {
       const r = referenceFromFile(await decodeAudioFile(await f.arrayBuffer()));
-      if (!r) throw new Error('No speech was found in this file.');
+      if (!r) throw new Error(t('No speech was found in this file.'));
       const wav = encodeWav(r.ref);
       setFile({
         fileName: f.name, pcm: r.ref, wav, url: keepUrl(wavUrl(wav)),
@@ -412,9 +414,9 @@ export const VoiceCalibrationDialog: React.FC<{
     try {
       const zip = storedZip(trainingSetFiles(s.takes, { 'README.txt': speakerInversionReadme(s), 'make_manifest.py': MAKE_MANIFEST_PY }));
       await apiClient.saveBinaryWithDialog(`${s.name}-voice-recordings.zip`, toBase64(zip),
-        { name: 'ZIP archive', ext: 'zip', mime: 'application/zip' }, { outsideWorkspace: true });
+        { name: t('ZIP archive'), ext: 'zip', mime: 'application/zip' }, { outsideWorkspace: true });
     } catch (e) {
-      setError(`Export failed: ${msg(e)}`);
+      setError(t('Export failed: {error}', { error: msg(e) }));
     }
   };
 
@@ -445,8 +447,7 @@ export const VoiceCalibrationDialog: React.FC<{
     <FormControlLabel sx={{ alignItems: 'flex-start', mt: 0.5 }}
       control={<Checkbox size="small" checked={consentShared} onChange={(e) => setConsentShared(e.target.checked)} sx={{ pt: 0.25 }} />}
       label={<span style={{ fontSize: 13 }}>
-        This server is not on this computer. Everyone who has its API key will be able to speak in this voice,
-        and its administrator can read the audio file. Upload it anyway.
+        {t('This server is not on this computer. Everyone who has its API key will be able to speak in this voice, and its administrator can read the audio file. Upload it anyway.')}
       </span>} />
   );
 
@@ -455,27 +456,26 @@ export const VoiceCalibrationDialog: React.FC<{
   const noiseRow = (originalUrl: () => string) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 13, fontWeight: 600 }}>Remove background hiss</span>
+        <span style={{ fontSize: 13, fontWeight: 600 }}>{t('Remove background hiss')}</span>
         <ToggleButtonGroup size="small" exclusive value={noiseLevel}
           onChange={(_, v: NoiseReduction | null) => { if (v) chooseNoise(v); }}>
-          <ToggleButton value="off" sx={{ ...btn, py: 0.25 }}>Off</ToggleButton>
-          <ToggleButton value="light" sx={{ ...btn, py: 0.25 }}>Light</ToggleButton>
-          <ToggleButton value="standard" sx={{ ...btn, py: 0.25 }}>Standard</ToggleButton>
-          <ToggleButton value="strong" sx={{ ...btn, py: 0.25 }}>Strong</ToggleButton>
+          <ToggleButton value="off" sx={{ ...btn, py: 0.25 }}>{t('Off')}</ToggleButton>
+          <ToggleButton value="light" sx={{ ...btn, py: 0.25 }}>{tc('noise reduction', 'Light')}</ToggleButton>
+          <ToggleButton value="standard" sx={{ ...btn, py: 0.25 }}>{t('Standard')}</ToggleButton>
+          <ToggleButton value="strong" sx={{ ...btn, py: 0.25 }}>{t('Strong')}</ToggleButton>
         </ToggleButtonGroup>
         {ready ? (
           <>
-            <Button size="small" variant="outlined" sx={btn} onClick={() => play(ready.url)}>▶ Listen</Button>
-            {noiseLevel !== 'off' && <Button size="small" sx={btn} onClick={() => play(originalUrl())}>▶ Original</Button>}
+            <Button size="small" variant="outlined" sx={btn} onClick={() => play(ready.url)}>{t('▶ Listen')}</Button>
+            {noiseLevel !== 'off' && <Button size="small" sx={btn} onClick={() => play(originalUrl())}>{t('▶ Original')}</Button>}
           </>
         ) : <CircularProgress size={16} />}
       </div>
       <div style={muted}>
         {ready && noiseLevel !== 'off' && ready.before !== null && ready.after !== null && (
-          <>Background noise {ready.before.toFixed(0)} → {ready.after.toFixed(0)} dBFS. </>
+          <>{t('Background noise {before} → {after} dBFS.', { before: ready.before.toFixed(0), after: ready.after.toFixed(0) })} </>
         )}
-        A cloned voice copies its recording’s background too, so a quieter reference makes every line quieter.
-        Steady noise only — hiss, hum, a fan.
+        {t('A cloned voice copies its recording’s background too, so a quieter reference makes every line quieter. Steady noise only — hiss, hum, a fan.')}
       </div>
     </div>
   );
@@ -483,20 +483,20 @@ export const VoiceCalibrationDialog: React.FC<{
   // Hidden once registered (until the name is changed). `wav` null = still being prepared.
   const registerRow = (wav: Uint8Array | null, extraOk: boolean) => !registered && (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-      <TextField size="small" label="Voice name" value={name} sx={{ width: 190 }}
+      <TextField size="small" label={t('Voice name')} value={name} sx={{ width: 190 }}
         onChange={(e) => { setName(e.target.value.trim()); setConfirmReplace(false); setRegistered(''); }}
-        error={!nameOk} helperText={nameOk ? undefined : 'letters, digits, - and _'} />
+        error={!nameOk} helperText={nameOk ? undefined : t('letters, digits, - and _')} />
       {confirmReplace ? (
         <>
-          <span style={{ fontSize: 13, color: warnColor }}>“{name}” already exists on the server.</span>
-          <Button variant="contained" size="small" sx={btn} disabled={saving || !wav} onClick={() => { if (wav) register(wav, true); }}>Replace it</Button>
-          <Button size="small" sx={btn} disabled={saving} onClick={() => setConfirmReplace(false)}>Cancel</Button>
+          <span style={{ fontSize: 13, color: warnColor }}>{t('“{name}” already exists on the server.', { name })}</span>
+          <Button variant="contained" size="small" sx={btn} disabled={saving || !wav} onClick={() => { if (wav) register(wav, true); }}>{t('Replace it')}</Button>
+          <Button size="small" sx={btn} disabled={saving} onClick={() => setConfirmReplace(false)}>{t('Cancel')}</Button>
         </>
       ) : (
         <Button variant="contained" size="small" sx={btn}
           disabled={saving || !wav || !nameOk || !extraOk || (shared && !consentShared)}
           onClick={() => { if (wav) register(wav, false); }}>
-          {saving ? <CircularProgress size={16} /> : 'Register and use this voice'}
+          {saving ? <CircularProgress size={16} /> : t('Register and use this voice')}
         </Button>
       )}
     </div>
@@ -504,63 +504,59 @@ export const VoiceCalibrationDialog: React.FC<{
 
   const registeredRow = registered && (
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-      <span style={{ fontSize: 13, color: '#22c55e' }}>✓ “{registered}” is on the server and selected.</span>
+      <span style={{ fontSize: 13, color: '#22c55e' }}>{t('✓ “{registered}” is on the server and selected.', { registered })}</span>
       <Button size="small" variant="outlined" sx={btn} onClick={testVoice} disabled={testing}>
-        {testing ? <><CircularProgress size={14} sx={{ mr: 1 }} />Speaking…</> : '▶ Hear it read a new sentence'}
+        {testing ? <><CircularProgress size={14} sx={{ mr: 1 }} />{t('Speaking…')}</> : t('▶ Hear it read a new sentence')}
       </Button>
-      {testing && <Button size="small" sx={btn} onClick={() => utteranceRef.current?.stop()}>Stop</Button>}
+      {testing && <Button size="small" sx={btn} onClick={() => utteranceRef.current?.stop()}>{t('Stop')}</Button>}
       {ignoredBy === registered && (
         <span style={{ fontSize: 13, color: warnColor, flexBasis: '100%' }}>
-          But the server’s model does not use reference voices: it ignores “{registered}”, and every line gets a different
-          speaker. Switch the server to a model that takes a reference voice (Irodori-TTS v4 / v4.1).
+          {t('But the server’s model does not use reference voices: it ignores “{registered}”, and every line gets a different speaker. Switch the server to a model that takes a reference voice (Irodori-TTS v4 / v4.1).', { registered })}
         </span>
       )}
     </div>
   );
 
-  let title = 'Record your voice';
+  let title = t('Record your voice');
   let content: React.ReactNode = null;
-  let actions: React.ReactNode = <Button sx={btn} onClick={onClose}>Close</Button>;
+  let actions: React.ReactNode = <Button sx={btn} onClick={onClose}>{t('Close')}</Button>;
 
   if (step === 'setup') {
     const speakSec = Math.round(SPEECH_TARGET_SEC);
     content = (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 14, lineHeight: 1.7 }}>
-          Read about {speakSec} seconds of this deck’s script aloud, one sentence at a time — from the slide on
-          screen onward (or from the deck’s first script when that slide has none). MDP trims each take,
-          joins up to {REFERENCE_MAX_SEC} s of them into a reference voice on the TTS server, and the narration
-          then speaks in your voice.
+          {t('Read about {speakSec} seconds of this deck’s script aloud, one sentence at a time — from the slide on screen onward (or from the deck’s first script when that slide has none). MDP trims each take, joins up to {REFERENCE_MAX_SEC} s of them into a reference voice on the TTS server, and the narration then speaks in your voice.', { speakSec, REFERENCE_MAX_SEC })}
         </div>
         <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 1.7, opacity: 0.85 }}>
-          <li>A quiet room; a headset or USB microphone if you have one, 15–30 cm from your mouth.</li>
-          <li>Read in your normal presenting voice and pace. A fluff is fine — retake it.</li>
-          <li>The recordings stay on this computer (not in the workspace). You can export them later to train a voice.</li>
+          <li>{t('A quiet room; a headset or USB microphone if you have one, 15–30 cm from your mouth.')}</li>
+          <li>{t('Read in your normal presenting voice and pace. A fluff is fine — retake it.')}</li>
+          <li>{t('The recordings stay on this computer (not in the workspace). You can export them later to train a voice.')}</li>
         </ul>
-        <TextField size="small" label="Voice name" value={name} sx={{ width: 220 }}
+        <TextField size="small" label={t('Voice name')} value={name} sx={{ width: 220 }}
           onChange={(e) => setName(e.target.value.trim())}
-          error={!nameOk} helperText={nameOk ? 'the name it gets on the server' : 'letters, digits, - and _'} />
+          error={!nameOk} helperText={nameOk ? t('the name it gets on the server') : t('letters, digits, - and _')} />
         {sets && sets.length > 0 && (
           <div>
-            <div style={{ fontSize: 13, fontWeight: 600, margin: '4px 0 6px' }}>Saved on this computer</div>
+            <div style={{ fontSize: 13, fontWeight: 600, margin: '4px 0 6px' }}>{t('Saved on this computer')}</div>
             {sets.map((s) => (
               <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '4px 0', borderTop: '1px solid rgba(127,127,127,0.2)' }}>
                 <span style={{ fontSize: 13, flex: '1 1 220px' }}>
-                  <b>{s.name}</b> · {s.takes.length} sentences · {formatSeconds(speechOf(s))}
-                  <span style={muted}> · {new Date(s.updatedAt).toLocaleDateString()}{s.registered ? ` · registered as “${s.registered.voiceId}”` : ''}</span>
+                  <b>{s.name}</b> · {t('{n} sentences', { n: s.takes.length })} · {formatSeconds(speechOf(s), true)}
+                  <span style={muted}> · {new Date(s.updatedAt).toLocaleDateString()}{s.registered ? ` · ${t('registered as “{voice}”', { voice: s.registered.voiceId })}` : ''}</span>
                 </span>
                 {confirmDelete === s.id ? (
                   <>
-                    <span style={{ fontSize: 13, color: warnColor }}>Delete these recordings?</span>
-                    <Button size="small" color="error" sx={btn} onClick={() => removeSet(s.id)}>Delete</Button>
-                    <Button size="small" sx={btn} onClick={() => setConfirmDelete('')}>Keep</Button>
+                    <span style={{ fontSize: 13, color: warnColor }}>{t('Delete these recordings?')}</span>
+                    <Button size="small" color="error" sx={btn} onClick={() => removeSet(s.id)}>{t('Delete')}</Button>
+                    <Button size="small" sx={btn} onClick={() => setConfirmDelete('')}>{t('Keep')}</Button>
                   </>
                 ) : (
                   <>
-                    <Button size="small" sx={btn} onClick={() => begin(s)}>Record more</Button>
-                    <Button size="small" sx={btn} onClick={() => { setName(s.name); finish(s); }} disabled={!s.takes.length}>Use</Button>
-                    <Button size="small" sx={btn} onClick={() => void exportSet(s)} disabled={!s.takes.length}>Export…</Button>
-                    <Button size="small" sx={btn} onClick={() => setConfirmDelete(s.id)}>Delete</Button>
+                    <Button size="small" sx={btn} onClick={() => begin(s)}>{t('Record more')}</Button>
+                    <Button size="small" sx={btn} onClick={() => { setName(s.name); finish(s); }} disabled={!s.takes.length}>{t('Use')}</Button>
+                    <Button size="small" sx={btn} onClick={() => void exportSet(s)} disabled={!s.takes.length}>{t('Export…')}</Button>
+                    <Button size="small" sx={btn} onClick={() => setConfirmDelete(s.id)}>{t('Delete')}</Button>
                   </>
                 )}
               </div>
@@ -571,8 +567,8 @@ export const VoiceCalibrationDialog: React.FC<{
     );
     actions = (
       <>
-        <Button sx={btn} onClick={onClose}>Cancel</Button>
-        <Button variant="contained" sx={btn} disabled={!nameOk} onClick={() => begin(null)}>Start recording</Button>
+        <Button sx={btn} onClick={onClose}>{t('Cancel')}</Button>
+        <Button variant="contained" sx={btn} disabled={!nameOk} onClick={() => begin(null)}>{t('Start recording')}</Button>
       </>
     );
   } else if (step === 'record') {
@@ -580,82 +576,81 @@ export const VoiceCalibrationDialog: React.FC<{
     content = (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <TextField select size="small" label="Microphone" value={deviceId} sx={{ minWidth: 260, flex: 1 }}
+          <TextField select size="small" label={t('Microphone')} value={deviceId} sx={{ minWidth: 260, flex: 1 }}
             disabled={recording || micBusy}
             onChange={(e) => { const id = String(e.target.value); setDeviceId(id); void openMic(id); }}>
-            <MenuItem value={DEFAULT_MIC}>System default{mic && deviceId === DEFAULT_MIC ? ` — ${mic.label}` : ''}</MenuItem>
+            <MenuItem value={DEFAULT_MIC}>{t('System default')}{mic && deviceId === DEFAULT_MIC ? ` — ${mic.label}` : ''}</MenuItem>
             {devices.filter((d) => d.id && d.id !== DEFAULT_MIC && d.id !== 'communications').map((d) => <MenuItem key={d.id} value={d.id}>{d.label}</MenuItem>)}
           </TextField>
           {micBusy && <CircularProgress size={18} />}
         </div>
         {micError && (
           <div style={{ fontSize: 13, color: errColor }}>
-            {micError} <Button size="small" sx={btn} onClick={() => void openMic(deviceId)}>Try again</Button>
+            {micError} <Button size="small" sx={btn} onClick={() => void openMic(deviceId)}>{t('Try again')}</Button>
           </div>
         )}
         <LevelMeter mic={mic} recording={recording} />
         <div>
           <LinearProgress variant="determinate" value={Math.min(100, (recordedSec / goalSec) * 100)} sx={{ height: 6, borderRadius: 3 }} />
           <div style={{ ...muted, marginTop: 4 }}>
-            {formatSeconds(recordedSec)} of about {formatSeconds(goalSec)} recorded · sentence {cur + 1}
-            {set ? ` · saved as “${set.name}”` : ''}
+            {t('{recorded} of about {goal} recorded · sentence {n}', { recorded: formatSeconds(recordedSec, true), goal: formatSeconds(goalSec, true), n: cur + 1 })}
+            {set ? ` · ${t('saved as “{name}”', { name: set.name })}` : ''}
           </div>
         </div>
         <div style={{
           fontSize: 24, lineHeight: 1.7, padding: '18px 20px', borderRadius: 8, minHeight: 96,
           border: `2px solid ${recording ? '#ef4444' : 'rgba(127,127,127,0.35)'}`,
         }}>
-          {sentence || <span style={muted}>No more sentences — finish below.</span>}
+          {sentence || <span style={muted}>{t('No more sentences — finish below.')}</span>}
         </div>
         {take && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {take.issues.length === 0
-              ? <span style={{ fontSize: 13, color: '#22c55e' }}>✓ Good take ({take.analysis ? `${take.analysis.speechSec.toFixed(1)} s` : ''}). Enter to keep it, R to retake.</span>
-              : take.issues.map((i) => <span key={i} style={{ fontSize: 13, color: i === 'empty' ? errColor : warnColor }}>⚠ {TAKE_ISSUE_TEXT[i]}</span>)}
+              ? <span style={{ fontSize: 13, color: '#22c55e' }}>{t('✓ Good take ({duration}). Enter to keep it, R to retake.', { duration: take.analysis ? t('{n} s', { n: take.analysis.speechSec.toFixed(1) }) : '' })}</span>
+              : take.issues.map((i) => <span key={i} style={{ fontSize: 13, color: i === 'empty' ? errColor : warnColor }}>⚠ {t(TAKE_ISSUE_TEXT[i])}</span>)}
           </div>
         )}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {recording ? (
-            <Button variant="contained" color="error" sx={btn} onClick={() => void stopTake()}>■ Stop (Space)</Button>
+            <Button variant="contained" color="error" sx={btn} onClick={() => void stopTake()}>{t('■ Stop (Space)')}</Button>
           ) : (
             <Button variant={take ? 'outlined' : 'contained'} sx={btn} onClick={startTake} disabled={!mic || !sentence || storing}>
-              {take ? '↺ Retake (R)' : '● Record (Space)'}
+              {take ? t('↺ Retake (R)') : t('● Record (Space)')}
             </Button>
           )}
-          {take?.url && !recording && <Button size="small" sx={btn} onClick={() => play(take.url as string)}>▶ Play (P)</Button>}
+          {take?.url && !recording && <Button size="small" sx={btn} onClick={() => play(take.url as string)}>{t('▶ Play (P)')}</Button>}
           {take && !recording && !bad && (
             <Button variant="contained" sx={btn} onClick={() => void accept()} disabled={storing}>
-              {storing ? <CircularProgress size={16} /> : 'Keep and continue (Enter)'}
+              {storing ? <CircularProgress size={16} /> : t('Keep and continue (Enter)')}
             </Button>
           )}
           <span style={{ flex: 1 }} />
-          <Button size="small" sx={btn} onClick={skip} disabled={recording || cur + 1 >= queue.length}>Skip this sentence</Button>
+          <Button size="small" sx={btn} onClick={skip} disabled={recording || cur + 1 >= queue.length}>{t('Skip this sentence')}</Button>
         </div>
       </div>
     );
     actions = (
       <>
-        <Button sx={btn} onClick={onClose}>{set ? 'Close (takes are saved)' : 'Cancel'}</Button>
+        <Button sx={btn} onClick={onClose}>{set ? t('Close (takes are saved)') : t('Cancel')}</Button>
         <Button variant="outlined" sx={btn} disabled={recording || recordedSec < MIN_SPEECH_SEC} onClick={() => finish(set)}>
-          {recordedSec < MIN_SPEECH_SEC ? `Finish (after ${MIN_SPEECH_SEC} s)` : 'Finish'}
+          {recordedSec < MIN_SPEECH_SEC ? t('Finish (after {sec} s)', { sec: MIN_SPEECH_SEC }) : t('Finish')}
         </Button>
       </>
     );
   } else if (step === 'finish' && set) {
-    title = `Your voice: ${set.name}`;
+    title = t('Your voice: {name}', { name: set.name });
     content = (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 14 }}>
-          {set.takes.length} sentences · {formatSeconds(recordedSec)} of speech
-          {reference && <> · the reference uses {reference.sec.toFixed(1)} s</>}
+          {t('{n} sentences · {time} of speech', { n: set.takes.length, time: formatSeconds(recordedSec, true) })}
+          {reference && <> · {t('the reference uses {sec} s', { sec: reference.sec.toFixed(1) })}</>}
         </div>
         {reference && noiseRow(() => keepUrl(wavUrl(reference.wav)))}
         {measuredCpm && (
           <div style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            You read at about <b>{measuredCpm}</b> characters a minute
-            <span style={muted}>(talk-time estimates use {cpm})</span>
+            {tRich('You read at about <0>{measuredCpm}</0> characters a minute<1>(talk-time estimates use {cpm})</1>', { 0: <b />, 1: <span style={muted} /> }, { measuredCpm, cpm })}
             {Math.abs(measuredCpm - cpm) >= 5 && (
-              <Button size="small" sx={btn} onClick={() => update({ readingCharsPerMin: measuredCpm })}>Use {measuredCpm}</Button>
+              <Button size="small" sx={btn} onClick={() => update({ readingCharsPerMin: measuredCpm })}>{t('Use {measuredCpm}', { measuredCpm })}</Button>
             )}
           </div>
         )}
@@ -663,43 +658,42 @@ export const VoiceCalibrationDialog: React.FC<{
         {reference && registerRow(ready?.wav ?? null, true)}
         {registeredRow}
         <div style={{ ...muted, marginTop: 4 }}>
-          Unhappy with it? Record more sentences, or retake the session. More speech also makes a better training set.
+          {t('Unhappy with it? Record more sentences, or retake the session. More speech also makes a better training set.')}
         </div>
       </div>
     );
     actions = (
       <>
-        <Button sx={btn} onClick={() => void exportSet(set)}>Export recordings…</Button>
-        <Button sx={btn} onClick={() => begin(set)}>Record more</Button>
+        <Button sx={btn} onClick={() => void exportSet(set)}>{t('Export recordings…')}</Button>
+        <Button sx={btn} onClick={() => begin(set)}>{t('Record more')}</Button>
         <span style={{ flex: 1 }} />
-        <Button variant={registered ? 'contained' : 'text'} sx={btn} onClick={onClose}>{registered ? 'Done' : 'Close'}</Button>
+        <Button variant={registered ? 'contained' : 'text'} sx={btn} onClick={onClose}>{registered ? t('Done') : t('Close')}</Button>
       </>
     );
   } else if (step === 'file') {
-    title = 'Use an audio file as the voice';
+    title = t('Use an audio file as the voice');
     content = (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 14, lineHeight: 1.7 }}>
-          Pick a recording of one speaker — clean speech, no music. MDP trims the silence at both ends and uses
-          at most the first {REFERENCE_MAX_SEC} s (10–25 s of steady speech is ideal).
+          {t('Pick a recording of one speaker — clean speech, no music. MDP trims the silence at both ends and uses at most the first {REFERENCE_MAX_SEC} s (10–25 s of steady speech is ideal).', { REFERENCE_MAX_SEC })}
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button variant="outlined" component="label" sx={btn} disabled={loadingFile}>
-            {loadingFile ? <CircularProgress size={16} /> : file ? 'Choose another file…' : 'Choose an audio file…'}
+            {loadingFile ? <CircularProgress size={16} /> : file ? t('Choose another file…') : t('Choose an audio file…')}
             <input hidden type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.opus"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadFile(f); }} />
           </Button>
-          {file && <span style={{ fontSize: 13 }}>{file.fileName} → {file.sec.toFixed(1)} s{file.cut ? ' (cut)' : ''}</span>}
+          {file && <span style={{ fontSize: 13 }}>{file.fileName} → {t('{n} s', { n: file.sec.toFixed(1) })}{file.cut ? t(' (cut)') : ''}</span>}
         </div>
         {file && file.sec < MIN_SPEECH_SEC && (
-          <div style={{ fontSize: 13, color: warnColor }}>Only {file.sec.toFixed(1)} s of audio — the voice may not come through well.</div>
+          <div style={{ fontSize: 13, color: warnColor }}>{t('Only {sec} s of audio — the voice may not come through well.', { sec: file.sec.toFixed(1) })}</div>
         )}
         {file && (
           <>
             {noiseRow(() => file.url)}
             <FormControlLabel sx={{ alignItems: 'flex-start' }}
               control={<Checkbox size="small" checked={consentOwner} onChange={(e) => setConsentOwner(e.target.checked)} sx={{ pt: 0.25 }} />}
-              label={<span style={{ fontSize: 13 }}>This is my own voice, or the speaker has agreed to its use for speech synthesis.</span>} />
+              label={<span style={{ fontSize: 13 }}>{t('This is my own voice, or the speaker has agreed to its use for speech synthesis.')}</span>} />
             {sharedConsent}
             {registerRow(ready?.wav ?? null, consentOwner)}
             {registeredRow}
@@ -707,7 +701,7 @@ export const VoiceCalibrationDialog: React.FC<{
         )}
       </div>
     );
-    actions = <Button variant={registered ? 'contained' : 'text'} sx={btn} onClick={onClose}>{registered ? 'Done' : 'Close'}</Button>;
+    actions = <Button variant={registered ? 'contained' : 'text'} sx={btn} onClick={onClose}>{registered ? t('Done') : t('Close')}</Button>;
   }
 
   return (
@@ -717,7 +711,7 @@ export const VoiceCalibrationDialog: React.FC<{
         {content}
         {error && <div style={{ fontSize: 13, color: errColor, marginTop: 10 }}>{error}</div>}
         {step === 'record' && countChars(sentence) > 0 && (
-          <div style={{ ...muted, marginTop: 12 }}>Space = record / stop · Enter = keep · R = retake · P = play back</div>
+          <div style={{ ...muted, marginTop: 12 }}>{t('Space = record / stop · Enter = keep · R = retake · P = play back')}</div>
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>{actions}</DialogActions>

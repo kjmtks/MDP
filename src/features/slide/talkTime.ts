@@ -18,6 +18,7 @@
 // can be calibrated). Defaults to 320 (Japanese ≈300–350). A measured time is
 // passed in too (`measuredSec`, put on the slide by rehearsalStore.withMeasuredTimes).
 import { stripScriptMarkers } from '../autoplay/autoplay';
+import { t } from '../../i18n';
 
 export const DEFAULT_READING_CPM = 320;
 const BASE_SEC = 20;        // per improvised slide, before content
@@ -128,8 +129,8 @@ export function estimateTalkMinutes(slides: any[], cpm?: number): number {
 // "≈ 12.5 min" / "< 1 min" for the overview.
 export function formatTalkMinutes(min: number): string {
   if (min <= 0) return '—';
-  if (min < 1) return '< 1 min';
-  return `≈ ${min % 1 === 0 ? min : min.toFixed(1)} min`;
+  if (min < 1) return t('< 1 min');
+  return t('≈ {n} min', { n: min % 1 === 0 ? min : min.toFixed(1) });
 }
 
 // "12:05" / "-1:20" clock for the presenter (negative = over budget).

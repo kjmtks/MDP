@@ -10,6 +10,7 @@ import { remarkKey, remarkKind, type SlideRemark } from './checkTypes';
 import { useSlideRemarks } from './checkMarks';
 import { personaKey, useSlideLayer } from '../../review/reviewPinsStore';
 import './remarks.css';
+import { t, useLang } from '../../../i18n';
 
 // The personas' remarks on the previewed slide (a persona check's `remarks`): each one a
 // small face beside what it points at — the persona's avatar with the sign of its kind (?
@@ -53,6 +54,7 @@ export const RemarkPins: React.FC<{
   onOpenChecks: (r: SlideRemark) => void;
   onHidePersona: (r: SlideRemark) => void;
 }> = ({ remarks, container, avoid, onReply, onOpenChecks, onHidePersona }) => {
+  useLang();
   const [layout, setLayout] = useState<{ pins: Pin[]; size: number }>({ pins: [], size: PIN });
   const [hover, setHover] = useState<{ key: string; at: DOMRect } | null>(null);
   const [open, setOpen] = useState<{ key: string; el: HTMLElement } | null>(null);
@@ -124,7 +126,7 @@ export const RemarkPins: React.FC<{
             key={p.key} type="button"
             className={`mdp-remark-pin mdp-interactive ${p.r.check}${p.loose ? ' loose' : ''}${p.r.changed ? ' changed' : ''}${open?.key === p.key ? ' on' : ''}`}
             data-remark={p.key} data-kind={p.r.kind} data-check={p.r.check} data-persona={p.r.persona}
-            aria-label={`${p.r.title || p.r.persona} (${k.label}): ${plainText(p.r.line)}`}
+            aria-label={t('{name} ({kind}): {line}', { name: p.r.title || p.r.persona, kind: t(k.label), line: plainText(p.r.line) })}
             onMouseEnter={(e) => setHover({ key: p.key, at: e.currentTarget.getBoundingClientRect() })} onMouseLeave={() => setHover((h) => (h?.key === p.key ? null : h))}
             onClick={(e) => { e.stopPropagation(); setHover(null); setOpen({ key: p.key, el: e.currentTarget }); }}
             style={{ left: p.x, top: p.y, width: P, height: P, ['--pin' as string]: `${P}px` }}
@@ -136,9 +138,9 @@ export const RemarkPins: React.FC<{
       })}
       {hovered && hover && !opened && createPortal(
         <div className="mdp-remark-bubble" style={bubbleAt(hover.at)}>
-          <div className="mdp-remark-bubble-head"><b>{hovered.r.title || hovered.r.persona}</b> · {remarkKind(hovered.r.check, hovered.r.kind).label}</div>
+          <div className="mdp-remark-bubble-head"><b>{hovered.r.title || hovered.r.persona}</b> · {t(remarkKind(hovered.r.check, hovered.r.kind).label)}</div>
           <div className="mdp-remark-bubble-line"><RichText text={hovered.r.line} /></div>
-          {hovered.r.changed && <div className="mdp-remark-bubble-note">the slide changed after this check</div>}
+          {hovered.r.changed && <div className="mdp-remark-bubble-note">{t('the slide changed after this check')}</div>}
         </div>,
         document.body,
       )}
@@ -185,10 +187,17 @@ function bubbleAt(at: DOMRect): React.CSSProperties {
 }
 
 const RemarkDetail: React.FC<{ r: SlideRemark; onReply?: () => void; onOpenChecks: () => void; onHide: () => void }> = ({ r, onReply, onOpenChecks, onHide }) => {
+  useLang();
   const k = remarkKind(r.check, r.kind);
   const nums = r.check === 'audience'
-    ? (r.value != null ? `predicted ${r.value}${r.goal != null ? ` / target ${r.goal}` : ''} on this slide` : '')
-    : (r.comfort != null ? `comfort ${r.comfort}${r.goal != null ? ` / ${r.goal}` : ''} · mastery ${r.mastery ?? '—'}` : '');
+    ? (r.value != null
+      ? (r.goal != null ? t('predicted {value} / target {goal} on this slide', { value: r.value, goal: r.goal }) : t('predicted {value} on this slide', { value: r.value }))
+      : '')
+    : (r.comfort != null
+      ? (r.goal != null
+        ? t('comfort {comfort} / {goal} · mastery {mastery}', { comfort: r.comfort, goal: r.goal, mastery: r.mastery ?? '—' })
+        : t('comfort {comfort} · mastery {mastery}', { comfort: r.comfort, mastery: r.mastery ?? '—' }))
+      : '');
   const short = r.check === 'audience' ? r.value != null && r.goal != null && r.value < r.goal : r.comfort != null && r.goal != null && r.comfort < r.goal;
   return (
     // a click in here must not reach the slide under it (the popover is in a portal, but React
@@ -198,18 +207,18 @@ const RemarkDetail: React.FC<{ r: SlideRemark; onReply?: () => void; onOpenCheck
         <PersonaAvatar persona={{ name: r.persona, title: r.title, color: r.color || '#607d8b', iconPath: r.iconPath }} size={34} />
         <div>
           <div className="mdp-remark-detail-name">{r.title || r.persona}</div>
-          <div className="mdp-remark-detail-sub">{r.check === 'audience' ? 'audience persona' : 'presenter'} · <span className={`mdp-remark-kind ${r.check}`}>{k.glyph} {k.label}</span></div>
+          <div className="mdp-remark-detail-sub">{r.check === 'audience' ? t('audience persona') : t('presenter')} · <span className={`mdp-remark-kind ${r.check}`}>{k.glyph} {t(k.label)}</span></div>
         </div>
       </div>
       <div className="mdp-remark-detail-line"><RichText text={r.line} /></div>
       {r.quote && <div className="mdp-remark-detail-quote">「{r.quote}」</div>}
       {r.detail && <div className="mdp-remark-detail-body"><RichText text={r.detail} block /></div>}
       {nums && <div className={`mdp-remark-detail-nums${short ? ' short' : ''}`}>{short ? '▼ ' : ''}{nums}</div>}
-      {r.changed && <div className="mdp-remark-detail-note">The slide changed after this check — what it points at may have moved or gone.</div>}
+      {r.changed && <div className="mdp-remark-detail-note">{t('The slide changed after this check — what it points at may have moved or gone.')}</div>}
       <div className="mdp-remark-detail-acts">
-        {onReply && <Button size="small" variant="contained" onClick={onReply} data-act="remark-reply" sx={{ textTransform: 'none' }}>Reply…</Button>}
-        <Button size="small" onClick={onOpenChecks} data-act="remark-checks" sx={{ textTransform: 'none' }}>Open in Checks</Button>
-        <Button size="small" onClick={onHide} data-act="remark-hide" sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>Hide {r.title || r.persona}</Button>
+        {onReply && <Button size="small" variant="contained" onClick={onReply} data-act="remark-reply" sx={{ textTransform: 'none' }}>{t('Reply…')}</Button>}
+        <Button size="small" onClick={onOpenChecks} data-act="remark-checks" sx={{ textTransform: 'none' }}>{t('Open in Checks')}</Button>
+        <Button size="small" onClick={onHide} data-act="remark-hide" sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>{t('Hide {name}', { name: r.title || r.persona })}</Button>
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import { SlideView } from './SlideView';
 import { estimateTalkMinutes, formatTalkMinutes, slideTimeBasis } from '../talkTime';
 import { useAppSettings } from '../../settings/AppSettingsContext';
 import type { Stroke } from '../../drawing/components/DrawingOverlay';
+import { t, useLang } from '../../../i18n';
 
 interface SlideOverviewGridProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -18,6 +19,7 @@ interface SlideOverviewGridProps {
 }
 
 export const SlideOverviewGrid: React.FC<SlideOverviewGridProps> = React.memo(({ slides, currentSlideIndex, slideSize, drawings, onSelectSlide, basePath }) => {
+  useLang();
   const { settings } = useAppSettings();
   const cpm = settings.readingCharsPerMin;
   const visibleCount = slides.filter((s) => !s.isHidden).length;
@@ -57,15 +59,14 @@ export const SlideOverviewGrid: React.FC<SlideOverviewGridProps> = React.memo(({
   return (
     <div ref={boxRef} className="slide-overview" style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', backgroundColor: '#202020', display: 'flex', flexDirection: 'column' }}>
       <div style={{ position: 'sticky', top: 0, zIndex: 1, backgroundColor: '#202020', padding: compact ? '6px 10px 5px' : '1rem 2rem 0.6rem', display: 'flex', alignItems: 'baseline', gap: compact ? '0.6rem' : '1.25rem', fontSize: compact ? '0.72rem' : '0.85rem', borderBottom: '1px solid var(--app-border)' }}>
-        <span style={{ color: 'var(--app-text-secondary)', fontWeight: 600 }}>{visibleCount} slide{visibleCount === 1 ? '' : 's'}</span>
+        <span style={{ color: 'var(--app-text-secondary)', fontWeight: 600 }}>{visibleCount === 1 ? t('{visibleCount} slide', { visibleCount }) : t('{visibleCount} slides', { visibleCount })}</span>
         <span
           style={{ color: 'var(--app-text-muted)' }}
-          title={'Estimated talk time — each slide\'s <!-- @time … --> if set; else, for a slide with a @script, its narration as measured '
-            + '(the auto-play or a narrated video with “Update the time estimates”, until the script is edited) or the script\'s length '
-            + 'at your reading speed; else a complexity estimate. A pacing guide, not exact.'
-            + (measured ? ` ${measured} slide${measured === 1 ? '' : 's'} measured.` : '')}
+          title={t('Estimated talk time — each slide\'s <!-- @time … --> if set; else, for a slide with a @script, its narration as measured (the auto-play or a narrated video with “Update the time estimates”, until the script is edited) or the script\'s length at your reading speed; else a complexity estimate. A pacing guide, not exact.')
+            // The second sentence's key starts with the space that separates it (none in Japanese).
+            + (measured ? (measured === 1 ? t(' {measured} slide measured.', { measured }) : t(' {measured} slides measured.', { measured })) : '')}
         >
-          {formatTalkMinutes(minutes)} talk{measured ? <span style={{ marginLeft: '0.5em' }}>· {measured} measured</span> : null}
+          {t('{time} talk', { time: formatTalkMinutes(minutes) })}{measured ? <span style={{ marginLeft: '0.5em' }}>· {t('{measured} measured', { measured })}</span> : null}
         </span>
       </div>
       <div style={{ padding: pad, display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(${minCol}px, 100%), 1fr))`, gap, alignContent: 'flex-start' }}>

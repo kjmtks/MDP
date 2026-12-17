@@ -1,6 +1,7 @@
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import { RangeSetBuilder, StateField, type EditorState } from '@codemirror/state';
 import { changeCannotAffectMarkers } from './decoChangeMap';
+import { t } from '../../../i18n';
 
 class NoteWidget extends WidgetType {
   readonly pos: number;
@@ -31,7 +32,7 @@ class NoteWidget extends WidgetType {
     span.style.fontWeight = 'bold';
     span.style.userSelect = 'none';
     span.style.border = '1px solid color-mix(in srgb, var(--app-accent) 30%, transparent)';
-    span.title = 'Click to expand note';
+    span.title = t('Click to expand note');
 
     span.addEventListener('mousedown', (e) => {
       e.preventDefault();

@@ -15,6 +15,8 @@ import { RichText } from '../../review/RichText';
 import { appThemeVariant } from '../../../styles/appThemes';
 import type { StoryFinding, StoryNode, StoryPositions, StoryView } from './storyTypes';
 import { KIND_NONE_COLOR, kindInfo, questionOf } from './storyTypes';
+import { t, tFor, useLang } from '../../../i18n';
+import { useFlowAriaLabels } from '../flowAria';
 
 export type StorySel = { kind: 'node'; id: string } | { kind: 'edge'; from: string; to: string; type: 'main' | 'related' } | null;
 
@@ -154,7 +156,7 @@ function placeNodes(view: StoryView, auto: Record<string, { x: number; y: number
 const pageLabel = (s: { slide: number | null; page: number | null }, view: StoryView) => {
   if (s.slide == null) return null;
   const f = view.slides[s.slide - 1];
-  if (f?.cover) return 'cover';
+  if (f?.cover) return t('cover');
   if (f?.hidden) return `s${s.slide}`;
   return s.page != null ? `p.${s.page}` : `s${s.slide}`;
 };
@@ -176,6 +178,7 @@ type NodeData = {
 type FlowNode = Node<NodeData, 'story'>;
 
 const StoryNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
+  useLang();
   const { node: n, view } = data;
   const act = useContext(Actions);
   const q = questionOf(n);
@@ -195,23 +198,23 @@ const StoryNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
         <span style={{ flex: 1 }} />
         {chips.map((s) => {
           const label = pageLabel(s, view);
-          if (!label) return <span key={s.id} className="mdp-story-page bad" title={`No slide has the id #${s.id}`}>#{s.id}</span>;
+          if (!label) return <span key={s.id} className="mdp-story-page bad" title={t('No slide has the id #{id}', { id: s.id })}>#{s.id}</span>;
           return (
             <button
               key={s.id} type="button" className={`mdp-story-page nodrag nopan${s.slide === data.currentSlide ? ' cur' : ''}`}
-              data-peek-slide={s.slide} data-peek-caption={`${label} — ${s.heading || '(no heading)'}`} aria-label={`${label} — ${s.heading || '(no heading)'}`}
+              data-peek-slide={s.slide} data-peek-caption={`${label} — ${s.heading || t('(no heading)')}`} aria-label={`${label} — ${s.heading || t('(no heading)')}`}
               onClick={(e) => { e.stopPropagation(); if (s.slide) act.goto(s.slide); }}
               onDoubleClick={(e) => e.stopPropagation()}
             >{label}</button>
           );
         })}
         {n.slides.length > chips.length && <span className="mdp-story-num">+{n.slides.length - chips.length}</span>}
-        {data.level && <span className={`mdp-story-flag ${data.level}`} title="See the analysis">{data.level === 'error' ? '✗' : '⚠'}</span>}
+        {data.level && <span className={`mdp-story-flag ${data.level}`} title={t('See the analysis')}>{data.level === 'error' ? '✗' : '⚠'}</span>}
       </div>
-      <div className="mdp-story-node-title">{n.title ? <RichText text={n.title} /> : <i style={{ opacity: 0.6 }}>(untitled)</i>}</div>
+      <div className="mdp-story-node-title">{n.title ? <RichText text={n.title} /> : <i style={{ opacity: 0.6 }}>{t('(untitled)')}</i>}</div>
       {q && <div className="mdp-story-node-q"><b>?</b><RichText text={q} /></div>}
-      <Handle type="source" position={Position.Bottom} id="b" className="mdp-story-h mdp-story-h-main" title="Drag: the main line goes on from here" />
-      <Handle type="source" position={Position.Right} id="r" className="mdp-story-h mdp-story-h-rel" style={{ top: '30%' }} title="Drag: a relation (dashed) from here" />
+      <Handle type="source" position={Position.Bottom} id="b" className="mdp-story-h mdp-story-h-main" title={t('Drag: the main line goes on from here')} />
+      <Handle type="source" position={Position.Right} id="r" className="mdp-story-h mdp-story-h-rel" style={{ top: '30%' }} title={t('Drag: a relation (dashed) from here')} />
     </div>
   );
 };
@@ -281,6 +284,8 @@ const worst = (fs: StoryFinding[]): 'error' | 'warn' | null =>
 const Inner = forwardRef<StoryGraphHandle, StoryGraphProps>(function Inner(props, ref) {
   const { view, positions, sel, current, currentSlide, showRelations, focus, wide } = props;
   const rf = useReactFlow<FlowNode, FlowEdge>();
+  const lang = useLang();
+  const ariaLabels = useFlowAriaLabels();
   const cb = useRef(props);
   useEffect(() => { cb.current = props; });
 
@@ -317,6 +322,7 @@ const Inner = forwardRef<StoryGraphHandle, StoryGraphProps>(function Inner(props
   const builtEdges = useMemo<FlowEdge[]>(() => {
     const ids = new Set(view.nodes.map((n) => n.id));
     const heightOf = new Map(view.nodes.map((n) => [n.id, estHeight(n)]));
+    const titleOf = new Map(view.nodes.map((n) => [n.id, n.title || n.id]));
     const out: FlowEdge[] = [];
     for (const e of view.edges) {
       if (!ids.has(e.from) || !ids.has(e.to) || e.from === e.to) continue;
@@ -333,6 +339,7 @@ const Inner = forwardRef<StoryGraphHandle, StoryGraphProps>(function Inner(props
         out.push({
           id: edgeId(e.from, e.to, 'main'), source: e.from, target: e.to, sourceHandle: 'b', targetHandle: into, type: 'main',
           selected: isSel, zIndex: 1,
+          ariaLabel: tFor(lang, 'Main line: {from} → {to}', { from: titleOf.get(e.from), to: titleOf.get(e.to) }),
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: isSel ? 'var(--app-accent)' : 'var(--story-main)' },
           data: { type: 'main', label: e.label, sel: isSel, dim },
         });
@@ -343,13 +350,16 @@ const Inner = forwardRef<StoryGraphHandle, StoryGraphProps>(function Inner(props
         out.push({
           id: edgeId(e.from, e.to, 'related'), source: e.from, target: e.to, sourceHandle: 'r', targetHandle: toRight ? 'lt' : 'rt', type: 'related',
           selected: isSel, zIndex: 0,
+          ariaLabel: e.label
+            ? tFor(lang, 'Relation ({label}): {from} → {to}', { label: e.label, from: titleOf.get(e.from), to: titleOf.get(e.to) })
+            : tFor(lang, 'Relation: {from} → {to}', { from: titleOf.get(e.from), to: titleOf.get(e.to) }),
           markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: isSel ? 'var(--app-accent)' : 'var(--story-rel)' },
           data: { type: 'related', label: e.label, sel: isSel, dim },
         });
       }
     }
     return out;
-  }, [view, showRelations, sel, focus, place]);
+  }, [view, showRelations, sel, focus, place, lang]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(builtNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(builtEdges);
@@ -475,6 +485,7 @@ const Inner = forwardRef<StoryGraphHandle, StoryGraphProps>(function Inner(props
       className={`mdp-story-flow${connecting ? ' connecting' : ''}`}
       nodes={nodes}
       edges={edges}
+      ariaLabelConfig={ariaLabels}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}

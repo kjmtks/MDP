@@ -7,6 +7,7 @@
 // the job is queued (shareThisTab). Chromium only (Chrome, Edge): the others cannot
 // share a tab with its sound, or crop it.
 import type { VideoProgress } from './videoTypes';
+import { t } from '../../i18n';
 
 const BAR = 44;   // the status bar above the show — outside the recorded region
 
@@ -56,11 +57,11 @@ export function openWebShow(jobId: string, slide: { width: number; height: numbe
   const dot = document.createElement('span');
   Object.assign(dot.style, { width: '10px', height: '10px', borderRadius: '50%', background: '#e5484d', flex: '0 0 auto' });
   const text = document.createElement('span');
-  text.textContent = 'Preparing the narrated video…';
+  text.textContent = t('Preparing the narrated video…');
   Object.assign(text.style, { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.textContent = 'Cancel';
+  cancel.textContent = t('Cancel');
   Object.assign(cancel.style, {
     padding: '5px 14px', borderRadius: '6px', border: '1px solid #4a4e58', background: '#1f2228', color: '#e8e8ea', cursor: 'pointer',
   });
@@ -70,7 +71,7 @@ export function openWebShow(jobId: string, slide: { width: number; height: numbe
   const stage = document.createElement('div');
   Object.assign(stage.style, { flex: '1', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' });
   const frame = document.createElement('iframe');
-  frame.title = 'Narrated video';
+  frame.title = t('Narrated video');
   frame.allow = 'autoplay';
   frame.src = `${window.location.pathname}#/show-export?job=${encodeURIComponent(jobId)}`;
   Object.assign(frame.style, { border: '0', display: 'block', background: '#000' });
@@ -101,10 +102,10 @@ export function openWebShow(jobId: string, slide: { width: number; height: numbe
     },
     status: (p) => {
       text.textContent = p.stage === 'prepare'
-        ? (p.total ? `Synthesizing the narration ${p.done}/${p.total}…` : 'Preparing the narrated video…')
+        ? (p.total ? t('Synthesizing the narration {done}/{total}…', { done: p.done, total: p.total }) : t('Preparing the narrated video…'))
         : p.stage === 'record'
-          ? `Recording the narrated video · line ${p.done}/${p.total} · ${clock(p.seconds)} — keep this tab open`
-          : 'Finishing the video…';
+          ? t('Recording the narrated video · line {done}/{total} · {time} — keep this tab open', { done: p.done, total: p.total, time: clock(p.seconds) })
+          : t('Finishing the video…');
     },
     close: () => {
       window.removeEventListener('resize', fit);

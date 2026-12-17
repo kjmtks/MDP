@@ -28,8 +28,10 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import jsQR from 'jsqr';
 
 import '../../App.css';
+import { t, useLang } from '../../i18n';
 
 export default function RemotePage() {
+  useLang();
   const [channelId, setChannelId] = useState<string | null>(() => {
     const query = window.location.hash.split('?')[1] || window.location.search;
     const params = new URLSearchParams(query);
@@ -242,7 +244,7 @@ export default function RemotePage() {
       })
       .catch(err => {
         setIsScanning(false);
-        reportError('Camera access denied or not supported.', { detail: err, severity: 'warning' });
+        reportError(t('Camera access denied or not supported.'), { detail: err, severity: 'warning' });
       });
   };
 
@@ -367,11 +369,11 @@ export default function RemotePage() {
     return (
       <div style={{ width: '100vw', height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#222' }}>
         <Paper sx={{ p: 4, width: '90%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <Typography variant="h5" align="center">Remote Control</Typography>
-          <TextField label="Connection Token" value={inputToken} onChange={e => setInputToken(e.target.value)} variant="outlined" fullWidth />
-          <Button variant="contained" size="large" onClick={handleConnect} startIcon={<LinkIcon />}>Connect</Button>
-          <Button variant="outlined" size="large" onClick={startScan} startIcon={<QrCodeScannerIcon />}>Scan QR Code</Button>
-          <Button variant="text" onClick={() => { window.location.href = window.location.href.split('#')[0] + '#/'; }} sx={{ mt: 1, color: '#888' }}>Back to Editor</Button>
+          <Typography variant="h5" align="center">{t('Remote Control')}</Typography>
+          <TextField label={t('Connection Token')} value={inputToken} onChange={e => setInputToken(e.target.value)} variant="outlined" fullWidth />
+          <Button variant="contained" size="large" onClick={handleConnect} startIcon={<LinkIcon />}>{t('Connect')}</Button>
+          <Button variant="outlined" size="large" onClick={startScan} startIcon={<QrCodeScannerIcon />}>{t('Scan QR Code')}</Button>
+          <Button variant="text" onClick={() => { window.location.href = window.location.href.split('#')[0] + '#/'; }} sx={{ mt: 1, color: '#888' }}>{t('Back to Editor')}</Button>
         </Paper>
 
         <Dialog open={isScanning} onClose={stopScan} maxWidth="sm" fullWidth>
@@ -379,7 +381,7 @@ export default function RemotePage() {
                 <video ref={videoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 <canvas ref={canvasRef} style={{ display: 'none' }} />
                 <IconButton onClick={stopScan} sx={{ position: 'absolute', top: 10, right: 10, color: 'white', bgcolor: 'rgba(0,0,0,0.5)' }}><CloseIcon /></IconButton>
-                <Typography sx={{ position: 'absolute', bottom: 20, color: 'white', bgcolor: 'rgba(0,0,0,0.5)', px: 2, borderRadius: 1 }}>Scanning...</Typography>
+                <Typography sx={{ position: 'absolute', bottom: 20, color: 'white', bgcolor: 'rgba(0,0,0,0.5)', px: 2, borderRadius: 1 }}>{t('Scanning...')}</Typography>
             </Box>
         </Dialog>
       </div>
@@ -389,8 +391,8 @@ export default function RemotePage() {
   if (!curImage && !deck) {
     return (
       <div style={{ width: '100vw', height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#222', color: 'white' }}>
-        <Typography>Connecting to Host...</Typography>
-        <Button sx={{ml:2}} onClick={() => setChannelId(null)}>Cancel</Button>
+        <Typography>{t('Connecting to Host...')}</Typography>
+        <Button sx={{ml:2}} onClick={() => setChannelId(null)}>{t('Cancel')}</Button>
       </div>
     );
   }
@@ -412,22 +414,22 @@ export default function RemotePage() {
       )}
       <Dialog open={!!layoutResult} onClose={() => setLayoutResult(null)} maxWidth="sm" fullWidth>
         <DialogTitle>
-          Line breaks: this device vs the PC
-          <IconButton aria-label="close" onClick={() => setLayoutResult(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseIcon /></IconButton>
+          {t('Line breaks: this device vs the PC')}
+          <IconButton aria-label={t('close')} onClick={() => setLayoutResult(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseIcon /></IconButton>
         </DialogTitle>
         <DialogContent>
           {layoutResult?.error ? (
             <Typography color="error">{layoutResult.error}</Typography>
           ) : layoutResult && !layoutResult.diffs.length ? (
-            <Typography>The same as the PC on all {layoutResult.slides} slides: every line starts at the same character.</Typography>
+            <Typography>{t('The same as the PC on all {slides} slides: every line starts at the same character.', { slides: layoutResult.slides })}</Typography>
           ) : layoutResult && (
             <>
-              <Typography sx={{ mb: 1 }}>The same as the PC on {layoutResult.same} of {layoutResult.slides} slides. Where they differ:</Typography>
+              <Typography sx={{ mb: 1 }}>{t('The same as the PC on {same} of {slides} slides. Where they differ:', { same: layoutResult.same, slides: layoutResult.slides })}</Typography>
               {layoutResult.diffs.map((d, i) => (
                 <Box key={i} sx={{ mb: 1.5, p: 1, border: '1px solid #ddd', borderRadius: 1 }}>
-                  <Typography variant="subtitle2">Slide {d.slide}{d.text ? ` — “${d.text}”` : ''}</Typography>
-                  <Typography variant="body2" sx={{ color: '#555' }}>PC: {d.host.join(' ⏎ ')}</Typography>
-                  <Typography variant="body2" sx={{ color: '#b45309' }}>This device: {d.device.join(' ⏎ ')}</Typography>
+                  <Typography variant="subtitle2">{d.text ? t('Slide {slide} — “{text}”', { slide: d.slide, text: d.text }) : t('Slide {slide}', { slide: d.slide })}</Typography>
+                  <Typography variant="body2" sx={{ color: '#555' }}>{t('PC: {lines}', { lines: d.host.join(' ⏎ ') })}</Typography>
+                  <Typography variant="body2" sx={{ color: '#b45309' }}>{t('This device: {lines}', { lines: d.device.join(' ⏎ ') })}</Typography>
                 </Box>
               ))}
             </>
@@ -447,12 +449,12 @@ export default function RemotePage() {
 
       <div style={{ height: 40, background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 16px', color: 'white', flexShrink: 0 }}>
         <div style={{ fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '12px' }}>
-          Remote
-          <Button size="small" onClick={() => { window.location.href = window.location.href.split('#')[0] + '#/'; }} sx={{ color: '#aaa', minWidth: 'auto', p: 0, textTransform: 'none', '&:hover': { color: '#fff' } }}>← Editor</Button>
+          {t('Remote')}
+          <Button size="small" onClick={() => { window.location.href = window.location.href.split('#')[0] + '#/'; }} sx={{ color: '#aaa', minWidth: 'auto', p: 0, textTransform: 'none', '&:hover': { color: '#fff' } }}>{t('← Editor')}</Button>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           {deck && (
-            <Button size="small" disabled={!!layoutRun} title="Does this device break every line where the presenting computer does?"
+            <Button size="small" disabled={!!layoutRun} title={t('Does this device break every line where the presenting computer does?')}
               onClick={() => {
                 const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
                 layoutIdRef.current = id;
@@ -460,11 +462,11 @@ export default function RemotePage() {
                 setLayoutRun({ id, done: 0, total: deck.slides.length, waiting: false });
               }}
               sx={{ color: '#aaa', textTransform: 'none', minWidth: 'auto', '&:hover': { color: '#fff' } }}>
-              {layoutRun ? (layoutRun.waiting ? 'Comparing…' : `Measuring ${layoutRun.done}/${layoutRun.total}…`) : 'Compare with PC'}
+              {layoutRun ? (layoutRun.waiting ? t('Comparing…') : t('Measuring {done}/{total}…', { done: layoutRun.done, total: layoutRun.total })) : t('Compare with PC')}
             </Button>
           )}
-          <Button size="small" onClick={handleToggleOverview} startIcon={<GridViewIcon fontSize="small" />} sx={{ color: isOverview ? '#fff' : '#aaa', bgcolor: isOverview ? 'rgba(59,130,246,0.4)' : 'transparent', textTransform: 'none', minWidth: 'auto', '&:hover': { color: '#fff' } }}>Overview</Button>
-          <Button size="small" onClick={() => setChannelId(null)} sx={{ color: 'white' }}>Disconnect</Button>
+          <Button size="small" onClick={handleToggleOverview} startIcon={<GridViewIcon fontSize="small" />} sx={{ color: isOverview ? '#fff' : '#aaa', bgcolor: isOverview ? 'rgba(59,130,246,0.4)' : 'transparent', textTransform: 'none', minWidth: 'auto', '&:hover': { color: '#fff' } }}>{t('Overview')}</Button>
+          <Button size="small" onClick={() => setChannelId(null)} sx={{ color: 'white' }}>{t('Disconnect')}</Button>
         </div>
       </div>
 
@@ -482,7 +484,7 @@ export default function RemotePage() {
             >
               <div style={{ position: 'absolute', top: 2, left: 2, zIndex: 2, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 11, padding: '0 6px', borderRadius: 8 }}>{i + 1}</div>
               {img ? (
-                <img src={img} alt={`slide ${i + 1}`} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block' }} />
+                <img src={img} alt={t('slide {n}', { n: i + 1 })} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block' }} />
               ) : (
                 <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#999', fontSize: 12 }}>…</div>
               )}
@@ -543,7 +545,7 @@ export default function RemotePage() {
          ) : (
          <SlideScaler width={slideSize.width} height={slideSize.height}>
              <div style={{ position: 'relative', width: `${slideSize.width}px`, height: `${slideSize.height}px` }}>
-                <img src={curImage || ''} alt="slide" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'fill', pointerEvents: 'none', userSelect: 'none' }} />
+                <img src={curImage || ''} alt={t('slide')} draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'fill', pointerEvents: 'none', userSelect: 'none' }} />
                 <DrawingOverlay
                   width={slideSize.width}
                   height={slideSize.height}

@@ -4,6 +4,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import CloseFullscreenIcon from '@mui/icons-material/CloseFullscreen';
 import ClearAllIcon from '@mui/icons-material/ClearAll';
 import type { OpenTab } from '../../fileTree/hooks/useFileManager';
+import { t, useLang } from '../../../i18n';
 
 interface TabsBarProps {
   tabs: OpenTab[];
@@ -18,6 +19,7 @@ interface TabsBarProps {
 export const TabsBar: React.FC<TabsBarProps> = ({
   tabs, activeTabIndex, onTabClick, onTabClose, onTabReorder, onCloseOthers, onCloseAll
 }) => {
+  useLang();
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
 
   const [contextMenu, setContextMenu] = useState<{ mouseX: number; mouseY: number; index: number } | null>(null);
@@ -106,7 +108,7 @@ export const TabsBar: React.FC<TabsBarProps> = ({
           onTabClose(e as any, contextMenu!.index);
           handleCloseMenu();
         }}>
-          <ListItemIcon><CloseIcon fontSize="small" /></ListItemIcon> Close
+          <ListItemIcon><CloseIcon fontSize="small" /></ListItemIcon> {t('Close')}
         </MenuItem>
 
         <Divider />
@@ -118,7 +120,7 @@ export const TabsBar: React.FC<TabsBarProps> = ({
           }}
           disabled={tabs.length <= 1}
         >
-          <ListItemIcon><CloseFullscreenIcon fontSize="small" /></ListItemIcon> Close Others
+          <ListItemIcon><CloseFullscreenIcon fontSize="small" /></ListItemIcon> {t('Close Others')}
         </MenuItem>
 
         <MenuItem
@@ -128,7 +130,7 @@ export const TabsBar: React.FC<TabsBarProps> = ({
           }}
           sx={{ color: 'error.main' }}
         >
-          <ListItemIcon><ClearAllIcon fontSize="small" color="error" /></ListItemIcon> Close All
+          <ListItemIcon><ClearAllIcon fontSize="small" color="error" /></ListItemIcon> {t('Close All')}
         </MenuItem>
       </Menu>
     </>

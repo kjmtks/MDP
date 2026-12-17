@@ -6,10 +6,12 @@ import { useAppSettings } from '../../../features/settings/AppSettingsContext';
 import { ACTIONS, ACTIONS_BY_SCOPE, SCOPE_LABELS, type ShortcutScope, type ActionDef } from '../../../features/settings/shortcuts/registry';
 import { resolveKeys, findConflicts, prettyCombo } from '../../../features/settings/shortcuts/matcher';
 import { ShortcutCapture } from '../ShortcutCapture';
+import { t, useLang } from '../../../i18n';
 
 const SCOPES: ShortcutScope[] = ['global', 'editor', 'slideshow', 'presenter', 'manipulation'];
 
 export const ShortcutsSection: React.FC = () => {
+  useLang();
   const { settings, update, resetShortcut } = useAppSettings();
   const [capture, setCapture] = useState<string | null>(null);
   const conflicts = findConflicts(settings);
@@ -29,12 +31,12 @@ export const ShortcutsSection: React.FC = () => {
 
   return (
     <div>
-      <h2 className="settings-section-title">Shortcuts</h2>
-      <p className="settings-section-desc">Rebind keyboard shortcuts. Saved per workspace. A combo bound to two actions in the same group is highlighted.</p>
+      <h2 className="settings-section-title">{t('Shortcuts')}</h2>
+      <p className="settings-section-desc">{t('Rebind keyboard shortcuts. Saved per workspace. A combo bound to two actions in the same group is highlighted.')}</p>
 
       {SCOPES.map((scope) => (
         <div key={scope} className="settings-field">
-          <div className="settings-field-label">{SCOPE_LABELS[scope]}</div>
+          <div className="settings-field-label">{t(SCOPE_LABELS[scope])}</div>
           <table className="shortcut-table">
             <tbody>
               {ACTIONS_BY_SCOPE[scope].map((a) => {
@@ -42,10 +44,10 @@ export const ShortcutsSection: React.FC = () => {
                 const overridden = !!settings.shortcuts[a.id];
                 return (
                   <tr key={a.id}>
-                    <td className="shortcut-label">{a.label}</td>
+                    <td className="shortcut-label">{t(a.label)}</td>
                     <td className="shortcut-keys">
                       {a.immutable ? (
-                        <span className="shortcut-fixed">{a.defaultKeys.join(' ')} (fixed)</span>
+                        <span className="shortcut-fixed">{t('{keys} (fixed)', { keys: a.defaultKeys.map((k) => (k === 'Arrows' ? t('Arrows') : k)).join(' ') })}</span>
                       ) : (
                         keys.map((k) => {
                           const conflict = (conflicts.get(`${scope}::${k}`)?.length ?? 0) > 1;
@@ -66,11 +68,11 @@ export const ShortcutsSection: React.FC = () => {
                     <td className="shortcut-actions">
                       {!a.immutable && (
                         <>
-                          <Tooltip title="Add binding">
+                          <Tooltip title={t('Add binding')}>
                             <IconButton size="small" onClick={() => setCapture(a.id)} sx={{ color: 'var(--app-text-muted)' }}><AddIcon fontSize="small" /></IconButton>
                           </Tooltip>
                           {overridden && (
-                            <Tooltip title="Reset to default">
+                            <Tooltip title={t('Reset to default')}>
                               <IconButton size="small" onClick={() => resetShortcut(a.id)} sx={{ color: 'var(--app-text-muted)' }}><RestartAltIcon fontSize="small" /></IconButton>
                             </Tooltip>
                           )}

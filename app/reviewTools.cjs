@@ -41,7 +41,18 @@ function createReviewTools(h) {
     return { text: cur.text, facts: review.slideFacts(splitBlocks(cur.text)) };
   }
   const deckPathOf = async (p, baseDir) => (p.path ? requireDeckPath(p.path) : activeDeckPath(baseDir));
-  const snapshotList = (file) => file.snapshots.map(({ id, label, at, slides, by }) => ({ id, label, at, slides, by }));
+  // A snapshot's TEXT is kept under the workspace root's .mdp of the computer that took it,
+  // while its entry is in the review file beside the deck — shared when the deck is behind
+  // an SSH link. So another computer lists snapshots it does not have (2026-12-17: the
+  // Changes tab showed "ENOENT … review-snapshots …" on the author's second PC).
+  const ELSEWHERE = 'taken on another computer (a snapshot\'s text is kept on the computer that took it)';
+  const snapshotsHere = (baseDir, file) => Promise.all(file.snapshots.map((s) => {
+    try { return mdplink.vfsExists(vres(baseDir, s.path)).catch(() => false); } catch { return false; }
+  }));
+  async function snapshotList(baseDir, file) {
+    const here = await snapshotsHere(baseDir, file);
+    return file.snapshots.map(({ id, label, at, slides, by }, i) => ({ id, label, at, slides, by, ...(here[i] ? {} : { here: false }) }));
+  }
 
   async function readFlow(baseDir, deckPath) {
     try { return noBom(await mdplink.vfsReadText(vres(baseDir, review.flowPathFor(deckPath)))).replace(/\r\n?/g, '\n'); }
@@ -57,8 +68,8 @@ function createReviewTools(h) {
         const items = review.listItems(file, facts, { status, ...(p.slide !== undefined ? { slide: Number(p.slide) } : {}) });
         return {
           path: deckPath, file: review.reviewPathFor(deckPath), counts: review.countItems(file), status, items,
-          snapshots: snapshotList(file),
-          note: 'Each item: `slide` = where it is NOW (found again by the slide\'s @id / heading; `moved: true` = a guess), `page` = the number printed on it, `at` = what it points at (`target` as get_focus_targets names it, `quote` = words selected), `by` (human = the author of the deck, the person you work for — their comments come first), `kind` (comment / finding / question), `aspect` (clarity = will the students understand it, accuracy, effect = does it serve the lesson\'s goal, flow, style), `severity`, `rule: true` = the person wants this kept as a rule (record it in the folder\'s skill with patch_skill, then fix every slide of the same kind), `thread` = replies (the person\'s are `by: "human"` — follow them), `decision` = the PERSON\'s judgment of an AI\'s finding: "fix" = do it (right after their own comments), "later" = leave it open and untouched (not now), "skip" = will not fix — declined by the person (its reason in the thread; do not raise that kind again); no decision = not judged yet (`counts.toDecide`). After fixing, call resolve_review (resolved / declined with the reason / answered).',
+          snapshots: await snapshotList(baseDir, file),
+          note: 'A snapshot with `here: false` was taken on another computer — its text is kept there; get_changes compares with the ones on this computer. Each item: `slide` = where it is NOW (found again by the slide\'s @id / heading; `moved: true` = a guess), `page` = the number printed on it, `at` = what it points at (`target` as get_focus_targets names it, `quote` = words selected), `by` (human = the author of the deck, the person you work for — their comments come first), `kind` (comment / finding / question), `aspect` (clarity = will the students understand it, accuracy, effect = does it serve the lesson\'s goal, flow, style), `severity`, `rule: true` = the person wants this kept as a rule (record it in the folder\'s skill with patch_skill, then fix every slide of the same kind), `thread` = replies (the person\'s are `by: "human"` — follow them), `decision` = the PERSON\'s judgment of an AI\'s finding: "fix" = do it (right after their own comments), "later" = leave it open and untouched (not now), "skip" = will not fix — declined by the person (its reason in the thread; do not raise that kind again); no decision = not judged yet (`counts.toDecide`). After fixing, call resolve_review (resolved / declined with the reason / answered).',
         };
       }
 
@@ -115,17 +126,31 @@ function createReviewTools(h) {
         const deckPath = await deckPathOf(p, baseDir);
         const file = await readReview(baseDir, deckPath);
         if (!file.snapshots.length) throw new Error('This deck has no snapshot yet — take one with snapshot_deck before it is revised.');
-        const since = p.since === 'first' ? file.snapshots[0]
-          : p.since ? file.snapshots.find((s) => s.id === p.since)
-            : file.snapshots[file.snapshots.length - 1];
-        if (!since) throw new Error(`No snapshot "${p.since}" — get_review lists them.`);
+        const here = await snapshotsHere(baseDir, file);
+        const avail = file.snapshots.filter((_, i) => here[i]);
+        const takeHere = 'Take one on this computer with snapshot_deck before the deck is revised.';
+        let since;
+        if (p.since && p.since !== 'first') {
+          since = file.snapshots.find((s) => s.id === p.since);
+          if (!since) throw new Error(`No snapshot "${p.since}" — get_review lists them.`);
+          if (!here[file.snapshots.indexOf(since)]) {
+            throw new Error(`The snapshot "${since.id}" was ${ELSEWHERE}. ${avail.length ? `On this computer: ${avail.map((s) => `"${s.id}"`).join(', ')}.` : `None of this deck's snapshots is on this computer. ${takeHere}`}`);
+          }
+        } else {
+          since = p.since === 'first' ? avail[0] : avail[avail.length - 1];
+          if (!since) throw new Error(`This deck's snapshots were all ${ELSEWHERE}. ${takeHere}`);
+        }
         let before;
         try { before = noBom(await mdplink.vfsReadText(vres(baseDir, since.path))); }
         catch { throw new Error(`The snapshot "${since.id}" file is gone (${since.path}).`); }
         const { text } = await deckOf(baseDir, deckPath, true);
         const r = review.deckChanges(splitBlocks(before), splitBlocks(text), { withDiff: p.diff !== false, context: 1 });
+        // the default (newest / first) passed over snapshots this computer does not have
+        const passed = p.since && p.since !== 'first' ? 0
+          : p.since === 'first' ? file.snapshots.indexOf(since) : file.snapshots.length - 1 - file.snapshots.indexOf(since);
         return {
           path: deckPath, since: { id: since.id, label: since.label, at: since.at }, ...r,
+          ...(passed ? { elsewhere: `${passed} ${p.since === 'first' ? 'older' : 'newer'} snapshot(s) were ${ELSEWHERE}; compared with the ${p.since === 'first' ? 'oldest' : 'newest'} one on this computer.` } : {}),
           note: '`slide` = the slide now, `oldSlide` = where it was in the snapshot. Slides are matched by @id, then by their text, by heading, then in order. `diff`: "-" = the snapshot\'s line, "+" = now, "  …" = lines left out.',
         };
       }
@@ -252,9 +277,11 @@ function createReviewTools(h) {
         ]);
         const fc = flowText == null ? null : review.checkFlow(review.parseFlow(flowText), facts);
         const kit = kitStatus ? (() => { try { return kitStatus(); } catch { return null; } })() : null;
+        const here = await snapshotsHere(baseDir, file);   // the newest one THIS computer has
+        const lastHere = file.snapshots.filter((_, i) => here[i]).pop() || null;
         const { checks, canStart } = review.readinessChecks({
           personas: personas.map((x) => ({ name: x.name, primary: !!x.primary, configDir: x.configDir })),
-          skills: skillList.map((x) => x.name), flow: fc, facts, lastSnapshot: file.snapshots[file.snapshots.length - 1] || null, kit,
+          skills: skillList.map((x) => x.name), flow: fc, facts, lastSnapshot: lastHere, kit,
         });
         const counts = review.countItems(file);
         return {

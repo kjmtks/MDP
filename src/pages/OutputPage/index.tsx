@@ -23,6 +23,7 @@ import type { Stroke } from '../../features/drawing/components/DrawingOverlay';
 import type { MotionSpec } from '../../features/slide/parser/SlideContext';
 
 import '../../App.css';
+import { t, useLang } from '../../i18n';
 
 // The OUTPUT WINDOW: a chrome-less, aspect-locked mirror of the presentation, meant
 // to be the thing an audience sees — a screen-share region, a capture source for
@@ -53,6 +54,7 @@ interface SyncData {
 }
 
 export default function OutputPage() {
+  const lang = useLang();
   const { settings: appSettings } = useAppSettings();
   const [channelId] = useState<string | null>(() => {
     const query = window.location.hash.split('?')[1] || window.location.search;
@@ -138,8 +140,9 @@ export default function OutputPage() {
     }
   });
 
-  // Name the window so it is identifiable in a screen-share / capture picker.
-  useEffect(() => { document.title = 'MDP — Output'; }, []);
+  // Name the window so it is identifiable in a screen-share / capture picker (again
+  // when the app's language changes).
+  useEffect(() => { document.title = t('MDP — Output'); }, [lang]);
 
   // The theme stylesheet the deck is rendered with (re-fetched when it changes).
   useEffect(() => {
@@ -318,7 +321,7 @@ export default function OutputPage() {
     </SlideScaler>
   ), [slideSize, basePath, slideStyles, drawings, sendLinkNav, currentIndex, busFocus]);
 
-  if (!channelId) return <div style={{ padding: 20, color: '#888', background: '#000', height: '100vh' }}>Invalid channel</div>;
+  if (!channelId) return <div style={{ padding: 20, color: '#888', background: '#000', height: '100vh' }}>{t('Invalid channel')}</div>;
 
   return (
     <div style={{
@@ -327,7 +330,7 @@ export default function OutputPage() {
       cursor: (pointerIdle && !isOverview) ? 'none' : 'default',
     }}>
       {slides.length === 0 ? (
-        <div style={{ color: '#444', font: '13px system-ui, sans-serif', cursor: 'default' }}>Waiting for the presentation…</div>
+        <div style={{ color: '#444', font: '13px system-ui, sans-serif', cursor: 'default' }}>{t('Waiting for the presentation…')}</div>
       ) : isOverview ? (
         <div style={{ position: 'absolute', inset: 0, display: 'flex' }}>
           <SlideOverviewGrid slides={slides} currentSlideIndex={currentIndex} slideSize={slideSize} drawings={drawings} onSelectSlide={selectSlide} />

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Typography, CircularProgress } from '@mui/material';
 import { openPdfDocument, fetchPdfBytes, PDF_GOTO_PAGE_EVENT, PDF_PAGE_CHANGED_EVENT } from './pdfSetup';
+import { t, useLang } from '../../i18n';
 
 interface Props {
   // Workspace-relative path of the PDF (routed through the VFS — local, or a
@@ -22,6 +23,7 @@ const MAX_RENDERED = 24;
 // (IntersectionObserver) and is evicted when far away. Two-way synced with the
 // thumbnail rail via PDF_GOTO / PAGE_CHANGED events.
 export const PdfView: React.FC<Props> = ({ path, version }) => {
+  useLang();
   const hostRef = useRef<HTMLDivElement>(null);
   const prevPathRef = useRef<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -156,7 +158,7 @@ export const PdfView: React.FC<Props> = ({ path, version }) => {
           if (samePath && savedScroll) host.scrollTop = savedScroll;
         }
       } catch (e) {
-        if (!cancelled) { setError((e as Error)?.message || 'Failed to load PDF.'); setStatus('error'); }
+        if (!cancelled) { setError((e as Error)?.message || t('Failed to load PDF.')); setStatus('error'); }
       }
     })();
 
@@ -214,7 +216,7 @@ export const PdfView: React.FC<Props> = ({ path, version }) => {
       {status !== 'ready' && (
         <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'var(--app-text-disabled)', zIndex: 1, pointerEvents: 'none' }}>
           {status === 'loading'
-            ? <><CircularProgress size={24} sx={{ color: 'var(--app-accent)' }} /><Typography variant="body2">Loading PDF…</Typography></>
+            ? <><CircularProgress size={24} sx={{ color: 'var(--app-accent)' }} /><Typography variant="body2">{t('Loading PDF…')}</Typography></>
             : <Typography variant="body2" sx={{ color: 'var(--app-danger)' }}>{error}</Typography>}
         </Box>
       )}

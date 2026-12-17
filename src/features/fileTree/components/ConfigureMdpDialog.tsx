@@ -13,6 +13,7 @@ import { resolveMdpConfigDirs } from '../../workspace/mdpScope';
 import { syncOfficialCatalog } from '../../catalog/syncService';
 import { showAiPanel } from '../../../pages/EditorPage/dock/dockShared';
 import type { FileNode } from '../../../types';
+import { t, tRich, useLang } from '../../../i18n';
 
 interface Props {
   open: boolean;
@@ -46,6 +47,7 @@ const authorFieldSx = {
 // the AI's fields kept (patchContentFile). Read-only-aware: a save that fails (e.g. a
 // NAS share you don't own) is reported and the dialog stays open.
 export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree, onClose, onOpenFile }) => {
+  useLang();
   const [content, setContent] = useState<MdpContent>({});
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -65,9 +67,9 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
     setSyncBusy(true);
     try {
       await syncOfficialCatalog(ownerDir ? `${ownerDir}/` : '');
-      notify(`Official assets downloaded into ${configDir}.`);
+      notify(t('Official assets downloaded into {configDir}.', { configDir }));
     } catch {
-      reportError('Download failed — check your internet connection.');
+      reportError(t('Download failed — check your internet connection.'));
     } finally {
       setSyncBusy(false);
     }
@@ -120,10 +122,10 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
         if (Object.keys(author).length) c.author = author; else delete c.author;
         if (Object.keys(fonts).length) c.fonts = fonts; else delete c.fonts;
       });
-      notify('Saved .mdp configuration.');
+      notify(t('Saved .mdp configuration.'));
       onClose();
     } catch (e) {
-      reportError('Could not save — this .mdp may be read-only (e.g. a NAS share you don’t own).', { detail: e });
+      reportError(t('Could not save — this .mdp may be read-only (e.g. a NAS share you don’t own).'), { detail: e });
     } finally {
       setBusy(false);
     }
@@ -132,16 +134,16 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"
       slotProps={{ paper: { sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text-secondary)' } } }}>
-      <DialogTitle>Configure <code style={{ fontSize: '0.85em' }}>{configDir}</code></DialogTitle>
+      <DialogTitle>{tRich('Configure <0>{configDir}</0>', { 0: <code style={{ fontSize: '0.85em' }} /> }, { configDir })}</DialogTitle>
       <DialogContent>
         <Typography sx={{ fontSize: '0.78rem', color: 'var(--app-text-disabled)', mb: 1.5 }}>
-          Enable or disable modules for the decks beneath this folder. Choices cascade — a nearer <code>.mdp</code> overrides a further one. Unchecked = its <code>{'<!-- @name -->'}</code> directives render as nothing and it offers no snippets.
+          {tRich('Enable or disable modules for the decks beneath this folder. Choices cascade — a nearer <0>.mdp</0> overrides a further one. Unchecked = its <1><!-- @name --></1> directives render as nothing and it offers no snippets.', { 0: <code />, 1: <code /> })}
         </Typography>
         {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={22} sx={{ color: 'var(--app-accent)' }} /></Box>
         ) : (
           <Box sx={{ border: '1px solid var(--app-border)', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'var(--app-bg-elevated)' }}>
-            {modules.length === 0 && <Typography sx={{ px: 1.5, py: 1.25, color: 'var(--app-text-disabled)' }}>No modules loaded in this scope.</Typography>}
+            {modules.length === 0 && <Typography sx={{ px: 1.5, py: 1.25, color: 'var(--app-text-disabled)' }}>{t('No modules loaded in this scope.')}</Typography>}
             {modules.map((m) => (
               <Box component="label" key={m.name} sx={rowSx}>
                 <input type="checkbox" checked={enabledHere(m.name)} onChange={(e) => toggle(m.name, e.target.checked)} />
@@ -153,14 +155,14 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
           </Box>
         )}
 
-        <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>Author profile (this folder)</Typography>
+        <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>{t('Author profile (this folder)')}</Typography>
         <Typography sx={{ fontSize: '0.72rem', color: 'var(--app-text-disabled)', mb: 1 }}>
-          Pre-fills <code>@presenter / @affiliation / @contact</code> on decks created under this folder. Empty fields inherit from the parent <code>.mdp</code>, then the app-wide profile (Settings → Author profile).
+          {tRich('Pre-fills <0>@presenter / @affiliation / @contact</0> on decks created under this folder. Empty fields inherit from the parent <1>.mdp</1>, then the app-wide profile (Settings → Author profile).', { 0: <code />, 1: <code /> })}
         </Typography>
         <Stack direction="row" spacing={1}>
-          <TextField label="Name" size="small" value={content.author?.name || ''} onChange={(e) => setAuthorField('name', e.target.value)} sx={{ ...authorFieldSx, flex: 1 }} />
-          <TextField label="Affiliation" size="small" value={content.author?.affiliation || ''} onChange={(e) => setAuthorField('affiliation', e.target.value)} sx={{ ...authorFieldSx, flex: 1 }} />
-          <TextField label="Email" size="small" value={content.author?.email || ''} onChange={(e) => setAuthorField('email', e.target.value)} sx={{ ...authorFieldSx, flex: 1 }} />
+          <TextField label={t('Name')} size="small" value={content.author?.name || ''} onChange={(e) => setAuthorField('name', e.target.value)} sx={{ ...authorFieldSx, flex: 1 }} />
+          <TextField label={t('Affiliation')} size="small" value={content.author?.affiliation || ''} onChange={(e) => setAuthorField('affiliation', e.target.value)} sx={{ ...authorFieldSx, flex: 1 }} />
+          <TextField label={t('Email')} size="small" value={content.author?.email || ''} onChange={(e) => setAuthorField('email', e.target.value)} sx={{ ...authorFieldSx, flex: 1 }} />
         </Stack>
 
         {configDir && !loading && (
@@ -184,9 +186,9 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
         <Box sx={{ mt: 2, p: 1.25, border: '1px dashed var(--app-border-strong)', borderRadius: 1.5, display: 'flex', alignItems: 'center', gap: 1.25 }}>
           <AutoAwesomeOutlinedIcon fontSize="small" sx={{ color: 'var(--app-text-muted)' }} />
           <Typography sx={{ fontSize: '0.75rem', color: 'var(--app-text-disabled)', flex: 1 }}>
-            Working with an AI? This folder&apos;s slide skills and paradigms, AI instructions, writing style and the copied AI prompt are in the <b>AI Folder</b> panel, its personas in the <b>Personas</b> panel (the preview toolbar&apos;s ✦ button, or View → Panels).
+            {tRich('Working with an AI? This folder\'s slide skills and paradigms, AI instructions, writing style and the copied AI prompt are in the <0>AI Folder</0> panel, its personas in the <1>Personas</1> panel (the preview toolbar\'s ✦ button, or View → Panels).', { 0: <b />, 1: <b /> })}
           </Typography>
-          <Button size="small" onClick={() => { onClose(); showAiPanel('aiFolder', { configDir }); }} sx={{ textTransform: 'none', flexShrink: 0 }}>Open</Button>
+          <Button size="small" onClick={() => { onClose(); showAiPanel('aiFolder', { configDir }); }} sx={{ textTransform: 'none', flexShrink: 0 }}>{t('Open')}</Button>
         </Box>
       </DialogContent>
       <DialogContent sx={{ pt: 0 }}>
@@ -194,16 +196,16 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
           <Button size="small" variant="outlined" startIcon={syncBusy ? <CircularProgress size={14} sx={{ color: 'var(--app-accent)' }} /> : <CloudDownloadIcon fontSize="small" />}
             onClick={syncHere} disabled={syncBusy}
             sx={{ textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
-            Get official assets into this folder
+            {t('Get official assets into this folder')}
           </Button>
         </Stack>
         <Typography sx={{ fontSize: '0.72rem', color: 'var(--app-text-disabled)', mt: 1 }}>
-          The download writes modules/themes/fonts/templates/snippets into this <code>.mdp</code> (internet required).
+          {tRich('The download writes modules/themes/fonts/templates/snippets into this <0>.mdp</0> (internet required).', { 0: <code /> })}
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)', textTransform: 'none' }}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={busy || loading} sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>{busy ? 'Saving…' : 'Save'}</Button>
+        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)', textTransform: 'none' }}>{t('Cancel')}</Button>
+        <Button variant="contained" onClick={save} disabled={busy || loading} sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>{busy ? t('Saving…') : t('Save')}</Button>
       </DialogActions>
     </Dialog>
   );

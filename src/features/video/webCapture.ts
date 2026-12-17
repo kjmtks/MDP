@@ -5,6 +5,7 @@
 // frame itself (html-to-image) and hands back an ImageBitmap. One at a time — the
 // export awaits each frame.
 import type { CaptureSlideData, WebCaptureMessage } from '../remote/capture/captureTypes';
+import { t, translate } from '../../i18n';
 
 const FRAME_TIMEOUT_MS = 60_000;
 
@@ -38,7 +39,7 @@ export async function openWebCapturer(width: number, height: number, signal: Abo
       pending = null;
       window.clearTimeout(p.timer);
       if (m.type === 'captured') p.resolve(m.bitmap);
-      else p.reject(new Error(`A video frame could not be drawn: ${m.message}`));
+      else p.reject(new Error(t('A video frame could not be drawn: {message}', { message: m.message })));
     }
   };
   const close = () => {
@@ -50,7 +51,7 @@ export async function openWebCapturer(width: number, height: number, signal: Abo
   document.body.appendChild(frame);
 
   const loading = new Promise<never>((_, reject) => {
-    const t = window.setTimeout(() => reject(new Error('The capture page did not load.')), FRAME_TIMEOUT_MS);
+    const t = window.setTimeout(() => reject(new Error(translate('The capture page did not load.'))), FRAME_TIMEOUT_MS);
     void ready.then(() => window.clearTimeout(t));
     signal.addEventListener('abort', () => reject(new DOMException('The video export was cancelled.', 'AbortError')), { once: true });
   });
@@ -69,7 +70,7 @@ export async function openWebCapturer(width: number, height: number, signal: Abo
       const timer = window.setTimeout(() => {
         if (pending?.id !== data.id) return;
         pending = null;
-        reject(new Error('A video frame took too long to draw.'));
+        reject(new Error(t('A video frame took too long to draw.')));
       }, FRAME_TIMEOUT_MS);
       pending = { id: data.id, resolve, reject, timer };
       frame.contentWindow!.postMessage({ type: 'capture', data } satisfies WebCaptureMessage, window.location.origin);

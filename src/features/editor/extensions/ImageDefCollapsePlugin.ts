@@ -2,6 +2,7 @@ import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemir
 import { RangeSetBuilder, StateField, type EditorState } from '@codemirror/state';
 import { findImageDefRanges } from '../../images/imageRegistry';
 import { changeCannotAffectMarkers } from './decoChangeMap';
+import { t } from '../../../i18n';
 
 // Collapses a multi-line `@image` definition block
 //   <!-- @image logo -->
@@ -24,15 +25,15 @@ class ImageDefWidget extends WidgetType {
     wrapper.style.cssText = 'display:inline-flex;align-items:center;gap:6px;vertical-align:middle;margin:0 2px;';
 
     const label = document.createElement('span');
-    label.textContent = this.nth ? `🖼️ ${this.alias} — duplicate, not used` : `🖼️ ${this.alias}`;
-    if (this.nth) label.title = `“${this.alias}” is defined earlier in this file; references use the first definition.`;
+    label.textContent = this.nth ? `🖼️ ${t('{alias} — duplicate, not used', { alias: this.alias })}` : `🖼️ ${this.alias}`;
+    if (this.nth) label.title = t('“{alias}” is defined earlier in this file; references use the first definition.', { alias: this.alias });
     label.style.cssText = 'color:var(--app-text-secondary);background-color:var(--app-bg-elevated);padding:2px 8px;border-radius:12px 0 0 12px;font-size:0.85em;user-select:none;border:1px solid var(--app-border-strong);border-right:none;';
 
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
-    editBtn.textContent = 'edit';
+    editBtn.textContent = t('edit');
     editBtn.style.cssText = 'background-color:var(--app-accent);color:var(--app-accent-contrast);border:none;border-radius:0 12px 12px 0;padding:2px 8px;font-size:0.8em;cursor:pointer;line-height:1.2;';
-    editBtn.title = 'Manage this image in the Images panel';
+    editBtn.title = t('Manage this image in the Images panel');
     editBtn.onclick = (e) => {
       e.preventDefault();
       e.stopPropagation();

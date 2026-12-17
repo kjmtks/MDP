@@ -3,6 +3,7 @@ import type { ViewUpdate, DecorationSet } from '@uiw/react-codemirror';
 import { RangeSetBuilder } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { loadedModules } from '../../modules/moduleManager';
+import { t } from '../../../i18n';
 
 // A directive written inside a fenced/inline code block is shown as literal text
 // (moduleProcessor masks code before expanding modules), so it is NOT a module
@@ -45,7 +46,7 @@ class ModuleSettingsWidget extends WidgetType {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cm-module-settings-btn';
-    btn.title = `Edit “${this.name}” settings`;
+    btn.title = t('Edit “{name}” settings', { name: this.name });
     btn.textContent = '⚙';
     btn.style.cssText =
       'margin:0 4px;padding:0 6px;font-size:0.9em;line-height:1.4;cursor:pointer;' +

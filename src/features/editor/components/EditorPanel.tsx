@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import SaveIcon from '@mui/icons-material/Save';
 import UndoIcon from '@mui/icons-material/Undo';
 import RedoIcon from '@mui/icons-material/Redo';
@@ -21,6 +21,8 @@ import { apiClient, isElectron } from '../../../api/apiClient';
 import { useAppSettings } from '../../settings/AppSettingsContext';
 import { matchAction } from '../../settings/shortcuts/matcher';
 import { actionById } from '../../settings/shortcuts/registry';
+import { t, useLang } from '../../../i18n';
+import { codemirrorPhrases } from '../../../i18n/codemirror';
 
 interface EditorPanelProps {
   currentFileName: string | null;
@@ -47,6 +49,9 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
 
   // Editor font size is a persisted app setting (per-workspace). Ctrl+wheel and
   // Ctrl +/- adjust it live.
+  const lang = useLang();
+  // CodeMirror's own words (the search panel, folding) in the UI language.
+  const allExtensions = useMemo(() => [...extensions, codemirrorPhrases(lang)], [extensions, lang]);
   const { appThemeVariant, settings, update } = useAppSettings();
   const editorFontSize = settings.editorFontSize;
   const fontRef = useRef(editorFontSize);
@@ -242,7 +247,7 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
         value={editorInitialValue}
         height="100%"
         className="full-height-editor"
-        extensions={extensions}
+        extensions={allExtensions}
         onChange={onChangeEditor}
         onUpdate={onEditorUpdate}
         theme={appThemeVariant === 'light' ? 'light' : 'dark'}
@@ -255,40 +260,40 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
     <Box ref={editorAreaRef} sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'var(--app-bg-editor)', position: 'relative', overflow: 'hidden' }}>
       {!currentFileName ? (
         <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--app-text-disabled)', bgcolor: 'var(--app-bg-editor)' }}>
-          <Typography>No file selected</Typography>
+          <Typography>{t('No file selected')}</Typography>
         </Box>
       ) : (
         <>
           {(currentFileType === 'markdown' || currentFileType === 'text') && (
             <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 0.5, borderBottom: '1px solid var(--app-border)', bgcolor: 'var(--app-bg-panel)' }}>
-              <Tooltip title="Save (Ctrl+S)">
+              <Tooltip title={t('Save (Ctrl+S)')}>
                 <IconButton size="small" onClick={onSave} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><SaveIcon fontSize="small" /></IconButton>
               </Tooltip>
 
               <Divider orientation="vertical" flexItem sx={{ mx: 1, my: 0.5, borderColor: 'var(--app-border-strong)' }} />
 
-              <Tooltip title="Undo (Ctrl+Z)">
+              <Tooltip title={t('Undo (Ctrl+Z)')}>
                 <IconButton size="small" onClick={handleUndo} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><UndoIcon fontSize="small" /></IconButton>
               </Tooltip>
-              <Tooltip title="Redo (Ctrl+Y)">
+              <Tooltip title={t('Redo (Ctrl+Y)')}>
                 <IconButton size="small" onClick={handleRedo} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><RedoIcon fontSize="small" /></IconButton>
               </Tooltip>
 
               {currentFileName.endsWith('.slide.md') && (
                 <>
                   <Divider orientation="vertical" flexItem sx={{ mx: 1, my: 0.5, borderColor: 'var(--app-border-strong)' }} />
-                  <Tooltip title="Previous Slide">
+                  <Tooltip title={t('Previous Slide')}>
                     <IconButton size="small" onClick={handlePrevSlide} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><ArrowUpwardIcon fontSize="small" /></IconButton>
                   </Tooltip>
-                  <Tooltip title="Next Slide">
+                  <Tooltip title={t('Next Slide')}>
                     <IconButton size="small" onClick={handleNextSlide} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><ArrowDownwardIcon fontSize="small" /></IconButton>
                   </Tooltip>
 
                   <Divider orientation="vertical" flexItem sx={{ mx: 1, my: 0.5, borderColor: 'var(--app-border-strong)' }} />
-                  <Tooltip title="Suggest a module for the selection / current slide">
+                  <Tooltip title={t('Suggest a module for the selection / current slide')}>
                     <IconButton size="small" onClick={() => window.dispatchEvent(new CustomEvent('mdp-suggest-module'))} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><TipsAndUpdatesIcon fontSize="small" /></IconButton>
                   </Tooltip>
-                  <Tooltip title="Check this deck for problems (unknown modules/effects, unclosed regions, bad params…)">
+                  <Tooltip title={t('Check this deck for problems (unknown modules/effects, unclosed regions, bad params…)')}>
                     <IconButton size="small" onClick={() => window.dispatchEvent(new CustomEvent('mdp-check-deck'))} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}><FactCheckIcon fontSize="small" /></IconButton>
                   </Tooltip>
                 </>
@@ -299,7 +304,7 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
                 return (
                   <>
                     <Divider orientation="vertical" flexItem sx={{ mx: 1, my: 0.5, borderColor: 'var(--app-border-strong)' }} />
-                    <Tooltip title={isBookmarked ? "Bookmark (icon / color / remove)" : "Add Bookmark"}>
+                    <Tooltip title={isBookmarked ? t('Bookmark (icon / color / remove)') : t('Add Bookmark')}>
                       <IconButton
                         size="small"
                         onClick={(e) => { if (isBookmarked) setBookmarkPickerAnchor(e.currentTarget); else onToggleBookmark(); }}
@@ -321,12 +326,12 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
               </Box>
             ) : (
               <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: 'var(--app-bg-editor)', color: 'var(--app-text-disabled)', gap: 1 }}>
-                <Typography variant="h6">{currentFileType === 'limit-exceeded' ? "File Too Large" : currentFileType === 'binary' ? "Not a text file" : "Editor Disabled"}</Typography>
-                <Typography variant="body2" sx={{ maxWidth: 440, textAlign: 'center', px: 2 }}>{currentFileType === 'image' ? "Image file" : currentFileType === 'pdf' ? "PDF file — see the preview pane" : currentFileType === 'video' ? "Video file — see the preview pane" : currentFileType === 'binary' ? `${currentFileName.split('/').pop()} is not text (a photo, a sound, an archive…). MDP does not open it in the editor: it would be slow, and saving it as text would destroy it.` : currentFileType === 'limit-exceeded' ? `Exceeds editor limit (${MAX_FILE_SIZE / 1024}KB)` : "Unknown file type"}</Typography>
+                <Typography variant="h6">{currentFileType === 'limit-exceeded' ? t('File Too Large') : (currentFileType === 'binary' ? t('Not a text file') : t('Editor Disabled'))}</Typography>
+                <Typography variant="body2" sx={{ maxWidth: 440, textAlign: 'center', px: 2 }}>{currentFileType === 'image' ? t('Image file') : (currentFileType === 'pdf' ? t('PDF file — see the preview pane') : (currentFileType === 'video' ? t('Video file — see the preview pane') : (currentFileType === 'binary' ? t('{name} is not text (a photo, a sound, an archive…). MDP does not open it in the editor: it would be slow, and saving it as text would destroy it.', { name: currentFileName.split('/').pop() }) : (currentFileType === 'limit-exceeded' ? t('Exceeds editor limit ({kb}KB)', { kb: MAX_FILE_SIZE / 1024 }) : t('Unknown file type')))))}</Typography>
                 {currentFileType === 'binary' && isElectron() && (
                   <Button size="small" variant="outlined" sx={{ textTransform: 'none', mt: 0.5 }}
                     onClick={() => { void apiClient.openInFileManager(currentFileName.includes('/') ? currentFileName.slice(0, currentFileName.lastIndexOf('/')) : ''); }}>
-                    Show in its folder
+                    {t('Show in its folder')}
                   </Button>
                 )}
               </Box>
@@ -344,7 +349,7 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
       >
         {bookmark && (
           <Box sx={{ width: 180 }}>
-            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>Icon</Typography>
+            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>{t('Icon')}</Typography>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 0.5, mb: 1, mt: 0.5 }}>
               {BOOKMARK_ICON_KEYS.map((key) => {
                 const Icon = bookmarkIconFor(key);
@@ -356,7 +361,7 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
                 );
               })}
             </Box>
-            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>Color</Typography>
+            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>{t('Color')}</Typography>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 0.5, mt: 0.5, mb: 1 }}>
               {BOOKMARK_COLORS.map((c) => (
                 <Box
@@ -373,7 +378,7 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
               onClick={() => { onToggleBookmark?.(); setBookmarkPickerAnchor(null); }}
               sx={{ color: 'var(--app-danger)', textTransform: 'none', justifyContent: 'flex-start' }}
             >
-              Remove Bookmark
+              {t('Remove Bookmark')}
             </Button>
           </Box>
         )}

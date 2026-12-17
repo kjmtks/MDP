@@ -7,6 +7,7 @@ import { placeInk, type PlacedInk } from './inkLayout';
 import { setInkTool, useInkTool } from './inkTool';
 import { isHit, placeAt, placesOf, textLines, unionBox, type FocusBox } from './focusTargets';
 import './InkEditLayer.css';
+import { N_, t, useLang } from '../../i18n';
 
 // The edit-layout mode's ink editing (the preview only): every [[ink: …]] of the slide
 // drawn whole, picked by its strokes and reshaped with handles — an end dropped on
@@ -49,13 +50,13 @@ interface Fresh { count: number; cue: FocusCue; placed: PlacedInk }
 /** A place's right-click menu (at x, y on the screen). */
 interface Menu { x: number; y: number; spot: Spot; anchor: string }
 
-const ROUTE_SHAPES: [string, string, string][] = [['arrow', '→', 'Arrow'], ['line', '—', 'Line (no head)']];
+const ROUTE_SHAPES: [string, string, string][] = [['arrow', '→', N_('Arrow')], ['line', '—', N_('Line (no head)')]];
 const MARK_SHAPES: [string, string, string][] = [
-  ['circle', '◯', 'Circle'], ['box', '▭', 'Box'], ['underline', '＿', 'Underline'],
-  ['cross', '✕', 'Cross out'], ['check', '✓', 'Check mark'], ['bracket', '〕', 'Bracket'],
+  ['circle', '◯', N_('Circle')], ['box', '▭', N_('Box')], ['underline', '＿', N_('Underline')],
+  ['cross', '✕', N_('Cross out')], ['check', '✓', N_('Check mark')], ['bracket', '〕', N_('Bracket')],
 ];
 // '' = the theme's pen (no color= written).
-const COLORS: [string, string][] = [['', 'The theme\'s pen'], ['#e53935', 'Red'], ['#1e88e5', 'Blue'], ['#2e7d32', 'Green'], ['#6a1b9a', 'Purple']];
+const COLORS: [string, string][] = [['', N_('The theme\'s pen')], ['#e53935', N_('Red')], ['#1e88e5', N_('Blue')], ['#2e7d32', N_('Green')], ['#6a1b9a', N_('Purple')]];
 const COLOR_RE = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(?:rgb|rgba|hsl|hsla)\([\d\s.,%/]+\))$/i;
 const PEN = 'var(--mdp-ink-color, var(--mdp-focus-pen, #ef6c00))';
 const SELECT = '#3b82f6';
@@ -113,6 +114,7 @@ export const InkEditLayer: React.FC<{
   slide: number;
   runtime: ManipRuntime;
 }> = ({ root, content, raw, slide, runtime }) => {
+  useLang();
   const markers = useMemo(() => inkMarkers(raw), [raw]);
   const [geo, setGeo] = useState<Geo | null>(null);
   const [sel, setSel] = useState<number | null>(null);
@@ -572,7 +574,7 @@ export const InkEditLayer: React.FC<{
       ends2.forEach((p, i) => ui.push(
         <circle key={`e${i}`} data-ink-ui className="mdp-ink-handle" cx={p.x} cy={p.y} r={hs} strokeWidth={1.5 / k}
           onPointerDown={(e) => begin(e, picked.nth, 'end', i)}>
-          <title>{i ? 'Drag onto what the arrow points at (in a picture: the point there; Shift: the whole place)' : 'Drag onto where the arrow starts'}</title>
+          <title>{i ? t('Drag onto what the arrow points at (in a picture: the point there; Shift: the whole place)') : t('Drag onto where the arrow starts')}</title>
         </circle>,
       ));
       if (plan.shaft && plan.shaft.length > 1) {
@@ -582,7 +584,7 @@ export const InkEditLayer: React.FC<{
             transform={`rotate(45 ${m.x} ${m.y})`} strokeWidth={1.5 / k}
             onPointerDown={(e) => begin(e, picked.nth, 'bend')}
             onDoubleClick={(e) => { e.stopPropagation(); commit(picked.nth, withOptions(pickedNow.cue, { via: undefined, side: undefined, bend: undefined })); }}>
-            <title>Drag: the arrow passes here (via) · double-click: its own route again</title>
+            <title>{t('Drag: the arrow passes here (via) · double-click: its own route again')}</title>
           </rect>,
         );
       }
@@ -591,7 +593,7 @@ export const InkEditLayer: React.FC<{
       ui.push(
         <rect key="move" data-ink-ui className="mdp-ink-handle" x={c.x - hs} y={c.y - hs} width={hs * 2} height={hs * 2} strokeWidth={1.5 / k}
           onPointerDown={(e) => begin(e, picked.nth, 'move')}>
-          <title>Drag onto another place</title>
+          <title>{t('Drag onto another place')}</title>
         </rect>,
       );
     }
@@ -627,17 +629,18 @@ export const InkEditLayer: React.FC<{
       if (pt) ui.push(<circle key="fixedpt" cx={pt.x} cy={pt.y} r={hs * 0.6} className="mdp-ink-handle" strokeWidth={1.5 / k} />);
     }
     const route = isRoute(making.shape);
-    const label = [...ROUTE_SHAPES, ...MARK_SHAPES].find(([s]) => s === making.shape)?.[2] || making.shape;
-    const hint = !route ? `${label}: click a place`
-      : making.to ? `${label}: click where it starts`
-        : making.from ? `${label}: click (or release on) what it points at`
-          : `${label}: press where it starts and release on what it points at — or click one, then the other`;
+    const shapeName = [...ROUTE_SHAPES, ...MARK_SHAPES].find(([s]) => s === making.shape)?.[2];
+    const label = shapeName ? t(shapeName) : making.shape;
+    const hint = !route ? t('{label}: click a place', { label })
+      : making.to ? t('{label}: click where it starts', { label })
+        : making.from ? t('{label}: click (or release on) what it points at', { label })
+          : t('{label}: press where it starts and release on what it points at — or click one, then the other', { label });
     make = (
       <>
         {hover?.draft && strokesOf(hover.draft.cue, hover.draft.placed, 'making')}
         <svg key="make-ui" width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="mdp-ink-edit-ui">{ui}</svg>
         <div data-ink-ui className="mdp-ink-make" onPointerMove={onMakeMove} onPointerDown={onMakeDown} onPointerUp={onMakeUp} />
-        <div className="mdp-ink-make-hint">{hint} · Esc: stop</div>
+        <div className="mdp-ink-make-hint">{t('{hint} · Esc: stop', { hint })}</div>
       </>
     );
   }
@@ -676,27 +679,27 @@ export const InkEditLayer: React.FC<{
           style={{ left, top: y, transform: `translate(-50%, ${above ? '-100%' : '0'})` }}
           onMouseDown={(e) => e.preventDefault()}>
           {shapes.map(([s, icon, label]) => (
-            <button key={s} type="button" className={cue.style === s ? 'on' : ''} title={label} onClick={() => shapeTo(s)}>{icon}</button>
+            <button key={s} type="button" className={cue.style === s ? 'on' : ''} title={t(label)} onClick={() => shapeTo(s)}>{icon}</button>
           ))}
           {sideable && <span className="sep" />}
           {sideable && (['left', 'right'] as const).map((sd) => (
             <button key={sd} type="button" className={(cue.options.side || (cue.style === 'bracket' ? 'right' : 'left')) === sd ? 'on' : ''}
-              title={`On the ${sd}`} onClick={() => set(withOptions(cue, { side: sd }))}>{sd === 'left' ? '◧' : '◨'}</button>
+              title={sd === 'left' ? t('On the left') : t('On the right')} onClick={() => set(withOptions(cue, { side: sd }))}>{sd === 'left' ? '◧' : '◨'}</button>
           ))}
           <span className="sep" />
           {COLORS.map(([c, label]) => (
-            <button key={c || 'pen'} type="button" className={`swatch${color === c ? ' on' : ''}`} title={label}
+            <button key={c || 'pen'} type="button" className={`swatch${color === c ? ' on' : ''}`} title={t(label)}
               onClick={() => set(withOptions(cue, { color: c || undefined }))}>
               <span style={{ background: c || PEN }} />
             </button>
           ))}
           {routed && <span className="sep" />}
           {routed && (
-            <button type="button" title="Its own route again (forget the side / bend / points it passes)"
+            <button type="button" title={t('Its own route again (forget the side / bend / points it passes)')}
               onClick={() => set(withOptions(cue, { via: undefined, side: undefined, bend: undefined }))}>↺</button>
           )}
           <span className="sep" />
-          <button type="button" className="danger" title="Take this ink out of the script (Delete)" onClick={() => { commit(picked.nth, null); setSel(null); }}>🗑</button>
+          <button type="button" className="danger" title={t('Take this ink out of the script (Delete)')} onClick={() => { commit(picked.nth, null); setSel(null); }}>🗑</button>
         </div>,
         document.body,
       );
@@ -715,20 +718,20 @@ export const InkEditLayer: React.FC<{
       <div data-ink-ui className="mdp-ink-lines" role="listbox"
         style={{ left: r.left + r.width / 2, top: low ? r.top + 8 : r.bottom - 8, transform: `translate(-50%, ${low ? '0' : '-100%'})`, maxWidth: Math.max(260, r.width - 24) }}
         onMouseDown={(e) => e.preventDefault()}>
-        <div className="head">{choose.lines.length ? 'Show it with which line?' : 'This slide has no narration'}</div>
+        <div className="head">{choose.lines.length ? t('Show it with which line?') : t('This slide has no narration')}</div>
         {choose.lines.length ? choose.lines.map((l) => (
           <button key={l.n} type="button" role="option" aria-selected={l.n === choose.pick} className={`line${l.n === choose.pick ? ' on' : ''}`}
             onMouseEnter={() => setChoose({ ...choose, pick: l.n })} onClick={() => create(choose, l.n)}>
             <span className="n">{l.n + 1}</span>
             <span className="t">{l.caption}</span>
-            {l.emphases > 0 && <span className="em" title="This line already shows an emphasis — both would show together (not the rule: one per line)">{'●'.repeat(Math.min(l.emphases, 3))}</span>}
+            {l.emphases > 0 && <span className="em" title={t('This line already shows an emphasis — both would show together (not the rule: one per line)')}>{'●'.repeat(Math.min(l.emphases, 3))}</span>}
           </button>
         )) : (
-          <button type="button" className="line on" onClick={() => create(choose, -1)}><span className="t">Show it with the slide (written into its script)</span></button>
+          <button type="button" className="line on" onClick={() => create(choose, -1)}><span className="t">{t('Show it with the slide (written into its script)')}</span></button>
         )}
         <div className="foot">
           <span>↑↓ Enter · Esc</span>
-          <button type="button" onClick={() => setChoose(null)}>Cancel</button>
+          <button type="button" onClick={() => setChoose(null)}>{t('Cancel')}</button>
         </div>
       </div>,
       document.body,
@@ -745,13 +748,13 @@ export const InkEditLayer: React.FC<{
         <div className="head" title={menu.anchor}>🖊 {menu.anchor}</div>
         {MARK_SHAPES.map(([s, icon, label]) => (
           <button key={s} type="button" role="menuitem" onClick={() => { setMenu(null); finish(inkOf(s, [menu.spot.target])); }}>
-            <span className="i">{icon}</span>{label}
+            <span className="i">{icon}</span>{t(label)}
           </button>
         ))}
         <div className="sep" />
-        <button type="button" role="menuitem" onClick={() => fromMenu('arrow', 'from')}><span className="i">→</span>Arrow from here…</button>
-        <button type="button" role="menuitem" onClick={() => fromMenu('arrow', 'to')}><span className="i">←</span>Arrow to here…</button>
-        <button type="button" role="menuitem" onClick={() => fromMenu('line', 'from')}><span className="i">—</span>Line from here…</button>
+        <button type="button" role="menuitem" onClick={() => fromMenu('arrow', 'from')}><span className="i">→</span>{t('Arrow from here…')}</button>
+        <button type="button" role="menuitem" onClick={() => fromMenu('arrow', 'to')}><span className="i">←</span>{t('Arrow to here…')}</button>
+        <button type="button" role="menuitem" onClick={() => fromMenu('line', 'from')}><span className="i">—</span>{t('Line from here…')}</button>
       </div>,
       document.body,
     );
@@ -765,7 +768,7 @@ export const InkEditLayer: React.FC<{
         <div className="mdp-ink-edit-missing">
           {missing.map((it) => {
             const lost = it.placed.ends.find((e) => !isHit(e.res));
-            return <div key={it.nth}>🖊 {it.nth + 1}: {lost ? `${lost.target} — ${(lost.res as { error: string }).error}` : 'not drawn'}</div>;
+            return <div key={it.nth}>🖊 {it.nth + 1}: {lost ? `${lost.target} — ${(lost.res as { error: string }).error}` : t('not drawn')}</div>;
           })}
         </div>
       )}

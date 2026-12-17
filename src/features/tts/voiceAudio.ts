@@ -5,6 +5,7 @@
 // Pure functions on Float32 PCM — no DOM, so they run under Node for tests.
 
 import { sentenceUnits } from '../autoplay/autoplay';
+import { N_, t } from '../../i18n';
 
 export interface Pcm { samples: Float32Array; sampleRate: number }
 
@@ -99,12 +100,13 @@ export function takeIssues(a: TakeAnalysis | null, text: string): TakeIssue[] {
   return out;
 }
 
+/** Shown through t() (VoiceCalibrationDialog). */
 export const TAKE_ISSUE_TEXT: Record<TakeIssue, string> = {
-  empty: 'No speech was recorded — check the microphone and read the sentence again.',
-  clipped: 'Too loud: the recording is distorted. Move back from the microphone or lower its input level.',
-  quiet: 'Very quiet. Move closer to the microphone or raise its input level.',
-  noisy: 'Background noise is loud compared with your voice. A quieter room or a headset microphone helps; a steady hiss can also be removed when the voice is registered.',
-  short: 'This take looks cut off — was the whole sentence read?',
+  empty: N_('No speech was recorded — check the microphone and read the sentence again.'),
+  clipped: N_('Too loud: the recording is distorted. Move back from the microphone or lower its input level.'),
+  quiet: N_('Very quiet. Move closer to the microphone or raise its input level.'),
+  noisy: N_('Background noise is loud compared with your voice. A quieter room or a headset microphone helps; a steady hiss can also be removed when the voice is registered.'),
+  short: N_('This take looks cut off — was the whole sentence read?'),
 };
 
 /** The kept range of a take at a common speaking level (≈ −20 dBFS while
@@ -128,9 +130,9 @@ export const REFERENCE_MAX_SEC = 25;
 /** Join takes (already trimmed; their margins make natural pauses) in order,
  *  stopping before REFERENCE_MAX_SEC. A first take longer than that is cut. */
 export function buildReference(takes: Pcm[], maxSec = REFERENCE_MAX_SEC): Pcm {
-  if (!takes.length) throw new Error('No recordings to build a voice from.');
+  if (!takes.length) throw new Error(t('No recordings to build a voice from.'));
   const sampleRate = takes[0].sampleRate;
-  if (takes.some((t) => t.sampleRate !== sampleRate)) throw new Error('The recordings have different sample rates.');
+  if (takes.some((t) => t.sampleRate !== sampleRate)) throw new Error(t('The recordings have different sample rates.'));
   const max = Math.floor(maxSec * sampleRate);
   const used: Float32Array[] = [];
   let total = 0;
@@ -209,7 +211,7 @@ export function encodeWav(pcm: Pcm): Uint8Array {
 export function decodeWav(bytes: Uint8Array): Pcm {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const ascii = (i: number) => String.fromCharCode(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
-  if (bytes.length < 12 || ascii(0) !== 'RIFF' || ascii(8) !== 'WAVE') throw new Error('Not a WAV file.');
+  if (bytes.length < 12 || ascii(0) !== 'RIFF' || ascii(8) !== 'WAVE') throw new Error(t('Not a WAV file.'));
   let channels = 1;
   let sampleRate = 0;
   let bits = 0;
@@ -217,12 +219,12 @@ export function decodeWav(bytes: Uint8Array): Pcm {
     const id = ascii(i);
     const size = Math.min(v.getUint32(i + 4, true), bytes.length - i - 8);
     if (id === 'fmt ') {
-      if (v.getUint16(i + 8, true) !== 1) throw new Error('Only PCM WAV files are supported here.');
+      if (v.getUint16(i + 8, true) !== 1) throw new Error(t('Only PCM WAV files are supported here.'));
       channels = v.getUint16(i + 10, true);
       sampleRate = v.getUint32(i + 12, true);
       bits = v.getUint16(i + 22, true);
     } else if (id === 'data') {
-      if (bits !== 16 || !sampleRate) throw new Error('Only 16-bit PCM WAV files are supported here.');
+      if (bits !== 16 || !sampleRate) throw new Error(t('Only 16-bit PCM WAV files are supported here.'));
       const frames = Math.floor(size / (2 * channels));
       const out = new Float32Array(frames);
       for (let f = 0; f < frames; f++) {
@@ -234,16 +236,18 @@ export function decodeWav(bytes: Uint8Array): Pcm {
     }
     i += 8 + size + (size & 1);
   }
-  throw new Error('The WAV file has no audio data.');
+  throw new Error(t('The WAV file has no audio data.'));
 }
 
 // ---- what to read ----------------------------------------------------------------
 
 export const countChars = (s: string): number => s.replace(/\s+/g, '').length;
 
-/** "45 s" / "3 min 20 s". */
-export const formatSeconds = (s: number): string => {
+/** "45 s" / "3 min 20 s" — as written into a training set's README; `screen`
+ *  = in the person's language. */
+export const formatSeconds = (s: number, screen = false): string => {
   const r = Math.round(s);
+  if (screen) return r < 60 ? t('{n} s', { n: r }) : t('{min} min {sec} s', { min: Math.floor(r / 60), sec: r % 60 });
   return r < 60 ? `${r} s` : `${Math.floor(r / 60)} min ${r % 60} s`;
 };
 

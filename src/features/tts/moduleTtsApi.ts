@@ -368,8 +368,8 @@ function configFor(engine: TtsEngine, opts: MdpTtsSpeakOptions): TtsConfig {
 
 /** What a fallback did, in words (shown by the modules' tooltips and the dialog). */
 const fallbackMessage = (failed: TtsEngine, error: string | undefined, next: TtsEngine | null): string =>
-  `${engineLabel(failed)} could not speak${error ? ` (${error})` : ''} — `
-  + (next ? `used ${engineLabel(next)}` : 'nothing else to use');
+  `${engineLabel(failed, false)} could not speak${error ? ` (${error})` : ''} — `
+  + (next ? `used ${engineLabel(next, false)}` : 'nothing else to use');
 
 interface Attempt { cfg: TtsConfig; sel: VoiceSelect }
 

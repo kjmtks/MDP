@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import { apiClient } from '../../../api/apiClient';
 import { richHtml } from '../../review/richHtml';
 import type { AiJob, TranscriptEntry } from './jobTypes';
+import { t, tRich, useLang } from '../../../i18n';
 
 // A job's transcript (app/aiJobs.cjs, written by app/aiRunner.cjs from claude -p's
 // stream, and by an AI client's update_ai_job {note, thought}): what was asked, the AI's
@@ -79,6 +80,7 @@ const RichBlock: React.FC<{ text: string; className?: string }> = ({ text, class
 };
 
 const TxImage: React.FC<{ jobId: string; n: number }> = ({ jobId, n }) => {
+  useLang();
   const key = `${jobId}:${n}`;
   const [src, setSrc] = useState<string | null>(() => imgCache.get(key) ?? null);
   const [big, setBig] = useState(false);
@@ -90,11 +92,11 @@ const TxImage: React.FC<{ jobId: string; n: number }> = ({ jobId, n }) => {
       .catch(() => { if (alive) setSrc(''); });
     return () => { alive = false; };
   }, [jobId, n, key]);
-  if (src === '') return <div className="mdp-tx-note">(picture no longer kept)</div>;
+  if (src === '') return <div className="mdp-tx-note">{t('(picture no longer kept)')}</div>;
   if (!src) return <div className="mdp-tx-img-wait" />;
   return (
-    <img className={`mdp-tx-img${big ? ' big' : ''}`} src={src} alt={`Picture ${n} the AI looked at`}
-      title={big ? 'Smaller' : 'Larger'} onClick={() => setBig((b) => !b)} />
+    <img className={`mdp-tx-img${big ? ' big' : ''}`} src={src} alt={t('Picture {n} the AI looked at', { n })}
+      title={big ? t('Smaller') : t('Larger')} onClick={() => setBig((b) => !b)} />
   );
 };
 
@@ -109,12 +111,13 @@ const oneLine = (s: string | undefined, n = 90) => {
 const clock = (iso: string) => { try { return new Date(iso).toLocaleTimeString(); } catch { return ''; } };
 
 const Entry: React.FC<{ e: TranscriptEntry; jobId: string }> = ({ e, jobId }) => {
+  useLang();
   const sub = e.agent ? <span className="mdp-tx-agent">{e.agent}</span> : null;
   switch (e.kind) {
     case 'prompt':
       return (
         <details className={`mdp-tx-prompt${e.agent ? ' sub' : ''}`} title={clock(e.at)}>
-          <summary>{e.agent ? <>Task for {sub}</> : 'Request to the AI'} <span className="mdp-tx-peek">{oneLine(e.text, 70)}</span></summary>
+          <summary>{e.agent ? tRich('Task for <0/>', { 0: <span className="mdp-tx-agent">{e.agent}</span> }) : t('Request to the AI')} <span className="mdp-tx-peek">{oneLine(e.text, 70)}</span></summary>
           <div className="mdp-tx-pre">{e.text}</div>
         </details>
       );
@@ -128,7 +131,7 @@ const Entry: React.FC<{ e: TranscriptEntry; jobId: string }> = ({ e, jobId }) =>
     case 'thinking':
       return (
         <details className={`mdp-tx-think${e.agent ? ' sub' : ''}`} title={clock(e.at)}>
-          <summary><span className="mdp-tx-think-label">Thinking</span>{sub} <span className="mdp-tx-peek">{oneLine(e.text)}</span></summary>
+          <summary><span className="mdp-tx-think-label">{t('Thinking')}</span>{sub} <span className="mdp-tx-peek">{oneLine(e.text)}</span></summary>
           <RichBlock text={e.text || ''} />
         </details>
       );
@@ -146,7 +149,7 @@ const Entry: React.FC<{ e: TranscriptEntry; jobId: string }> = ({ e, jobId }) =>
     case 'you':
       return (
         <div className="mdp-tx-you" title={clock(e.at)}>
-          <span className="mdp-tx-you-label">You</span>
+          <span className="mdp-tx-you-label">{t('You')}</span>
           <RichBlock text={e.text || ''} />
         </div>
       );
@@ -157,6 +160,7 @@ const Entry: React.FC<{ e: TranscriptEntry; jobId: string }> = ({ e, jobId }) =>
 
 /** The transcript of one job, read as it grows (`job.transcript.count`). */
 export const TranscriptView: React.FC<{ job: AiJob; tall?: boolean }> = ({ job, tall }) => {
+  useLang();
   const count = job.transcript?.count ?? 0;
   const [entries, setEntries] = useState<TranscriptEntry[]>(() => txCache.get(job.id) || []);
   const entriesRef = useRef(entries);
@@ -197,7 +201,7 @@ export const TranscriptView: React.FC<{ job: AiJob; tall?: boolean }> = ({ job, 
     <div className={`mdp-tx${tall ? ' tall' : ''}`} ref={boxRef} data-tx={job.id}
       onScroll={() => { const b = boxRef.current; if (b) stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }}>
       {entries.map((e) => <Entry key={e.i} e={e} jobId={job.id} />)}
-      {job.transcript?.full && <div className="mdp-tx-note">The transcript reached its size limit — later steps are only in the log.</div>}
+      {job.transcript?.full && <div className="mdp-tx-note">{t('The transcript reached its size limit — later steps are only in the log.')}</div>}
       {error && <div className="mdp-tx-error">{error}</div>}
     </div>
   );

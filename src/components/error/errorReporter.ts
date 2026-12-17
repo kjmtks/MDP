@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 export type Severity = 'error' | 'warning' | 'success' | 'info';
 
 export interface AppNotification {
@@ -32,10 +33,10 @@ export function confirmDialog(
   const id = ++counter;
   const request: ConfirmRequest = {
     id,
-    title: options?.title ?? 'Confirm',
+    title: options?.title ?? t('Confirm'),
     message,
     confirmText: options?.confirmText ?? 'OK',
-    cancelText: options?.cancelText ?? 'Cancel',
+    cancelText: options?.cancelText ?? t('Cancel'),
     severity: options?.severity ?? 'info',
   };
   return new Promise((resolve) => {
@@ -76,7 +77,7 @@ export function choiceDialog(
   const id = ++counter;
   const request: ChoiceRequest = {
     id,
-    title: options.title ?? 'Confirm',
+    title: options.title ?? t('Confirm'),
     message,
     severity: options.severity ?? 'info',
     options: options.options,
@@ -120,7 +121,7 @@ export function reportError(
   const severity = options?.severity ?? 'error';
   dispatch({
     severity,
-    title: options?.title ?? (severity === 'warning' ? 'Warning' : 'Error'),
+    title: options?.title ?? (severity === 'warning' ? t('Warning') : t('Error')),
     message,
     detail: formatDetail(options?.detail),
   });

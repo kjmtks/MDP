@@ -12,6 +12,7 @@ import type { EffectData } from '../../utils/effectParser';
 import type { PlanSlide } from './videoPlan';
 import type { NarrationMeasure } from '../rehearsal/rehearsalStore';
 import type { DeckGlossary } from '../glossary/glossary';
+import { N_, t } from '../../i18n';
 
 export interface VideoSlide extends PlanSlide {
   className?: string;
@@ -66,14 +67,26 @@ export interface VideoJobInput {
   tabStream?: MediaStream;
 }
 
-/** A job's narrator in a few words — engine, voice, speed — for the queue panel. */
-export function narratorLabel(tts: TtsConfig): string {
+/** What narratorLabel reads of the narrator (a job keeps it for its queue panel). */
+export type NarratorInfo = Pick<TtsConfig, 'engine' | 'rate' | 'voicevoxSpeaker' | 'openaiUrl' | 'openaiVoice'>;
+
+// The label's words in English, as stored (the rehearsal history, MCP get_video_jobs).
+const fillIn = (s: string, vars: Record<string, unknown>): string =>
+  s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k] ?? '') : m));
+
+/** A job's narrator in a few words — engine, voice, speed. In English (it is stored
+ *  and sent to MCP); `screen` = in the app's language, for showing it. */
+export function narratorLabel(tts: NarratorInfo, screen = false): string {
+  const tx = screen ? t : fillIn;
   const speed = `${(tts.rate || 1).toFixed(1)}×`;
-  if (tts.engine === 'voicevox') return `VOICEVOX · speaker ${tts.voicevoxSpeaker} · ${speed}`;
+  if (tts.engine === 'voicevox') return tx(N_('VOICEVOX · speaker {speaker} · {speed}'), { speaker: tts.voicevoxSpeaker, speed });
   if (tts.engine === 'openai') {
     let host = '';
     try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(tts.openaiUrl) ? tts.openaiUrl : `http://${tts.openaiUrl}`).host; } catch { /* no host shown */ }
-    return `TTS server${host ? ` (${host})` : ''} · ${(tts.openaiVoice || '').trim() || 'default voice'} · ${speed}`;
+    const voice = (tts.openaiVoice || '').trim() || tx(N_('default voice'), {});
+    return host
+      ? tx(N_('TTS server ({host}) · {voice} · {speed}'), { host, voice, speed })
+      : tx(N_('TTS server · {voice} · {speed}'), { voice, speed });
   }
   return `Web Speech · ${speed}`;
 }

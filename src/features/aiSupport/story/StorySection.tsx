@@ -20,6 +20,7 @@ import type { StoryFinding, StoryView } from './storyTypes';
 import { KIND_NONE_COLOR, kindInfo } from './storyTypes';
 import { requestAiJob } from '../jobs/aiJobRequest';
 import './story.css';
+import { t, tRich, useLang } from '../../../i18n';
 
 const StoryGraph = lazy(() => import('./StoryGraph'));
 
@@ -36,6 +37,7 @@ const isField = (t: EventTarget | null) => t instanceof HTMLElement && !!t.close
  *  pages (a page under the pointer shows its slide). Everything is written to the flow
  *  file at once (undo / redo here). `max` = the panel's maximize switch. */
 export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } }> = ({ max }) => {
+  useLang();
   const p = usePreview();
   const peek = useSlidePeek();
   const ai = p.aiSupport;
@@ -82,6 +84,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const currentSlide = view && p.currentSlideIndex >= 0 && p.currentSlideIndex < view.slides.length ? p.currentSlideIndex + 1 : null;
   const currentNode = currentSlide && view ? view.slides[currentSlide - 1]?.node || null : null;
   const goto = useCallback((slide: number) => { p.gotoSlide?.(slide - 1); }, [p]);
+  // the flow file's language: what is written into it (a new node's title) follows it
   const lang = view?.lang || 'ja';
   const newTitle = lang === 'en' ? 'New step' : '新しい段';
 
@@ -95,7 +98,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
       op: 'addNode', id: `n${k}`, title: opts.title || newTitle, ...(opts.kind ? { kind: opts.kind } : {}),
       after: opts.after ?? null,
       ...(opts.from ? { splice: false, from: [{ id: opts.from.id, type: opts.from.type }] } : {}),
-    }], 'add node');
+    }], t('add node'));
     const id = r?.created?.[0];
     if (!id) return;
     if (opts.pos) await savePositions({ [id]: opts.pos });
@@ -112,8 +115,8 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     if (!sel || !view) return;
     if (sel.kind === 'node') {
       const n = view.nodes.find((x) => x.id === sel.id);
-      void apply([{ op: 'removeNode', id: sel.id }], `remove ${n?.title || sel.id}`);
-    } else void apply([{ op: 'removeEdge', from: sel.from, to: sel.to, type: sel.type }], 'remove arrow');
+      void apply([{ op: 'removeNode', id: sel.id }], t('remove {name}', { name: n?.title || sel.id }));
+    } else void apply([{ op: 'removeEdge', from: sel.from, to: sel.to, type: sel.type }], t('remove arrow'));
     setSel(null);
   }, [sel, view, apply, setSel]);
 
@@ -161,21 +164,31 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     setAiMenu(null);
     if (!deckPath) return;
     const name = deckPath.split('/').pop() || deckPath;
+    const flowPath = st.res?.flowPath;
+    // `what`: shown in the confirmation only (the job itself gets its kind and the deck)
     const JOB = {
-      build: { kind: 'storyBuild', title: `Build the story graph: ${name}`, what: [`Reads ${name} and writes its story graph — claims, questions, examples, definitions, the main line and the relations — into ${st.res?.flowPath || 'its flow file'}.`, 'Keeps the numbers and the story sheet you wrote.'] },
-      suggest: { kind: 'storySuggest', title: `Suggest a better story: ${name}`, what: [`Reads ${name} and its story graph and proposes changes to nodes and arrows, with reasons.`, 'Writes nothing: the proposal is the job\'s summary.'] },
-      reorganize: { kind: 'storyReorganize', title: `Reorganize the slides to the story: ${name}`, what: [`Takes a snapshot of ${name}, then reorders, merges and adds slides to follow the main line, and saves the deck.`, 'Compare with the snapshot in Review → Changes (Put back per slide).'] },
+      build: {
+        kind: 'storyBuild', title: t('Build the story graph: {name}', { name }),
+        what: [
+          flowPath
+            ? t('Reads {name} and writes its story graph — claims, questions, examples, definitions, the main line and the relations — into {flowPath}.', { name, flowPath })
+            : t('Reads {name} and writes its story graph — claims, questions, examples, definitions, the main line and the relations — into its flow file.', { name }),
+          t('Keeps the numbers and the story sheet you wrote.'),
+        ],
+      },
+      suggest: { kind: 'storySuggest', title: t('Suggest a better story: {name}', { name }), what: [t('Reads {name} and its story graph and proposes changes to nodes and arrows, with reasons.', { name }), t('Writes nothing: the proposal is the job\'s summary.')] },
+      reorganize: { kind: 'storyReorganize', title: t('Reorganize the slides to the story: {name}', { name }), what: [t('Takes a snapshot of {name}, then reorders, merges and adds slides to follow the main line, and saves the deck.', { name }), t('Compare with the snapshot in Review → Changes (Put back per slide).')] },
     }[kind];
     requestAiJob({ ...JOB, deck: deckPath, lang });
   };
 
   if (!ai?.deckPath) {
-    return <div className="mdp-story-empty">Preview a deck (<code>*.slide.md</code>) to see its story: its points with their pages, the main line, the relations — and what makes it hard to follow.</div>;
+    return <div className="mdp-story-empty">{tRich('Preview a deck (<0>*.slide.md</0>) to see its story: its points with their pages, the main line, the relations — and what makes it hard to follow.', { 0: <code /> })}</div>;
   }
   if (!st.res) {
     return st.error
-      ? <div className="mdp-story-empty"><h4>The story could not be read</h4><div className="mdp-ai-muted">{st.error}</div><Button size="small" onClick={() => void st.reload()} sx={{ mt: 1, textTransform: 'none' }}>Try again</Button></div>
-      : <div className="mdp-story-loading">Reading the story…</div>;
+      ? <div className="mdp-story-empty"><h4>{t('The story could not be read')}</h4><div className="mdp-ai-muted">{st.error}</div><Button size="small" onClick={() => void st.reload()} sx={{ mt: 1, textTransform: 'none' }}>{t('Try again')}</Button></div>
+      : <div className="mdp-story-loading">{t('Reading the story…')}</div>;
   }
   const res = st.res;
   const v = res.view;
@@ -183,58 +196,58 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const errors = v.analysis.findings.filter((f) => f.level === 'error').length;
   const warns = v.analysis.findings.filter((f) => f.level === 'warn').length;
   const sumClass = errors ? 'error' : warns ? 'warn' : 'ok';
-  const sumText = errors ? `✗ ${errors}${warns ? ` · ⚠ ${warns}` : ''}` : warns ? `⚠ ${warns}` : (s.singleLine ? '✓ one main line' : '✓');
+  const sumText = errors ? `✗ ${errors}${warns ? ` · ⚠ ${warns}` : ''}` : warns ? `⚠ ${warns}` : (s.singleLine ? t('✓ one main line') : '✓');
   const empty = !v.nodes.length;
   const byId = new Map(v.nodes.map((n) => [n.id, n]));
 
   const bar = (
     <div className="mdp-story-bar">
-      <div className="mdp-story-seg" role="group" aria-label="View">
-        <button type="button" className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')} aria-pressed={mode === 'graph'}>Graph</button>
-        <button type="button" className={mode === 'list' ? 'on' : ''} onClick={() => setMode('list')} aria-pressed={mode === 'list'}>List</button>
+      <div className="mdp-story-seg" role="group" aria-label={t('View')}>
+        <button type="button" className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')} aria-pressed={mode === 'graph'}>{t('Graph')}</button>
+        <button type="button" className={mode === 'list' ? 'on' : ''} onClick={() => setMode('list')} aria-pressed={mode === 'list'}>{t('List')}</button>
       </div>
-      <Tooltip title={sel?.kind === 'node' ? 'Add a node after the selected one (on the main line)' : 'Add a node at the end of the main line'}>
-        <span><IconButton size="small" disabled={st.busy} onClick={addAfterSelected} aria-label="Add a node" data-act="add"><AddIcon sx={{ fontSize: 18 }} /></IconButton></span>
+      <Tooltip title={sel?.kind === 'node' ? t('Add a node after the selected one (on the main line)') : t('Add a node at the end of the main line')}>
+        <span><IconButton size="small" disabled={st.busy} onClick={addAfterSelected} aria-label={t('Add a node')} data-act="add"><AddIcon sx={{ fontSize: 18 }} /></IconButton></span>
       </Tooltip>
-      <Tooltip title={st.canUndo ? `Undo: ${st.canUndo} (Ctrl+Z)` : 'Nothing to undo'}>
-        <span><IconButton size="small" disabled={!st.canUndo || st.busy} onClick={() => void st.undo()} aria-label="Undo" data-act="undo"><UndoIcon sx={{ fontSize: 17 }} /></IconButton></span>
+      <Tooltip title={st.canUndo ? t('Undo: {canUndo} (Ctrl+Z)', { canUndo: st.canUndo }) : t('Nothing to undo')}>
+        <span><IconButton size="small" disabled={!st.canUndo || st.busy} onClick={() => void st.undo()} aria-label={t('Undo')} data-act="undo"><UndoIcon sx={{ fontSize: 17 }} /></IconButton></span>
       </Tooltip>
-      <Tooltip title={st.canRedo ? `Redo: ${st.canRedo} (Ctrl+Y)` : 'Nothing to redo'}>
-        <span><IconButton size="small" disabled={!st.canRedo || st.busy} onClick={() => void st.redo()} aria-label="Redo" data-act="redo"><RedoIcon sx={{ fontSize: 17 }} /></IconButton></span>
+      <Tooltip title={st.canRedo ? t('Redo: {canRedo} (Ctrl+Y)', { canRedo: st.canRedo }) : t('Nothing to redo')}>
+        <span><IconButton size="small" disabled={!st.canRedo || st.busy} onClick={() => void st.redo()} aria-label={t('Redo')} data-act="redo"><RedoIcon sx={{ fontSize: 17 }} /></IconButton></span>
       </Tooltip>
       {mode === 'graph' && (
         <>
-          <Tooltip title="Lay the graph out again (forgets where you moved the nodes)">
-            <span><IconButton size="small" disabled={empty} onClick={() => { void savePositions({}, true); setTimeout(() => graphRef.current?.fit(), 60); }} aria-label="Auto layout" data-act="layout"><AccountTreeOutlinedIcon sx={{ fontSize: 17 }} /></IconButton></span>
+          <Tooltip title={t('Lay the graph out again (forgets where you moved the nodes)')}>
+            <span><IconButton size="small" disabled={empty} onClick={() => { void savePositions({}, true); setTimeout(() => graphRef.current?.fit(), 60); }} aria-label={t('Auto layout')} data-act="layout"><AccountTreeOutlinedIcon sx={{ fontSize: 17 }} /></IconButton></span>
           </Tooltip>
-          <Tooltip title="The node of the slide in the preview">
-            <span><IconButton size="small" disabled={!currentNode} onClick={() => { if (currentNode) { setSel({ kind: 'node', id: currentNode }); graphRef.current?.show([currentNode]); } }} aria-label="Show the current slide's node"><MyLocationIcon sx={{ fontSize: 16 }} /></IconButton></span>
+          <Tooltip title={t('The node of the slide in the preview')}>
+            <span><IconButton size="small" disabled={!currentNode} onClick={() => { if (currentNode) { setSel({ kind: 'node', id: currentNode }); graphRef.current?.show([currentNode]); } }} aria-label={t('Show the current slide\'s node')}><MyLocationIcon sx={{ fontSize: 16 }} /></IconButton></span>
           </Tooltip>
-          <button type="button" className={`mdp-story-toggle${showRel ? ' on' : ''}`} onClick={() => setShowRel(!showRel)} aria-pressed={showRel} title="Show the relations (dashed arrows)">⇢ relations</button>
+          <button type="button" className={`mdp-story-toggle${showRel ? ' on' : ''}`} onClick={() => setShowRel(!showRel)} aria-pressed={showRel} title={t('Show the relations (dashed arrows)')}>{t('⇢ relations')}</button>
         </>
       )}
       <div style={{ flex: 1 }} />
-      {!empty && <button type="button" className={`mdp-story-sum ${sumClass}`} onClick={showAnalysis} title={wide ? 'The analysis of the story — show / hide the list' : 'The analysis of the story'} data-act="analysis">{sumText}</button>}
-      <Tooltip title="Ask an AI about this story">
-        <IconButton size="small" onClick={(e) => setAiMenu(e.currentTarget)} aria-label="Ask AI" data-act="ai"><AutoAwesomeOutlinedIcon sx={{ fontSize: 17 }} /></IconButton>
+      {!empty && <button type="button" className={`mdp-story-sum ${sumClass}`} onClick={showAnalysis} title={wide ? t('The analysis of the story — show / hide the list') : t('The analysis of the story')} data-act="analysis">{sumText}</button>}
+      <Tooltip title={t('Ask an AI about this story')}>
+        <IconButton size="small" onClick={(e) => setAiMenu(e.currentTarget)} aria-label={t('Ask AI')} data-act="ai"><AutoAwesomeOutlinedIcon sx={{ fontSize: 17 }} /></IconButton>
       </Tooltip>
       {res.exists && (
-        <Tooltip title={`Open ${res.flowPath} in the editor`}>
-          <IconButton size="small" onClick={() => ai.openFile(res.flowPath)} aria-label="Open the flow file"><DescriptionOutlinedIcon sx={{ fontSize: 17 }} /></IconButton>
+        <Tooltip title={t('Open {flowPath} in the editor', { flowPath: res.flowPath })}>
+          <IconButton size="small" onClick={() => ai.openFile(res.flowPath)} aria-label={t('Open the flow file')}><DescriptionOutlinedIcon sx={{ fontSize: 17 }} /></IconButton>
         </Tooltip>
       )}
       {max && (
-        <Tooltip title={max.on ? 'Back to the dock' : 'Maximize the Story panel'}>
-          <IconButton size="small" onClick={max.toggle} aria-label={max.on ? 'Back to the dock' : 'Maximize'} className="mdp-story-max" data-act="max">
+        <Tooltip title={max.on ? t('Back to the dock') : t('Maximize the Story panel')}>
+          <IconButton size="small" onClick={max.toggle} aria-label={max.on ? t('Back to the dock') : t('Maximize')} className="mdp-story-max" data-act="max">
             {max.on ? <CloseFullscreenIcon sx={{ fontSize: 16 }} /> : <OpenInFullIcon sx={{ fontSize: 16 }} />}
           </IconButton>
         </Tooltip>
       )}
       <Menu anchorEl={aiMenu} open={!!aiMenu} onClose={() => setAiMenu(null)} transitionDuration={0} slotProps={{ paper: storyMenuPaper }}>
-        <ListSubheader sx={{ lineHeight: 1.5, py: 0.5, fontSize: 11.5, maxWidth: 300, whiteSpace: 'normal', bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>An AI job — MDP asks first, then claude -p or your AI client does it (AI Jobs panel).</ListSubheader>
-        <MenuItem dense onClick={() => askAi('build')} data-job="storyBuild">Build the story from the slides…</MenuItem>
-        <MenuItem dense onClick={() => askAi('suggest')} data-job="storySuggest">Suggest improvements…</MenuItem>
-        <MenuItem dense onClick={() => askAi('reorganize')} data-job="storyReorganize">Reorganize the slides to the story…</MenuItem>
+        <ListSubheader sx={{ lineHeight: 1.5, py: 0.5, fontSize: 11.5, maxWidth: 300, whiteSpace: 'normal', bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>{t('An AI job — MDP asks first, then claude -p or your AI client does it (AI Jobs panel).')}</ListSubheader>
+        <MenuItem dense onClick={() => askAi('build')} data-job="storyBuild">{t('Build the story from the slides…')}</MenuItem>
+        <MenuItem dense onClick={() => askAi('suggest')} data-job="storySuggest">{t('Suggest improvements…')}</MenuItem>
+        <MenuItem dense onClick={() => askAi('reorganize')} data-job="storyReorganize">{t('Reorganize the slides to the story…')}</MenuItem>
       </Menu>
     </div>
   );
@@ -245,14 +258,14 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
         {bar}
         {peek.layer}
         <div className="mdp-story-empty" data-empty="1">
-          <h4>{res.exists ? 'The flow file has no steps yet' : 'No story yet'}</h4>
-          <div>The story graph shows how the deck’s argument runs: its points (a question, a claim, an example…) as nodes with their pages, the <b>main line</b> as solid arrows, <b>relations</b> (a premise, a foreshadowing) as dashed ones — and what makes it hard to follow.</div>
+          <h4>{res.exists ? t('The flow file has no steps yet') : t('No story yet')}</h4>
+          <div>{tRich('The story graph shows how the deck’s argument runs: its points (a question, a claim, an example…) as nodes with their pages, the <0>main line</0> as solid arrows, <1>relations</1> (a premise, a foreshadowing) as dashed ones — and what makes it hard to follow.', { 0: <b />, 1: <b /> })}</div>
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             <Button size="small" variant="contained" disableElevation disabled={st.busy} sx={{ textTransform: 'none' }}
-              onClick={() => void addNode({ title: lang === 'en' ? 'The opening question' : '冒頭の問い', kind: 'question' })} data-act="first">Add the first node</Button>
-            <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} onClick={() => askAi('build')} data-act="ask-build">Ask an AI to build it…</Button>
+              onClick={() => void addNode({ title: lang === 'en' ? 'The opening question' : '冒頭の問い', kind: 'question' })} data-act="first">{t('Add the first node')}</Button>
+            <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} onClick={() => askAi('build')} data-act="ask-build">{t('Ask an AI to build it…')}</Button>
           </div>
-          <div className="mdp-ai-hint" style={{ marginTop: 10 }}>It is written to <code>{res.flowPath}</code> beside the deck — the lecture flow file, which an AI reads and writes with get_story / patch_story.</div>
+          <div className="mdp-ai-hint" style={{ marginTop: 10 }}>{tRich('It is written to <0>{flowPath}</0> beside the deck — the lecture flow file, which an AI reads and writes with get_story / patch_story.', { 0: <code /> }, { flowPath: res.flowPath })}</div>
         </div>
       </div>
     );
@@ -268,10 +281,11 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     const color = owner ? kindInfo(owner.kind)?.color || KIND_NONE_COLOR : KIND_NONE_COLOR;
     const label = f.cover ? 'C' : f.hidden ? '·' : String(f.page);
     const cls = ['mdp-story-rib', owner ? (f.named ? '' : 'inherited') : 'none', f.hidden ? 'hid' : '', f.slide === currentSlide ? 'cur' : '', owner && sel?.kind === 'node' && sel.id === owner.id ? 'selnode' : ''].filter(Boolean).join(' ');
-    const where = `${f.cover ? 'cover' : f.hidden ? `hidden slide ${f.slide}` : `p.${f.page}`} — ${f.heading || '(no heading)'}${f.id ? ` #${f.id}` : ''}`;
+    const where = `${f.cover ? t('cover') : f.hidden ? t('hidden slide {slide}', { slide: f.slide }) : `p.${f.page}`} — ${f.heading || t('(no heading)')}${f.id ? ` #${f.id}` : ''}`;
+    const nodeLabel = owner ? `${owner.num ? `${owner.num}. ` : ''}${owner.title}` : '';
     ribbon.push(
       <button key={f.slide} type="button" className={cls} style={{ '--kind': color } as React.CSSProperties} data-slide={f.slide}
-        data-peek-slide={f.slide} data-peek-caption={`${where} · ${owner ? `${owner.num ? `${owner.num}. ` : ''}${owner.title}${f.named ? '' : ' (runs on from it)'}` : 'in no node'}`} aria-label={where}
+        data-peek-slide={f.slide} data-peek-caption={`${where} · ${owner ? (f.named ? nodeLabel : t('{node} (runs on from it)', { node: nodeLabel })) : t('in no node')}`} aria-label={where}
         onClick={() => { goto(f.slide); if (owner) { setSel({ kind: 'node', id: owner.id }); graphRef.current?.show([owner.id]); } }}>{label}</button>,
     );
   }
@@ -279,7 +293,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const graph = mode === 'graph'
     ? (
       <div className="mdp-story-canvas" data-view="graph">
-        <Suspense fallback={<div className="mdp-story-loading">Loading the graph…</div>}>
+        <Suspense fallback={<div className="mdp-story-loading">{t('Loading the graph…')}</div>}>
           <StoryGraph
             ref={graphRef}
             deck={res.deck}
@@ -294,11 +308,11 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
             onSelect={(x) => { setSel(x); }}
             onGoto={goto}
             onAddAt={(pos, from) => void addNode({ pos, from, after: from?.id ?? null })}
-            onConnect={(from, to, type) => void apply([{ op: 'addEdge', from, to, type }], type === 'main' ? 'main arrow' : 'relation').then((r) => { if (r) setSel({ kind: 'edge', from, to, type }); })}
+            onConnect={(from, to, type) => void apply([{ op: 'addEdge', from, to, type }], type === 'main' ? t('main arrow') : t('relation')).then((r) => { if (r) setSel({ kind: 'edge', from, to, type }); })}
             onMoved={(pos) => void savePositions(pos)}
           />
         </Suspense>
-        {wide && <div className="mdp-story-hint">Double-click: a new node · drag a bottom dot: the main line · a side dot: a relation · Delete · Ctrl+Z</div>}
+        {wide && <div className="mdp-story-hint">{t('Double-click: a new node · drag a bottom dot: the main line · a side dot: a relation · Delete · Ctrl+Z')}</div>}
       </div>
     )
     : (
@@ -322,9 +336,11 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
       {wide && findOpen && findings.length > 0 && (
         <div className="mdp-story-findings" data-part="findings">
           <div className="mdp-story-findings-head">
-            <span>Analysis — {errors ? `${errors} error(s), ` : ''}{warns} warning(s), {findings.length - errors - warns} note(s)</span>
+            <span>{errors
+              ? t('Analysis — {errors} error(s), {warns} warning(s), {notes} note(s)', { errors, warns, notes: findings.length - errors - warns })
+              : t('Analysis — {warns} warning(s), {notes} note(s)', { warns, notes: findings.length - errors - warns })}</span>
             <span style={{ flex: 1 }} />
-            <button type="button" className="mdp-ai-link" onClick={() => setFindOpen(false)}>hide</button>
+            <button type="button" className="mdp-ai-link" onClick={() => setFindOpen(false)}>{t('hide')}</button>
           </div>
           {findings.map((f, i) => (
             <div key={`${f.code}-${i}`} className={`mdp-story-finding${focus === f ? ' on' : ''}`} onClick={() => pickFinding(f)} data-code={f.code}>
@@ -334,7 +350,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
           ))}
         </div>
       )}
-      <div className="mdp-story-ribbon" aria-label="The slides and their nodes">{ribbon}</div>
+      <div className="mdp-story-ribbon" aria-label={t('The slides and their nodes')}>{ribbon}</div>
     </div>
   );
 };

@@ -4,6 +4,7 @@ import { withFrameFallback } from '../remote/capture/captureReady';
 import type { RasterizeOptions, RasterizeResult } from '../remote/capture/captureTypes';
 import { createPptx, pptxToBase64, addImageSlide, toPngDataUrl } from './pptxExport';
 import { scriptNotes } from './scriptNotes';
+import { t, useLang } from '../../i18n';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
@@ -33,10 +34,12 @@ export interface PptxExportState {
  * (Electron dialog / web download), or into the workspace (`toPath`).
  */
 export function usePptxExport({ slides, slideSize, basePath, themeCssUrl, title, rasterize, onSaved }: Opts): PptxExportState {
+  useLang();
   const [exporting, setExporting] = useState<PptxExportState['exporting']>(null);
 
   const exportPptx = useCallback(async (toPath?: string): Promise<string | null> => {
     if (!slides.length || exporting) {
+      // `toPath` = MCP export_pptx: the message goes back to the AI (English).
       if (toPath) throw new Error(exporting ? 'A PowerPoint export is already running.' : 'The deck has no slides.');
       return null;
     }
@@ -61,7 +64,7 @@ export function usePptxExport({ slides, slideSize, basePath, themeCssUrl, title,
       const safe = (title || 'slides').replace(/[\\/:*?"<>|]/g, '_');
       const fileName = `${safe}.pptx`;
       const saved = await apiClient.saveBinaryWithDialog(fileName, b64, {
-        name: 'PowerPoint Presentation',
+        name: t('PowerPoint Presentation'),
         ext: 'pptx',
         mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       });
@@ -70,7 +73,7 @@ export function usePptxExport({ slides, slideSize, basePath, themeCssUrl, title,
     } catch (e) {
       if (toPath) throw e;
       console.error('PPTX export failed', e);
-      alert('PowerPoint export failed: ' + ((e as Error)?.message || e));
+      alert(t('PowerPoint export failed: {error}', { error: (e as Error)?.message || e }));
       return null;
     } finally {
       setExporting(null);

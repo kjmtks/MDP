@@ -10,6 +10,7 @@ import { reportError, confirmDialog, choiceDialog } from '../../../components/er
 import { stripDrawingData } from '../../../utils/drawingBaseline';
 import { urlForFile, urlForNoFile } from '../../../utils/fileUrl';
 import { mergeTree, replaceChildren, relistTargets, listedRemoteDirs, touchesSlideAssets } from '../treeMerge';
+import { t, useLang } from '../../../i18n';
 
 interface UseFileManagerProps {
   setCurrentSlideIndex: (idx: number) => void;
@@ -134,6 +135,7 @@ const writeDrafts = (drafts: Record<string, string>) => {
 };
 
 export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoaded, drawings, currentSlideIndexRef }: UseFileManagerProps) => {
+  useLang();
   const [tabState, setTabState] = useState<TabState>({ tabs: [], activeIndex: -1 });
 
   const stateRef = useRef<TabState>(tabState);
@@ -395,7 +397,7 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
   // is loaded normally (background omitted) and ends up focused.
   const loadFile = useCallback(async (fileName: string, isBinaryFromServer?: boolean, initialPage: number = 0, draftContent?: string, background: boolean = false) => {
     if (fileName.startsWith('http://') || fileName.startsWith('https://')) {
-      reportError('External URLs cannot be loaded.', { severity: 'warning' });
+      reportError(t('External URLs cannot be loaded.'), { severity: 'warning' });
       return;
     }
 
@@ -487,7 +489,7 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
         });
         if (!background) setTimeout(() => { setCurrentSlideIndex(0); syncDrawings({}); }, 0);
       } else {
-        reportError('Failed to load the file. It may have been deleted or renamed.', { detail: err });
+        reportError(t('Failed to load the file. It may have been deleted or renamed.'), { detail: err });
       }
     }
   }, [switchTab, setCurrentSlideIndex, syncDrawings, onFileLoaded]);
@@ -559,14 +561,14 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     if (diskNow != null && !overwrite && stripDrawingData(diskNow) !== stripDrawingData(currentTab.initialContent)) {
       if (fromMcp) return { status: 'diskChanged', path: saveFileName, disk: diskNow };
       const choice = await choiceDialog(
-        'This file was changed on disk outside the editor since you opened it. Saving now would overwrite those external changes.',
+        t('This file was changed on disk outside the editor since you opened it. Saving now would overwrite those external changes.'),
         {
-          title: 'File changed on disk',
+          title: t('File changed on disk'),
           severity: 'warning',
           options: [
-            { value: 'overwrite', label: 'Overwrite', variant: 'contained', color: 'warning' },
-            { value: 'reload', label: 'Reload from disk', variant: 'outlined' },
-            { value: 'cancel', label: 'Cancel', variant: 'text' },
+            { value: 'overwrite', label: t('Overwrite'), variant: 'contained', color: 'warning' },
+            { value: 'reload', label: t('Reload from disk'), variant: 'outlined' },
+            { value: 'cancel', label: t('Cancel'), variant: 'text' },
           ],
         },
       );
@@ -610,12 +612,12 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
       }
 
       const originalTitle = document.title;
-      document.title = "✅ Saved!";
+      document.title = `✅ ${t('Saved!')}`;
       setTimeout(() => document.title = originalTitle, 2000);
       if (saveFileName.endsWith('.css')) setLastUpdated(Date.now());
       return { status: 'saved', path: saveFileName };
     } catch (err) {
-      if (!fromMcp) reportError('Failed to save the file.', { detail: err });
+      if (!fromMcp) reportError(t('Failed to save the file.'), { detail: err });
       return { status: 'error', path: saveFileName, error: String((err as Error)?.message || err) };
     }
   }, [reloadTabFromDisk]);
@@ -787,8 +789,8 @@ const updateTabContent = useCallback((path: string, newContent: string) => {
 
     const hasUnsavedOthers = stateRef.current.tabs.some(t => t.id !== tabToKeep.id && t.isModified);
     if (hasUnsavedOthers) {
-      const ok = await confirmDialog('There are unsaved changes in other tabs. Close them without saving?', {
-        title: 'Close Other Tabs', confirmText: 'Close', cancelText: 'Cancel', severity: 'warning',
+      const ok = await confirmDialog(t('There are unsaved changes in other tabs. Close them without saving?'), {
+        title: t('Close Other Tabs'), confirmText: t('Close'), cancelText: t('Cancel'), severity: 'warning',
       });
       if (!ok) return;
     }
@@ -806,8 +808,8 @@ const updateTabContent = useCallback((path: string, newContent: string) => {
   const closeAllTabs = useCallback(async () => {
     const hasUnsaved = stateRef.current.tabs.some(t => t.isModified);
     if (hasUnsaved) {
-      const ok = await confirmDialog('There are unsaved changes. Close all tabs without saving?', {
-        title: 'Close All Tabs', confirmText: 'Close All', cancelText: 'Cancel', severity: 'warning',
+      const ok = await confirmDialog(t('There are unsaved changes. Close all tabs without saving?'), {
+        title: t('Close All Tabs'), confirmText: t('Close All'), cancelText: t('Cancel'), severity: 'warning',
       });
       if (!ok) return;
     }

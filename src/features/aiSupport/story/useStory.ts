@@ -4,6 +4,7 @@ import { REVIEW_CHANGED_EVENT } from '../../review/useDeckReview';
 import { refreshTreeFor, SYNC_TABS_EVENT } from '../../fileTree/treeEvents';
 import { reportError } from '../../../components/error/errorReporter';
 import type { StoryOp, StoryPositions, StoryResult } from './storyTypes';
+import { t, useLang } from '../../../i18n';
 
 interface HistoryEntry { before: string; after: string; label: string }
 
@@ -13,6 +14,7 @@ interface HistoryEntry { before: string; after: string; label: string }
  *  moment after — when its slides change. Every edit is an operation on the file;
  *  undo / redo write the whole text back, never over a change made meanwhile. */
 export function useStory(deckPath: string | null, deckText: (() => string | null) | undefined, slidesKey: unknown) {
+  useLang();
   const [res, setRes] = useState<StoryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -127,7 +129,7 @@ export function useStory(deckPath: string | null, deckText: (() => string | null
       setError(null);
       return r;
     } catch (e) {
-      reportError(`Story: ${e instanceof Error ? e.message.replace(/^Error invoking remote method 'storyCompute': (Error: )?/, '') : String(e)}`, { severity: 'warning' });
+      reportError(t('Story: {message}', { message: e instanceof Error ? e.message.replace(/^Error invoking remote method 'storyCompute': (Error: )?/, '') : String(e) }), { severity: 'warning' });
       return null;
     } finally { setBusy(false); }
   }, []);
@@ -148,7 +150,7 @@ export function useStory(deckPath: string | null, deckText: (() => string | null
         // changed meanwhile (the editor, an AI): the history no longer fits the file
         undoRef.current = [];
         redoRef.current = [];
-        reportError('The flow file changed meanwhile — nothing was undone; the story shows the file as it is now.', { severity: 'warning' });
+        reportError(t('The flow file changed meanwhile — nothing was undone; the story shows the file as it is now.'), { severity: 'warning' });
       } else {
         to.push(e);
         afterWrite(r);
@@ -157,7 +159,7 @@ export function useStory(deckPath: string | null, deckText: (() => string | null
       setRes((prev) => ({ ...r, positions: prev?.positions ?? r.positions }));
     } catch (err) {
       from.push(e);
-      reportError(`Story: ${err instanceof Error ? err.message : String(err)}`, { severity: 'warning' });
+      reportError(t('Story: {message}', { message: err instanceof Error ? err.message : String(err) }), { severity: 'warning' });
     } finally { setBusy(false); }
   }, []);
 
@@ -175,7 +177,7 @@ export function useStory(deckPath: string | null, deckText: (() => string | null
     try {
       await apiClient.storyCompute({ fn: 'positions', deckPath: deck, positions, replace });
     } catch (e) {
-      reportError(`Story layout not saved: ${e instanceof Error ? e.message : String(e)}`, { severity: 'warning' });
+      reportError(t('Story layout not saved: {message}', { message: e instanceof Error ? e.message : String(e) }), { severity: 'warning' });
     }
   }, []);
 

@@ -2,13 +2,14 @@ import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view
 import type { ViewUpdate } from '@uiw/react-codemirror';
 import type { DecorationSet } from '@uiw/react-codemirror';
 import { RangeSetBuilder } from '@codemirror/state';
+import { t } from '../../../i18n';
 
 export class ImageCollapseWidget extends WidgetType {
   ignoreEvent() { return true; }
   eq() { return true; }
   toDOM() {
     const span = document.createElement("span");
-    span.textContent = "( 🖼️ Image Data )";
+    span.textContent = `( 🖼️ ${t('Image Data')} )`;
     span.style.cssText = "color: var(--app-text-muted); background: var(--app-bg-elevated); padding: 2px 6px; border-radius: 4px; font-size: 0.9em; margin: 0 2px; user-select: none;";
     return span;
   }

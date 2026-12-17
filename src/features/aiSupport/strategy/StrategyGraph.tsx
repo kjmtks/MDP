@@ -14,6 +14,8 @@ import dagre from '@dagrejs/dagre';
 import { appThemeVariant } from '../../../styles/appThemes';
 import type { RunStatus, StrategyDef, StrategyEdge, StrategyMeta, StrategyStep } from './strategyTypes';
 import { TYPE_COLORS, fmtMetric } from './strategyTypes';
+import { N_, t, tFor, useLang } from '../../../i18n';
+import { useFlowAriaLabels } from '../flowAria';
 
 export type ArrowHandle = 'next' | 'then' | 'else';
 
@@ -102,11 +104,13 @@ function layout(def: StrategyDef, edges: StrategyEdge[], back: Set<string>): Rec
 
 type NodeData = {
   step: StrategyStep;
+  /** the type's name as the service sends it (English; shown through t()), '' = unknown */
   typeLabel: string;
   first: boolean;
   flag: 'error' | 'warn' | null;
   cond: string | null;
-  uses: string | null;
+  /** what a story / generate step reflects (UseKind ids) and whether that is the default */
+  uses: { kinds: string[]; isDefault: boolean } | null;
   cur: boolean;
   visits: number;
   dim: boolean;
@@ -114,13 +118,15 @@ type NodeData = {
 };
 type FlowNode = Node<NodeData, 'step'>;
 
-const USE_LABEL: Record<string, string> = { audienceCheck: 'audience', presenterCheck: 'presenter', review: 'review', ask: 'answers' };
+const USE_LABEL: Record<string, string> = { audienceCheck: N_('audience'), presenterCheck: N_('presenter'), review: N_('review'), ask: N_('answers') };
 
 const StepNode: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
+  useLang();
   const s = data.step;
   const branch = s.type === 'branch';
   const done = s.type === 'done';
   const color = TYPE_COLORS[s.type] || TYPE_COLORS.done;
+  const uses = data.uses ? (data.uses.kinds.map((u) => (USE_LABEL[u] ? t(USE_LABEL[u]) : u)).join(' · ') || t('nothing')) : null;
   return (
     <div
       className={`mdp-strat-node${branch ? ' branch' : ''}${done ? ' done' : ''}${selected ? ' sel' : ''}${data.cur ? ' cur' : ''}${data.dim ? ' dim' : ''}`}
@@ -129,37 +135,39 @@ const StepNode: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
     >
       <Handle type="target" position={Position.Top} id="t" className="mdp-strat-h tgt" isConnectable={data.editable} />
       <Handle type="target" position={Position.Right} id="rt" className="mdp-strat-h anchor" isConnectable={false} style={{ top: 16 }} />
-      {data.first && <span className="mdp-strat-start">start</span>}
-      {data.cur && <span className="mdp-strat-now">now</span>}
+      {data.first && <span className="mdp-strat-start">{t('start')}</span>}
+      {data.cur && <span className="mdp-strat-now">{t('now')}</span>}
       <div className="mdp-strat-node-head">
-        <span className="mdp-strat-type">{data.typeLabel}</span>
+        <span className="mdp-strat-type">{data.typeLabel ? t(data.typeLabel) : s.type}</span>
         <span className="mdp-strat-id">{s.id}</span>
         <span style={{ flex: 1 }} />
-        {data.visits > 1 && <span className="mdp-strat-visits" title={`Entered ${data.visits} times in this run`}>×{data.visits}</span>}
-        {data.flag && <span className={`mdp-strat-flag ${data.flag}`} title="See the problems">{data.flag === 'error' ? '✗' : '⚠'}</span>}
+        {data.visits > 1 && <span className="mdp-strat-visits" title={t('Entered {visits} times in this run', { visits: data.visits })}>×{data.visits}</span>}
+        {data.flag && <span className={`mdp-strat-flag ${data.flag}`} title={t('See the problems')}>{data.flag === 'error' ? '✗' : '⚠'}</span>}
       </div>
       {s.label && <div className="mdp-strat-label">{short(s.label, 60)}</div>}
-      {branch && <div className="mdp-strat-cond">{data.cond || <i>no condition</i>}</div>}
-      {branch && s.maxLoops != null && <div className="mdp-strat-loops">back at most {s.maxLoops}×{s.onLimit ? ` · then ${s.onLimit}` : ''}</div>}
+      {branch && <div className="mdp-strat-cond">{data.cond || <i>{t('no condition')}</i>}</div>}
+      {branch && s.maxLoops != null && <div className="mdp-strat-loops">{s.onLimit ? t('back at most {n}× · then {step}', { n: s.maxLoops, step: s.onLimit }) : t('back at most {n}×', { n: s.maxLoops })}</div>}
       {s.type === 'ask' && s.question && <div className="mdp-strat-note">？{short(firstLine(s.question), 70)}</div>}
       {s.note && <div className="mdp-strat-note">{short(firstLine(s.note), 70)}</div>}
-      {data.uses && <div className="mdp-strat-uses">reflects {data.uses}</div>}
+      {uses && <div className="mdp-strat-uses">{data.uses?.isDefault ? t('reflects {uses} (default)', { uses }) : t('reflects {uses}', { uses })}</div>}
       {(s.type === 'audienceCheck' || s.type === 'presenterCheck') && (s.personas?.length || s.onlyChanged) ? (
-        <div className="mdp-strat-uses">{s.personas?.length ? s.personas.join(', ') : 'planned personas'}{s.onlyChanged ? ' · changed slides' : ''}</div>
+        <div className="mdp-strat-uses">{s.personas?.length ? s.personas.join(', ') : t('planned personas')}{s.onlyChanged ? ` · ${t('changed slides')}` : ''}</div>
       ) : null}
-      {!done && !branch && <Handle type="source" position={Position.Bottom} id="next" className="mdp-strat-h src" isConnectable={data.editable} title="Drag: where this step goes on to" />}
-      {branch && <Handle type="source" position={Position.Bottom} id="then" className="mdp-strat-h src yes" isConnectable={data.editable} style={{ left: '30%' }} title="Drag: where it goes when the condition holds" />}
-      {branch && <Handle type="source" position={Position.Bottom} id="else" className="mdp-strat-h src no" isConnectable={data.editable} style={{ left: '70%' }} title="Drag: where it goes otherwise" />}
+      {!done && !branch && <Handle type="source" position={Position.Bottom} id="next" className="mdp-strat-h src" isConnectable={data.editable} title={t('Drag: where this step goes on to')} />}
+      {branch && <Handle type="source" position={Position.Bottom} id="then" className="mdp-strat-h src yes" isConnectable={data.editable} style={{ left: '30%' }} title={t('Drag: where it goes when the condition holds')} />}
+      {branch && <Handle type="source" position={Position.Bottom} id="else" className="mdp-strat-h src no" isConnectable={data.editable} style={{ left: '70%' }} title={t('Drag: where it goes otherwise')} />}
       {/* where an arrow back up leaves (not to be dragged) */}
       <Handle type="source" position={Position.Right} id="r" className="mdp-strat-h anchor" isConnectable={false} style={{ top: 'auto', bottom: 12 }} />
     </div>
   );
 };
 
-type EdgeData = { kind: StrategyEdge['kind']; label?: string; back: boolean; lane: number; taken: number; faded: boolean; implicit: boolean; sel: boolean };
+/** `loops` = the branch's maxLoops (the label of an arrow back / to its limit, worded in FlowArrow) */
+type EdgeData = { kind: StrategyEdge['kind']; loops: number | null; back: boolean; lane: number; taken: number; faded: boolean; implicit: boolean; sel: boolean };
 type FlowEdge = Edge<EdgeData>;
 
 const FlowArrow: React.FC<EdgeProps<FlowEdge>> = ({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd }) => {
+  useLang();
   let path: string;
   let lx: number;
   let ly: number;
@@ -178,7 +186,10 @@ const FlowArrow: React.FC<EdgeProps<FlowEdge>> = ({ id, sourceX, sourceY, target
   const taken = (data?.taken || 0) > 0;
   const stroke = taken ? 'var(--app-accent)' : data?.sel ? 'var(--app-accent)' : 'var(--strat-edge)';
   const dash = data?.kind === 'limit' ? '6 4' : data?.implicit ? '2 3' : undefined;
-  const label = [data?.label, (data?.taken || 0) > 1 ? `×${data?.taken}` : ''].filter(Boolean).join(' · ');
+  const kindLabel = data?.kind === 'then' ? t('yes')
+    : data?.kind === 'else' ? (data.loops != null && data.back ? t('no · ≤ {n}×', { n: data.loops }) : t('no'))
+      : data?.kind === 'limit' ? t('after {n}×', { n: data.loops ?? '?' }) : '';
+  const label = [kindLabel, (data?.taken || 0) > 1 ? `×${data?.taken}` : ''].filter(Boolean).join(' · ');
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} interactionWidth={12}
@@ -199,6 +210,8 @@ const edgeTypes = { flow: FlowArrow };
 const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner(props, ref) {
   const { def, edges, meta, sel, flags, editable, run, viewKey } = props;
   const rf = useReactFlow<FlowNode, FlowEdge>();
+  const lang = useLang();
+  const ariaLabels = useFlowAriaLabels();
   const cb = useRef(props);
   useEffect(() => { cb.current = props; });
 
@@ -210,7 +223,7 @@ const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner
     const m = s.type === 'branch' && s.if ? meta?.metrics[s.if.metric] : null;
     const cond = s.type === 'branch' && s.if ? `${s.if.metric} ${s.if.op} ${fmtMetric(m?.unit, s.if.value)}` : null;
     const use = s.type === 'story' || s.type === 'generate'
-      ? (Array.isArray(s.use) ? s.use : meta?.defaultUse || []).map((u) => USE_LABEL[u] || u).join(' · ') || 'nothing'
+      ? { kinds: [...(Array.isArray(s.use) ? s.use : meta?.defaultUse || [])], isDefault: !Array.isArray(s.use) }
       : null;
     return {
       id: s.id,
@@ -221,11 +234,11 @@ const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner
       draggable: false,
       data: {
         step: s,
-        typeLabel: meta?.types[s.type]?.label || s.type,
+        typeLabel: meta?.types[s.type]?.label || '',
         first: s.id === firstId,
         flag: flags[s.id] || null,
         cond,
-        uses: use ? `${use}${Array.isArray(s.use) ? '' : ' (default)'}` : null,
+        uses: use,
         cur: !!run && run.status === 'running' && run.current === s.id,
         visits: run?.visits?.[s.id] || 0,
         dim: !!run && !(run.visits?.[s.id]) && run.current !== s.id,
@@ -245,9 +258,6 @@ const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner
       const isBack = back.has(key);
       if (isBack && !lanes.has(key)) lanes.set(key, lane++);
       const src = def.steps.find((s) => s.id === e.from);
-      const label = e.kind === 'then' ? 'yes'
-        : e.kind === 'else' ? (src?.maxLoops != null && isBack ? `no · ≤ ${src.maxLoops}×` : 'no')
-          : e.kind === 'limit' ? `after ${src?.maxLoops ?? '?'}×` : undefined;
       const taken = run?.taken.get(key) || 0;
       const color = taken ? 'var(--app-accent)' : 'var(--strat-edge)';
       out.push({
@@ -257,14 +267,18 @@ const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner
         sourceHandle: isBack ? 'r' : e.kind === 'then' ? 'then' : e.kind === 'else' || e.kind === 'limit' ? 'else' : 'next',
         targetHandle: isBack ? 'rt' : 't',
         type: 'flow',
+        ariaLabel: e.kind === 'then' ? tFor(lang, 'Arrow from {from} to {to} (yes)', { from: e.from, to: e.to })
+          : e.kind === 'else' ? tFor(lang, 'Arrow from {from} to {to} (no)', { from: e.from, to: e.to })
+            : e.kind === 'limit' ? tFor(lang, 'Arrow from {from} to {to} (at the limit)', { from: e.from, to: e.to })
+              : tFor(lang, 'Arrow from {from} to {to}', { from: e.from, to: e.to }),
         zIndex: 0, // under the steps: a press on a step never takes the arrow passing over it
         markerEnd: { type: MarkerType.ArrowClosed, width: 15, height: 15, color },
-        data: { kind: e.kind, label, back: isBack, lane: lanes.get(key) || 0, taken, faded: !!run && !taken, implicit: !!e.implicit, sel: sel === e.from },
+        data: { kind: e.kind, loops: src?.maxLoops ?? null, back: isBack, lane: lanes.get(key) || 0, taken, faded: !!run && !taken, implicit: !!e.implicit, sel: sel === e.from },
       });
     }
     // the way a run went over the others
     return out.sort((x, y) => (x.data!.taken ? 1 : 0) - (y.data!.taken ? 1 : 0));
-  }, [def, edges, back, run, sel]);
+  }, [def, edges, back, run, sel, lang]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(builtNodes);
   const [flowEdges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(builtEdges);
@@ -389,6 +403,7 @@ const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner
         className="mdp-strat-flow"
         nodes={nodes}
         edges={flowEdges}
+        ariaLabelConfig={ariaLabels}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}

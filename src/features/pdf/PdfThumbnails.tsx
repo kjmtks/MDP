@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Typography, CircularProgress } from '@mui/material';
 import { openPdfDocument, fetchPdfBytes, PDF_GOTO_PAGE_EVENT, PDF_PAGE_CHANGED_EVENT } from './pdfSetup';
+import { t, useLang } from '../../i18n';
 
 interface Props {
   path: string;
@@ -17,6 +18,7 @@ const MAX_RENDERED = 60;
 // evicted when far. Clicking scrolls the main PdfView to that page; as the preview
 // scrolls, the current page's thumbnail is highlighted + revealed here.
 export const PdfThumbnails: React.FC<Props> = ({ path, version }) => {
+  useLang();
   const hostRef = useRef<HTMLDivElement>(null);
   const wrapsRef = useRef<Record<number, HTMLDivElement>>({});
   const prevPathRef = useRef<string | null>(null);
@@ -148,7 +150,7 @@ export const PdfThumbnails: React.FC<Props> = ({ path, version }) => {
           const wrapper = document.createElement('div');
           wrapper.dataset.pdfPage = String(n);
           wrapper.style.cssText = 'margin:0 auto 12px;cursor:pointer;border-radius:3px;';
-          wrapper.title = `Page ${n}`;
+          wrapper.title = t('Page {n}', { n });
           wrapper.addEventListener('click', () =>
             window.dispatchEvent(new CustomEvent(PDF_GOTO_PAGE_EVENT, { detail: { path, page: n } })));
 
@@ -208,7 +210,7 @@ export const PdfThumbnails: React.FC<Props> = ({ path, version }) => {
         <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1, pointerEvents: 'none' }}>
           {status === 'loading'
             ? <CircularProgress size={18} sx={{ color: 'var(--app-accent)' }} />
-            : <Typography sx={{ color: 'var(--app-danger)', fontSize: '0.8rem', textAlign: 'center', px: 2 }}>Could not render PDF thumbnails.</Typography>}
+            : <Typography sx={{ color: 'var(--app-danger)', fontSize: '0.8rem', textAlign: 'center', px: 2 }}>{t('Could not render PDF thumbnails.')}</Typography>}
         </Box>
       )}
       <Box ref={hostRef} sx={{ position: 'absolute', inset: 0, overflowY: 'auto', overflowX: 'hidden', p: 1, boxSizing: 'border-box' }} />

@@ -12,6 +12,7 @@ import { isMac } from '../../utils/osUtils';
 import { openSettings } from '../../features/settings/nav';
 import { STATIC_PANELS, TOGGLE_PANEL_EVENT, VISIBLE_PANELS_EVENT, REQUEST_VISIBLE_EVENT } from '../../pages/EditorPage/dock/dockShared';
 import { darkMenuSlotProps } from '../../pages/EditorPage/dock/darkMenu';
+import { t, useLang } from '../../i18n';
 
 interface MainHeaderProps {
   onResetLayout?: () => void;
@@ -22,6 +23,7 @@ interface MainHeaderProps {
 export const MainHeader: React.FC<MainHeaderProps> = ({
   onResetLayout, isSlideOverview, onCloseOverview
 }) => {
+  useLang();
   const mac = isMac();
 
   const [viewMenuAnchor, setViewMenuAnchor] = useState<HTMLElement | null>(null);
@@ -78,7 +80,7 @@ export const MainHeader: React.FC<MainHeaderProps> = ({
         {/* Monochrome logo (icon-mono) inlined so `currentColor` follows the app
             theme's text colour — stays visible on any theme (light/dark). */}
         <svg
-          width="20" height="20" viewBox="0 0 512 512" role="img" aria-label="MDP Logo"
+          width="20" height="20" viewBox="0 0 512 512" role="img" aria-label={t('MDP Logo')}
           fill="none" stroke="currentColor" strokeWidth={24} strokeLinecap="round" strokeLinejoin="round"
           style={{ color: 'var(--app-text, #eee)', flexShrink: 0 }}
         >
@@ -102,7 +104,7 @@ export const MainHeader: React.FC<MainHeaderProps> = ({
         style={{ WebkitAppRegion: 'no-drag' } as any}
       >
         {isSlideOverview && (
-          <Tooltip title="Close Slide Overview">
+          <Tooltip title={t('Close Slide Overview')}>
             <span>
               <Button variant="text" size="small" onClick={onCloseOverview} sx={{ color: '#fff', minWidth: '40px', bgcolor: 'rgba(255,255,255,0.12)', '&:hover': { color: '#fff', bgcolor: 'rgba(255,255,255,0.2)' } }}>
                 <GridViewIcon />
@@ -110,7 +112,7 @@ export const MainHeader: React.FC<MainHeaderProps> = ({
             </span>
           </Tooltip>
         )}
-        <Tooltip title="View / Panels">
+        <Tooltip title={t('View / Panels')}>
           <span>
             <Button variant="text" size="small" onClick={openViewMenu} sx={{ color: 'var(--app-text-muted)', minWidth: '40px', '&:hover': { color: 'var(--app-text-strong)' } }}>
               <ViewSidebarIcon />
@@ -118,11 +120,11 @@ export const MainHeader: React.FC<MainHeaderProps> = ({
           </span>
         </Tooltip>
         <Menu anchorEl={viewMenuAnchor} open={Boolean(viewMenuAnchor)} onClose={() => setViewMenuAnchor(null)} slotProps={darkMenuSlotProps}>
-          <MenuItem disabled sx={{ opacity: 1, fontWeight: 'bold', fontSize: '0.8rem' }}>Panels</MenuItem>
+          <MenuItem disabled sx={{ opacity: 1, fontWeight: 'bold', fontSize: '0.8rem' }}>{t('Panels')}</MenuItem>
           {STATIC_PANELS.filter(panel => !panel.group).map(panel => (
             <MenuItem key={panel.id} onClick={() => togglePanel(panel.id)} dense>
               <Checkbox edge="start" size="small" checked={visiblePanels.has(panel.id)} tabIndex={-1} disableRipple sx={{ py: 0 }} />
-              <ListItemText primary={panel.title} />
+              <ListItemText primary={t(panel.title)} />
             </MenuItem>
           ))}
           {/* the panels for working with an AI, apart: the presentation never needs them */}
@@ -130,17 +132,17 @@ export const MainHeader: React.FC<MainHeaderProps> = ({
           {STATIC_PANELS.filter(panel => panel.group === 'ai').map(panel => (
             <MenuItem key={panel.id} onClick={() => togglePanel(panel.id)} dense data-panel-id={panel.id}>
               <Checkbox edge="start" size="small" checked={visiblePanels.has(panel.id)} tabIndex={-1} disableRipple sx={{ py: 0 }} />
-              <ListItemText primary={panel.title} />
+              <ListItemText primary={t(panel.title)} />
             </MenuItem>
           ))}
           {onResetLayout && [
             <MenuItem key="reset" onClick={() => { onResetLayout(); setViewMenuAnchor(null); }} dense>
               <ListItemIcon><RestartAltIcon fontSize="small" /></ListItemIcon>
-              <ListItemText primary="Reset Layout" />
+              <ListItemText primary={t('Reset Layout')} />
             </MenuItem>,
           ]}
         </Menu>
-        <Tooltip title="Settings">
+        <Tooltip title={t('Settings')}>
           <span>
             <Button
               variant="text"

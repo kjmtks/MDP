@@ -460,8 +460,8 @@ const TOOLS = [
   },
   {
     name: 'get_changes',
-    description: 'What changed in a deck since a snapshot (default: the newest; "first" = the oldest), slide by slide: changed (with a line diff), added, removed — slides matched by @id, then by their text, heading and order. Use it to review ONLY the slides a revision touched, and to tell the person what a loop of revisions did.',
-    inputSchema: S({ path: str('Deck path (default: the active deck)'), since: str('A snapshot id (get_review lists them), or "first"; default the newest'), diff: { type: 'boolean', description: 'Include each change\'s line diff (default true)' } }),
+    description: 'What changed in a deck since a snapshot (default: the newest one on this computer; "first" = the oldest), slide by slide: changed (with a line diff), added, removed — slides matched by @id, then by their text, heading and order. A snapshot\'s text is kept on the computer that took it: one taken on another computer (get_review: `here: false`) cannot be compared here — take one with snapshot_deck. Use it to review ONLY the slides a revision touched, and to tell the person what a loop of revisions did.',
+    inputSchema: S({ path: str('Deck path (default: the active deck)'), since: str('A snapshot id (get_review lists them), or "first"; default the newest on this computer'), diff: { type: 'boolean', description: 'Include each change\'s line diff (default true)' } }),
   },
   {
     name: 'get_flow',

@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Dialog, AppBar, Toolbar, Typography, IconButton, Box } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { isElectron } from '../../../api/apiClient';
+import { t, useLang } from '../../../i18n';
 
 interface DrawioEditorProps {
   open: boolean;
@@ -20,6 +21,7 @@ const decodeBase64 = (str: string) => {
 };
 
 export const DrawioEditor: React.FC<DrawioEditorProps> = ({ open, onClose, onSave, initialBase64Xml }) => {
+  useLang();
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const drawioUrl = isElectron()
@@ -56,7 +58,7 @@ export const DrawioEditor: React.FC<DrawioEditorProps> = ({ open, onClose, onSav
            iframeRef.current?.contentWindow?.postMessage(JSON.stringify({
              action: 'export',
              format: 'xmlsvg',
-             spin: 'Saving...',
+             spin: t('Saving...'),
              xml: msg.xml,
              embedImages: true,
              embedFonts: true
@@ -120,11 +122,11 @@ export const DrawioEditor: React.FC<DrawioEditorProps> = ({ open, onClose, onSav
     >
       <AppBar sx={{ position: 'relative', bgcolor: '#333', flexShrink: 0, zIndex: 1300 }}>
         <Toolbar variant="dense">
-          <IconButton edge="start" color="inherit" onClick={onClose} aria-label="close">
+          <IconButton edge="start" color="inherit" onClick={onClose} aria-label={t('close')}>
             <CloseIcon />
           </IconButton>
           <Typography sx={{ ml: 2, flex: 1 }} variant="h6" component="div">
-            Diagram Editor
+            {t('Diagram Editor')}
           </Typography>
         </Toolbar>
       </AppBar>

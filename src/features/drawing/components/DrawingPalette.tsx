@@ -11,6 +11,7 @@ import FingerprintIcon from '@mui/icons-material/Fingerprint';
 import DoNotTouchIcon from '@mui/icons-material/DoNotTouch';
 
 import './DrawingPalette.css';
+import { t, useLang } from '../../../i18n';
 
 interface DrawingPaletteProps {
   toolType: 'pen' | 'eraser' | 'select';
@@ -41,6 +42,7 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
   canUndo, canRedo, onUndo, onRedo, onClear,
   container, style, className, stylusOnly, setStylusOnly
 }) => {
+  useLang();
   const [anchorEl, setAnchorEl] = React.useState<HTMLButtonElement | null>(null);
 
   const handleColorClick = (event: React.MouseEvent<HTMLButtonElement>) => { setAnchorEl(event.currentTarget); };
@@ -64,7 +66,7 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
         pointerEvents: 'auto', ...style
       }}
     >
-      <Tooltip title="Select & Move">
+      <Tooltip title={t('Select & Move')}>
         <IconButton
           color={toolType === 'select' ? "primary" : "default"}
           onClick={() => setToolType('select')}
@@ -74,7 +76,7 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
         </IconButton>
       </Tooltip>
 
-      <Tooltip title="Pen">
+      <Tooltip title={t('Pen')}>
         <IconButton
           color={toolType === 'pen' ? "primary" : "default"}
           onClick={() => setToolType('pen')}
@@ -84,13 +86,13 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
         </IconButton>
       </Tooltip>
 
-      <Tooltip title="Color">
+      <Tooltip title={t('Color')}>
         <IconButton onClick={handleColorClick}>
           <LensIcon style={{ color: color, border: '1px solid #ccc', borderRadius: '50%' }} />
         </IconButton>
       </Tooltip>
 
-      <Tooltip title="Eraser">
+      <Tooltip title={t('Eraser')}>
         <IconButton
           color={toolType === 'eraser' ? "secondary" : "default"}
           onClick={() => setToolType('eraser')}
@@ -114,7 +116,7 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
               boxShadow: lineWidth === w ? '0 0 0 1px #1976d2' : 'none',
               padding: 0, outline: 'none', appearance: 'none', WebkitAppearance: 'none',
             }}
-            title={`Width: ${w}px`}
+            title={t('Width: {w}px', { w })}
           />
         ))}
       </div>
@@ -123,7 +125,7 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
 
       {setStylusOnly && (
         <>
-          <Tooltip title={stylusOnly ? "Stylus Only (Touch disabled)" : "Touch Drawing Enabled"}>
+          <Tooltip title={stylusOnly ? t('Stylus Only (Touch disabled)') : t('Touch Drawing Enabled')}>
             <IconButton onClick={() => setStylusOnly(!stylusOnly)} style={{ color: stylusOnly ? '#ff6600' : '#888' }}>
               {stylusOnly ? <DoNotTouchIcon /> : <FingerprintIcon />}
             </IconButton>
@@ -132,9 +134,9 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
         </>
       )}
 
-      <Tooltip title="Undo (Ctrl+Z)"><span><IconButton disabled={!canUndo} onClick={onUndo} style={{ color: '#888' }} ><UndoIcon /></IconButton></span></Tooltip>
-      <Tooltip title="Redo (Ctrl+Y)"><span><IconButton disabled={!canRedo} onClick={onRedo} style={{ color: '#888' }}><RedoIcon /></IconButton></span></Tooltip>
-      <Tooltip title="Clear All"><IconButton color="error" onClick={onClear}><DeleteIcon /></IconButton></Tooltip>
+      <Tooltip title={t('Undo (Ctrl+Z)')}><span><IconButton disabled={!canUndo} onClick={onUndo} style={{ color: '#888' }} ><UndoIcon /></IconButton></span></Tooltip>
+      <Tooltip title={t('Redo (Ctrl+Y)')}><span><IconButton disabled={!canRedo} onClick={onRedo} style={{ color: '#888' }}><RedoIcon /></IconButton></span></Tooltip>
+      <Tooltip title={t('Clear All')}><IconButton color="error" onClick={onClear}><DeleteIcon /></IconButton></Tooltip>
 
       <Popover
         open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={handleColorClose}

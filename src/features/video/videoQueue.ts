@@ -5,7 +5,7 @@
 // meanwhile. A module-level store (useSyncExternalStore) — it outlives any one
 // component. The encoders (showRecorder.ts / videoExport.ts + mediabunny) are
 // loaded when a job first runs.
-import { narratorLabel, type VideoJobInput, type VideoProgress, type VideoResult } from './videoTypes';
+import { narratorLabel, type NarratorInfo, type VideoJobInput, type VideoProgress, type VideoResult } from './videoTypes';
 
 export type VideoJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -13,8 +13,10 @@ export interface VideoJob {
   id: string;
   deckPath: string;
   title: string;
-  /** The narrator it was queued with (narratorLabel). */
+  /** The narrator it was queued with (narratorLabel, in English — MCP reads it). */
   narrator: string;
+  /** The same narrator, for the queue panel's label in the app's language. */
+  voice: NarratorInfo;
   status: VideoJobStatus;
   progress: VideoProgress | null;
   result?: VideoResult;
@@ -42,6 +44,8 @@ const publish = () => {
 };
 const patch = (e: Entry, p: Partial<VideoJob>) => { e.job = { ...e.job, ...p }; publish(); };
 const active = (s: VideoJobStatus) => s === 'queued' || s === 'running';
+const voiceOf = ({ engine, rate, voicevoxSpeaker, openaiUrl, openaiVoice }: VideoJobInput['tts']): NarratorInfo =>
+  ({ engine, rate, voicevoxSpeaker, openaiUrl, openaiVoice });
 
 export const getVideoJobs = (): readonly VideoJob[] => snapshot;
 export function subscribeVideoJobs(cb: () => void): () => void {
@@ -58,13 +62,13 @@ export function enqueueVideo(input: VideoJobInput): string {
   if (waiting) {
     if (waiting.input?.tabStream !== input.tabStream) release(waiting.input);
     waiting.input = input;
-    patch(waiting, { addedAt: Date.now(), narrator: narratorLabel(input.tts) });
+    patch(waiting, { addedAt: Date.now(), narrator: narratorLabel(input.tts), voice: voiceOf(input.tts) });
     return waiting.job.id;
   }
   const id = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const title = (input.deckPath.split('/').pop() || input.deckPath).replace(/\.slide\.md$/i, '');
   entries.push({
-    job: { id, deckPath: input.deckPath, title, narrator: narratorLabel(input.tts), status: 'queued', progress: null, addedAt: Date.now() },
+    job: { id, deckPath: input.deckPath, title, narrator: narratorLabel(input.tts), voice: voiceOf(input.tts), status: 'queued', progress: null, addedAt: Date.now() },
     input,
     ac: new AbortController(),
   });

@@ -23,6 +23,7 @@ import { scriptKey } from '../slide/talkTime';
 import { firstHeading, newRunId, type NarrationMeasure } from '../rehearsal/rehearsalStore';
 import { focusSignature } from '../focus/focusState';
 import { takeStaleSvgKeys } from '../slide/inlineSvg';
+import { t } from '../../i18n';
 
 const bridge = () => (window as unknown as { electronAPI?: { captureSlide?: (d: object) => Promise<Uint8Array> } }).electronAPI;
 
@@ -66,7 +67,7 @@ async function chooseCodecs(width: number, height: number) {
   if (await canEncodeVideo('vp9', video) && await canEncodeAudio('opus', audio)) {
     return { mp4: false, video: 'vp9', audio: 'opus', ext: '.webm' } as const;
   }
-  throw new Error('This computer offers no video encoder (neither H.264 + AAC nor VP9 + Opus).');
+  throw new Error(t('This computer offers no video encoder (neither H.264 + AAC nor VP9 + Opus).'));
 }
 
 // The capture window's ids of other callers start at 1; frames take their own range.
@@ -93,7 +94,7 @@ interface Capturer { capture: (d: CaptureSlideData) => Promise<ImageBitmap>; clo
 async function openCapturer(job: VideoJobInput, signal: AbortSignal): Promise<Capturer> {
   if (!isElectron()) return openWebCapturer(job.slideSize.width, job.slideSize.height, signal);
   const captureSlide = bridge()?.captureSlide;
-  if (!captureSlide) throw new Error('Video export needs the desktop app.');
+  if (!captureSlide) throw new Error(t('Video export needs the desktop app.'));
   return {
     capture: async (d) => createImageBitmap(new Blob([await captureSlide(d) as BlobPart], { type: 'image/png' })),
     close: () => { /* the capture window is the app's */ },
@@ -130,7 +131,7 @@ export async function exportVideo(
     includeHidden: job.options.includeHidden, fade: job.options.fade, globalTransition: job.globalTransition,
     glossary: job.glossary,
   });
-  if (!segments.length) throw new Error('The deck has no slide to show.');
+  if (!segments.length) throw new Error(t('The deck has no slide to show.'));
   checkAbort(signal);
 
   const path = videoOutputBase(job) + codecs.ext;

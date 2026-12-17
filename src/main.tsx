@@ -11,6 +11,8 @@ import 'highlight.js/styles/atom-one-dark.css';
 import QRCode from 'qrcode';
 import { installModuleTtsApi } from './features/tts/moduleTtsApi';
 import { installMdpBus } from './features/bus/mdpBus';
+import { initI18n } from './i18n';
+import { MuiLocale } from './i18n/MuiLocale';
 
 // Expose KaTeX (bundled, offline-safe) so module <script>s can typeset math in
 // DOM they inject as raw HTML — that HTML bypasses the markdown KaTeX extension,
@@ -45,10 +47,14 @@ try { indexedDB.deleteDatabase('mdp-voice-copies'); } catch { /* no local storag
 // features/bus/mdpBus.ts for topics and conventions).
 installMdpBus();
 
-createRoot(document.getElementById('root')!).render(
+// The display language (and its dictionary) before the first render, so the app
+// never flashes English first (src/i18n).
+void initI18n().finally(() => createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppSettingsProvider>
-      <App />
-    </AppSettingsProvider>
+    <MuiLocale>
+      <AppSettingsProvider>
+        <App />
+      </AppSettingsProvider>
+    </MuiLocale>
   </StrictMode>,
-)
+));

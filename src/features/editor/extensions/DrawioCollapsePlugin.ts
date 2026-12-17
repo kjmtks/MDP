@@ -2,6 +2,7 @@ import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view
 import type { ViewUpdate } from '@uiw/react-codemirror';
 import type { DecorationSet } from '@uiw/react-codemirror';
 import { RangeSetBuilder } from '@codemirror/state';
+import { t } from '../../../i18n';
 
 export class CollapseWidget extends WidgetType {
   readonly base64: string;
@@ -19,7 +20,7 @@ export class CollapseWidget extends WidgetType {
     // A workspace file reference shows its path (editable in place); an embedded
     // data-URI shows a generic label.
     const isFileRef = /\.svg(\?.*)?$/i.test(this.base64.trim()) && !/^data:/i.test(this.base64.trim());
-    textSpan.textContent = isFileRef ? `( 📊 ${this.base64.trim()} ` : "( 📊 Drawio Data ";
+    textSpan.textContent = isFileRef ? `( 📊 ${this.base64.trim()} ` : `( 📊 ${t('Drawio Data')} `;
     textSpan.style.cssText = `
       color: var(--app-text-muted);
       background-color: var(--app-bg-elevated);
@@ -31,7 +32,7 @@ export class CollapseWidget extends WidgetType {
 
     const editBtn = document.createElement("button");
     editBtn.type = "button";
-    editBtn.textContent = "Edit";
+    editBtn.textContent = t('Edit');
     editBtn.className = "cm-drawio-edit-btn";
     editBtn.dataset.base64 = this.base64;
 

@@ -29,6 +29,7 @@ import {
   LAYOUT_KEY, LAYOUT_KEY_V3, LAYOUT_KEY_V4, RESET_LAYOUT_EVENT, TOGGLE_PANEL_EVENT, SHOW_PANEL_EVENT, VISIBLE_PANELS_EVENT, REQUEST_VISIBLE_EVENT, STATIC_PANELS,
   migrateLayoutV4,
 } from './dockShared';
+import { t, useLang } from '../../../i18n';
 
 // The default layout's side columns. A panel opened again (View → Panels) joins the
 // panels of ITS side — before 2026-12-17 every one went into the left group, so
@@ -72,14 +73,14 @@ function buildDefaultLayout(api: DockviewApi) {
   // Three columns: [Thumbnails / Explorer] | [Preview / (editor)] | [Bookmarks / Images / Snippets].
   // The file editor docks BELOW Preview in the centre column (see reconcile()).
   // Centre column (Preview takes the remaining width).
-  api.addPanel({ id: 'preview', component: 'preview', title: 'Preview' });
+  api.addPanel({ id: 'preview', component: 'preview', title: t('Preview') });
   // Left column: Thumbnails (top) over Explorer (bottom), ~300px wide.
-  api.addPanel({ id: 'thumbnails', component: 'thumbnails', title: 'Thumbnails', position: { referencePanel: 'preview', direction: 'left' }, initialWidth: 300 });
-  api.addPanel({ id: 'explorer', component: 'explorer', title: 'Explorer', position: { referencePanel: 'thumbnails', direction: 'below' } });
+  api.addPanel({ id: 'thumbnails', component: 'thumbnails', title: t('Thumbnails'), position: { referencePanel: 'preview', direction: 'left' }, initialWidth: 300 });
+  api.addPanel({ id: 'explorer', component: 'explorer', title: t('Explorer'), position: { referencePanel: 'thumbnails', direction: 'below' } });
   // Right column: Bookmarks / Images / Snippets stacked, ~340px wide.
-  api.addPanel({ id: 'bookmarks', component: 'bookmarks', title: 'Bookmarks', position: { referencePanel: 'preview', direction: 'right' }, initialWidth: 340 });
-  api.addPanel({ id: 'images', component: 'images', title: 'Images', position: { referencePanel: 'bookmarks', direction: 'below' } });
-  api.addPanel({ id: 'snippets', component: 'snippets', title: 'Snippets', position: { referencePanel: 'images', direction: 'below' } });
+  api.addPanel({ id: 'bookmarks', component: 'bookmarks', title: t('Bookmarks'), position: { referencePanel: 'preview', direction: 'right' }, initialWidth: 340 });
+  api.addPanel({ id: 'images', component: 'images', title: t('Images'), position: { referencePanel: 'bookmarks', direction: 'below' } });
+  api.addPanel({ id: 'snippets', component: 'snippets', title: t('Snippets'), position: { referencePanel: 'images', direction: 'below' } });
   // Working with an AI: Story and Slide Plan are tabs of the Preview's own group (the graph wants the
   // preview's size — the Preview stays in front, so someone who only presents never
   // sees it); Review and AI Folder are tabs beside Bookmarks.
@@ -112,7 +113,7 @@ function addStaticPanel(api: DockviewApi, id: string) {
     // the graph / the table wants room: a tab of the Preview's group (else beside the editor)
     const fileAnchor = api.panels.find(p => p.id.startsWith(FILE_PREFIX))?.id;
     const anchor = api.getPanel('preview') ? 'preview' : fileAnchor;
-    api.addPanel({ id, component: id, title: meta.title, ...(anchor ? { position: { referencePanel: anchor, direction: 'within' as const } } : {}) });
+    api.addPanel({ id, component: id, title: t(meta.title), ...(anchor ? { position: { referencePanel: anchor, direction: 'within' as const } } : {}) });
     return;
   }
 
@@ -124,7 +125,7 @@ function addStaticPanel(api: DockviewApi, id: string) {
       : leftAnchor
         ? { referencePanel: leftAnchor, direction: 'right' as const }
         : undefined;
-    api.addPanel({ id, component: 'preview', title: meta.title, ...(position ? { position } : {}) });
+    api.addPanel({ id, component: 'preview', title: t(meta.title), ...(position ? { position } : {}) });
     return;
   }
 
@@ -139,10 +140,20 @@ function addStaticPanel(api: DockviewApi, id: string) {
   api.addPanel({
     id,
     component: id,
-    title: meta.title,
+    title: t(meta.title),
     ...(position ? { position } : {}),
     ...(!groupAnchor ? { initialWidth: right ? 360 : 280 } : {}),
   });
+}
+
+/** The panels' tab names in the app's language — a saved layout keeps the names it was
+ *  saved with, and the language can change while the dock is open. */
+function retitleStaticPanels(api: DockviewApi) {
+  for (const meta of STATIC_PANELS) {
+    const p = api.getPanel(meta.id);
+    const title = t(meta.title);
+    if (p && p.title !== title) p.api.setTitle(title);
+  }
 }
 
 function toggleStaticPanel(api: DockviewApi, id: string) {
@@ -219,6 +230,9 @@ export function EditorDock() {
   const syncingRef = useRef(false);
   const lastActiveRef = useRef<string | undefined>(undefined);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const lang = useLang();
+  useEffect(() => { if (apiRef.current) retitleStaticPanels(apiRef.current); }, [lang]);
 
   const editor = useEditor();
   const editorRef = useRef<EditorSharedProps>(editor);
@@ -310,6 +324,7 @@ export function EditorDock() {
     }
     if (!restored) buildDefaultLayout(api);
     else if (older) addAiPanels(api);
+    retitleStaticPanels(api);
 
     api.onDidActivePanelChange((panel) => {
       if (syncingRef.current || !panel || !panel.id.startsWith(FILE_PREFIX)) return;

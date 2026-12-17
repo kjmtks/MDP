@@ -7,6 +7,7 @@ import {
   type Flow, type FlowCheck, type LocatedItem, type ReviewAspect, type ReviewDecision, type ReviewFile, type ReviewKind, type ReviewSeverity,
   type ReviewStatus, type SlideChange, type SlideFact,
 } from './reviewModel';
+import { t, translate, useLang } from '../../i18n';
 
 /** Bridge relay → the open deck's review was written by an MCP tool. */
 export const REVIEW_CHANGED_EVENT = 'mdp-review-changed';
@@ -51,8 +52,16 @@ export interface DeckReview {
   remove: (id: string) => Promise<void>;
   takeSnapshot: (label: string, text: string) => Promise<void>;
   readSnapshot: (id: string) => Promise<string>;
+  /** Which snapshots THIS computer has (by id; null = not known yet). A snapshot's text is
+   *  kept under the workspace root's .mdp of the computer that took it, its entry in the
+   *  review file beside the deck — shared when the deck is behind an SSH link, so another
+   *  computer lists snapshots it does not have. */
+  snapshotsHere: Record<string, boolean> | null;
   reload: () => void;
 }
+
+/** `code` of the error readSnapshot throws for a snapshot taken on another computer. */
+export const SNAPSHOT_ELSEWHERE = 'snapshot-elsewhere';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
@@ -67,6 +76,7 @@ const NO_PERSONAS: DeckReview['audience'] = [];
  *  are kept). */
 export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDirs: string[] = NO_DIRS): DeckReview | undefined {
   // What was read, and for which deck (another deck's review is never shown).
+  useLang();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const pathRef = useRef(deckPath);
   useEffect(() => { pathRef.current = deckPath; }, [deckPath]);
@@ -125,7 +135,7 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
 
   const addComment = useCallback(async (index: number, c: CommentInput) => {
     const fact = facts[index];
-    if (!fact) throw new Error('No such slide.');
+    if (!fact) throw new Error(t('No such slide.'));
     const item = newComment(fact, c);
     await mutate((f) => { f.items.push(item); });
   }, [facts, mutate]);
@@ -163,10 +173,39 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
 
   const readSnapshot = useCallback(async (id: string) => {
     const snap = file?.snapshots.find((s) => s.id === id);
-    if (!snap) throw new Error('No such snapshot.');
-    const t = String(await apiClient.readFileText(snap.path));
+    if (!snap) throw new Error(translate('No such snapshot.'));
+    let t: string;
+    try { t = String(await apiClient.readFileText(snap.path)); }
+    catch (e) {
+      // 2026-12-17: the raw "Error invoking remote method 'readFileText': ENOENT …" was shown
+      // on the author's second PC for a snapshot taken on the first
+      if (!/ENOENT|no such file|not found|\b404\b/i.test(String((e as Error)?.message || e))) throw e;
+      throw Object.assign(new Error(translate('This snapshot was taken on another computer — its text is kept there.')), { code: SNAPSHOT_ELSEWHERE });
+    }
     return t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t;
   }, [file]);
+
+  // Which snapshots this computer has — asked once per list of snapshot files.
+  const snapKey = file ? file.snapshots.map((s) => s.path).join('\n') : '';
+  const [hereByPath, setHereByPath] = useState<{ key: string; here: Record<string, boolean> } | null>(null);
+  useEffect(() => {
+    if (!snapKey) return undefined;
+    let alive = true;
+    const paths = snapKey.split('\n');
+    apiClient.statFiles(paths).then((r) => {
+      if (!alive) return;
+      const here: Record<string, boolean> = {};
+      paths.forEach((p, i) => { here[p] = !!r[i]?.exists; });
+      setHereByPath({ key: snapKey, here });
+    }, () => {});
+    return () => { alive = false; };
+  }, [snapKey]);
+  const snapshotsHere = useMemo(() => {
+    if (!file || !hereByPath || hereByPath.key !== snapKey) return null;
+    const m: Record<string, boolean> = {};
+    for (const s of file.snapshots) m[s.id] = hereByPath.here[s.path] !== false;
+    return m;
+  }, [file, hereByPath, snapKey]);
 
   const items = useMemo(() => (file ? listItems(file, facts, 'all') : []), [file, facts]);
   const flow = useMemo(() => {
@@ -179,6 +218,6 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
   const skills = current ? current.skills : NO_DIRS;
   const paradigms = current ? current.paradigms : NO_DIRS;
   return useMemo(() => (deckPath && file ? {
-    deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, reload: () => { void load(); },
-  } : undefined), [deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, load]);
+    deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, snapshotsHere, reload: () => { void load(); },
+  } : undefined), [deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, snapshotsHere, load]);
 }

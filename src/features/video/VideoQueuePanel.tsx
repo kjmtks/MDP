@@ -6,6 +6,8 @@ import {
   cancelAllVideos, cancelVideo, clearFinishedVideos, getVideoJobs, subscribeVideoJobs, type VideoJob,
 } from './videoQueue';
 import { isOutsidePath, openSavedVideo } from './videoFiles';
+import { narratorLabel } from './videoTypes';
+import { t, useLang } from '../../i18n';
 
 const clock = (s: number) => {
   const t = Math.max(0, Math.round(s));
@@ -14,23 +16,24 @@ const clock = (s: number) => {
 
 function statusText(j: VideoJob): string {
   switch (j.status) {
-    case 'queued': return 'Waiting';
+    case 'queued': return t('Waiting');
     case 'running': {
       const p = j.progress;
-      if (!p || p.stage === 'prepare') return p?.total ? `Synthesizing the narration ${p.done} / ${p.total}…` : 'Preparing…';
-      if (p.stage === 'finish') return 'Finishing the file…';
-      if (p.stage === 'record') return `Recording the auto-play · line ${p.done} / ${p.total} · ${clock(p.seconds)}`;
-      return `Narrating and rendering ${p.done} / ${p.total} · ${clock(p.seconds)} of video`;
+      if (!p || p.stage === 'prepare') return p?.total ? t('Synthesizing the narration {done} / {total}…', { done: p.done, total: p.total }) : t('Preparing…');
+      if (p.stage === 'finish') return t('Finishing the file…');
+      if (p.stage === 'record') return t('Recording the auto-play · line {done} / {total} · {time}', { done: p.done, total: p.total, time: clock(p.seconds) });
+      return t('Narrating and rendering {done} / {total} · {time} of video', { done: p.done, total: p.total, time: clock(p.seconds) });
     }
-    case 'done': return `Done · ${clock(j.result?.seconds || 0)} → ${j.result?.path.split(/[\\/]/).pop() || ''}`;
-    case 'failed': return `Failed: ${j.error || 'unknown error'}`;
-    default: return 'Cancelled';
+    case 'done': return t('Done · {time} → {file}', { time: clock(j.result?.seconds || 0), file: j.result?.path.split(/[\\/]/).pop() || '' });
+    case 'failed': return j.error ? t('Failed: {error}', { error: j.error }) : t('Failed: unknown error');
+    default: return t('Cancelled');
   }
 }
 
 // The video export queue, floating bottom-right while it has anything to show.
 // Hiding it keeps the jobs running; queueing another brings it back.
 export const VideoQueuePanel: React.FC<{ onOpen: (path: string) => void }> = ({ onOpen }) => {
+  useLang();
   const jobs = useSyncExternalStore(subscribeVideoJobs, getVideoJobs);
   const [hiddenAt, setHiddenAt] = useState(0);
   const newest = jobs.reduce((n, j) => Math.max(n, j.addedAt), 0);
@@ -47,10 +50,10 @@ export const VideoQueuePanel: React.FC<{ onOpen: (path: string) => void }> = ({ 
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
         <MovieIcon fontSize="small" style={{ color: 'var(--app-text-muted)' }} />
-        <b style={{ flex: 1 }}>Video export</b>
-        {anyActive && <Button size="small" color="error" sx={btn} onClick={cancelAllVideos}>Cancel all</Button>}
-        {anyFinished && <Button size="small" sx={btn} onClick={clearFinishedVideos}>Clear finished</Button>}
-        <Tooltip title={anyActive ? 'Hide (the export keeps running)' : 'Hide'}>
+        <b style={{ flex: 1 }}>{t('Video export')}</b>
+        {anyActive && <Button size="small" color="error" sx={btn} onClick={cancelAllVideos}>{t('Cancel all')}</Button>}
+        {anyFinished && <Button size="small" sx={btn} onClick={clearFinishedVideos}>{t('Clear finished')}</Button>}
+        <Tooltip title={anyActive ? t('Hide (the export keeps running)') : t('Hide')}>
           <IconButton size="small" onClick={() => setHiddenAt(newest)}><CloseIcon fontSize="small" /></IconButton>
         </Tooltip>
       </div>
@@ -65,18 +68,18 @@ export const VideoQueuePanel: React.FC<{ onOpen: (path: string) => void }> = ({ 
                   dialog): the system's player, or its folder. */}
               {j.status === 'done' && j.result && (isOutsidePath(j.result.path) ? (
                 <>
-                  <Button size="small" sx={btn} onClick={() => void openSavedVideo(j.result!.path)}>Play</Button>
-                  <Button size="small" sx={btn} onClick={() => void openSavedVideo(j.result!.path, true)}>Folder</Button>
+                  <Button size="small" sx={btn} onClick={() => void openSavedVideo(j.result!.path)}>{t('Play')}</Button>
+                  <Button size="small" sx={btn} onClick={() => void openSavedVideo(j.result!.path, true)}>{t('Folder')}</Button>
                 </>
               ) : (
-                <Button size="small" sx={btn} onClick={() => onOpen(j.result!.path)}>Play</Button>
+                <Button size="small" sx={btn} onClick={() => onOpen(j.result!.path)}>{t('Play')}</Button>
               ))}
               {(j.status === 'queued' || running) && (
-                <Button size="small" color="error" sx={btn} onClick={() => cancelVideo(j.id)}>Cancel</Button>
+                <Button size="small" color="error" sx={btn} onClick={() => cancelVideo(j.id)}>{t('Cancel')}</Button>
               )}
             </div>
-            <div style={{ fontSize: 12, marginTop: 2, color: 'var(--app-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={j.narrator}>
-              {j.narrator}
+            <div style={{ fontSize: 12, marginTop: 2, color: 'var(--app-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={narratorLabel(j.voice, true)}>
+              {narratorLabel(j.voice, true)}
             </div>
             <div style={{ fontSize: 12, marginTop: 2, color: j.status === 'failed' ? '#f87171' : 'var(--app-text-muted)', wordBreak: 'break-word' }}>
               {statusText(j)}

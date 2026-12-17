@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { t, useLang } from '../../../i18n';
 
 // The persona checks drawn as SMALL MULTIPLES: one strip per persona (audience) or per
 // measure (presenter: comfort, mastery), the deck's slides along a shared x. Each strip
@@ -51,6 +52,7 @@ export const CheckChart: React.FC<{
   onSelect: (i: number) => void;
   ariaLabel: string;
 }> = ({ xs, rows, selected, onSelect, ariaLabel }) => {
+  useLang();
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
@@ -119,8 +121,11 @@ export const CheckChart: React.FC<{
       }}
     >
       <div className="mdp-chk-tip-head">
-        {xs[hover].label === 'C' ? 'Cover' : `p.${xs[hover].label}`}
-        {xs[hover].now == null ? ' · removed since' : xs[hover].changed ? ' · changed since' : ''}
+        {xs[hover].now == null
+          ? t('{page} · removed since', { page: xs[hover].label === 'C' ? t('Cover') : `p.${xs[hover].label}` })
+          : xs[hover].changed
+            ? t('{page} · changed since', { page: xs[hover].label === 'C' ? t('Cover') : `p.${xs[hover].label}` })
+            : (xs[hover].label === 'C' ? t('Cover') : `p.${xs[hover].label}`)}
         <span className="mdp-chk-tip-heading">{xs[hover].heading}</span>
       </div>
       {rows.map((row) => {
@@ -131,8 +136,8 @@ export const CheckChart: React.FC<{
             <span className="mdp-chk-key" style={{ background: row.color }} />
             <span className="mdp-chk-tip-val">{c.value == null ? '—' : c.value}</span>
             <span className="mdp-chk-tip-of">{c.target != null ? `/ ${c.target}` : ''}</span>
-            {short(c) && <span className="mdp-chk-short-mark" aria-label="below">▼</span>}
-            <span className="mdp-chk-tip-name">{row.name}{c.value == null ? ' · not read yet' : c.carried ? ' · as last time' : ''}</span>
+            {short(c) && <span className="mdp-chk-short-mark" aria-label={t('below')}>▼</span>}
+            <span className="mdp-chk-tip-name">{c.value == null ? t('{name} · not read yet', { name: row.name }) : c.carried ? t('{name} · as last time', { name: row.name }) : row.name}</span>
           </div>
         );
       })}
@@ -213,12 +218,12 @@ export const CheckTable: React.FC<{
   rows: ChartRow[];
   selected: number | null;
   onSelect: (i: number) => void;
-}> = ({ xs, rows, selected, onSelect }) => (
+}> = ({ xs, rows, selected, onSelect }) => { useLang(); return (
   <div className="mdp-chk-table-wrap">
     <table className="mdp-chk-table">
       <thead>
         <tr>
-          <th className="mdp-chk-th-slide">Page</th>
+          <th className="mdp-chk-th-slide">{t('Page')}</th>
           {rows.map((row) => <th key={row.key} title={row.name}><div className="mdp-chk-th">{row.label}</div></th>)}
         </tr>
       </thead>
@@ -226,9 +231,9 @@ export const CheckTable: React.FC<{
         {xs.map((x, i) => (
           <tr key={x.slide} className={i === selected ? 'on' : ''} onClick={() => onSelect(i)}>
             <td className="mdp-chk-td-slide">
-              <span className={`mdp-chk-td-page${x.now == null ? ' gone' : ''}`}>{x.label === 'C' ? 'Cover' : `p.${x.label}`}</span>
+              <span className={`mdp-chk-td-page${x.now == null ? ' gone' : ''}`}>{x.label === 'C' ? t('Cover') : `p.${x.label}`}</span>
               <span className="mdp-chk-td-heading">{x.heading}</span>
-              {x.changed && x.now != null && <span className="mdp-chk-td-changed" title="Changed since the check">✎</span>}
+              {x.changed && x.now != null && <span className="mdp-chk-td-changed" title={t('Changed since the check')}>✎</span>}
             </td>
             {rows.map((row) => {
               const c = row.cells[i];
@@ -237,7 +242,7 @@ export const CheckTable: React.FC<{
                 <td key={row.key} className={short(c) ? 'short' : ''}>
                   <span className="mdp-chk-td-val">{c.value == null ? '—' : c.value}</span>
                   {c.target != null && <span className="mdp-chk-td-of"> / {c.target}</span>}
-                  {short(c) && <span className="mdp-chk-short-mark" aria-label="below the target"> ▼</span>}
+                  {short(c) && <span className="mdp-chk-short-mark" aria-label={t('below the target')}> ▼</span>}
                 </td>
               );
             })}
@@ -246,4 +251,4 @@ export const CheckTable: React.FC<{
       </tbody>
     </table>
   </div>
-);
+); };

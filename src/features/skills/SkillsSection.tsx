@@ -6,6 +6,7 @@ import { notify, reportError } from '../../components/error/errorReporter';
 import type { SlideSkill } from './skillTypes';
 import { SKILL_NAME_RE, setFrontmatterScalar, skillSlug, skillTemplate, type SkillTemplateKind } from './skillTemplates';
 import { refreshTreeFor } from '../fileTree/treeEvents';
+import { t, tRich, useLang } from '../../i18n';
 
 // "Slide skills (this folder)" in the Configure (.mdp) dialog: the author's guides
 // an AI follows when it makes slides for decks beneath this folder through MCP
@@ -35,6 +36,7 @@ const linkBtnSx = { textTransform: 'none' as const, minWidth: 0, color: 'var(--a
 interface Draft { name: string; kind: SkillTemplateKind; always: boolean }
 
 export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile }) => {
+  useLang();
   const [skills, setSkills] = useState<SlideSkill[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -57,22 +59,22 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
   const create = async () => {
     if (!draft || busy) return;
     const name = skillSlug(draft.name);
-    if (!SKILL_NAME_RE.test(name)) { reportError('Give the skill a name (letters, digits, - and _).'); return; }
+    if (!SKILL_NAME_RE.test(name)) { reportError(t('Give the skill a name (letters, digits, - and _).')); return; }
     const path = `${configDir}/skills/${name}/SKILL.md`;
     if (skills.some((s) => s.configDir === configDir && s.name.toLowerCase() === name)) {
-      reportError(`This folder already has a skill "${name}".`, { severity: 'warning' });
+      reportError(t('This folder already has a skill "{name}".', { name }), { severity: 'warning' });
       return;
     }
     setBusy(true);
     try {
       await apiClient.saveFile(path, skillTemplate(name, draft.kind, draft.always));
-      notify(`Created the skill "${name}" — edit it in the editor.`);
+      notify(t('Created the skill "{name}" — edit it in the editor.', { name }));
       setDraft(null);
       reload();
       refreshTree([path]);
       onOpenFile?.(path);
     } catch (e) {
-      reportError('Could not create the skill — this .mdp may be read-only.', { detail: e });
+      reportError(t('Could not create the skill — this .mdp may be read-only.'), { detail: e });
     } finally { setBusy(false); }
   };
 
@@ -84,33 +86,28 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
       await apiClient.saveFile(s.path, setFrontmatterScalar(text, 'always', always));
       reload();
     } catch (e) {
-      reportError('Could not update the skill.', { detail: e });
+      reportError(t('Could not update the skill.'), { detail: e });
     } finally { setBusy(false); }
   };
 
   const remove = async (s: SlideSkill) => {
     if (busy) return;
-    if (!window.confirm(`Delete the skill "${s.name}" (${s.dir})? AIs will no longer follow it for decks beneath this folder.`)) return;
+    if (!window.confirm(t('Delete the skill "{name}" ({dir})? AIs will no longer follow it for decks beneath this folder.', { name: s.name, dir: s.dir }))) return;
     setBusy(true);
     try {
       await apiClient.deleteFiles([s.dir]);
       reload();
       refreshTree([s.dir]);
     } catch (e) {
-      reportError('Could not delete the skill — this .mdp may be read-only.', { detail: e });
+      reportError(t('Could not delete the skill — this .mdp may be read-only.'), { detail: e });
     } finally { setBusy(false); }
   };
 
   return (
     <>
-      <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>Slide skills (this folder)</Typography>
+      <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>{t('Slide skills (this folder)')}</Typography>
       <Typography sx={{ ...hintSx, mb: 1 }}>
-        Your guides for making slides here — how to phrase titles, how dense a slide may be, how to show math and figures,
-        which modules to use — kept as <code>skills/&lt;name&gt;/SKILL.md</code>. An AI authoring through MCP gets the list
-        with the slide spec, reads the ones that fit before writing, and checks its deck against each skill&apos;s
-        <em> Checklist</em>. <em>Always</em> puts a skill&apos;s whole text into the spec (for the main guide). Skills cascade
-        like the other <code>.mdp</code> assets (a nearer skill of the same name replaces a parent&apos;s); the AI can also add
-        rules you give it (<code>patch_skill</code>). Same format as Agent Skills, so a skill also works in Claude Code.
+        {tRich('Your guides for making slides here — how to phrase titles, how dense a slide may be, how to show math and figures, which modules to use — kept as <0>skills/<name>/SKILL.md</0>. An AI authoring through MCP gets the list with the slide spec, reads the ones that fit before writing, and checks its deck against each skill\'s<1> Checklist</1>. <2>Always</2> puts a skill\'s whole text into the spec (for the main guide). Skills cascade like the other <3>.mdp</3> assets (a nearer skill of the same name replaces a parent\'s); the AI can also add rules you give it (<4>patch_skill</4>). Same format as Agent Skills, so a skill also works in Claude Code.', { 0: <code />, 1: <em />, 2: <em />, 3: <code />, 4: <code /> })}
       </Typography>
 
       <Box sx={{ border: '1px solid var(--app-border)', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'var(--app-bg-elevated)' }}>
@@ -118,10 +115,12 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}><CircularProgress size={18} sx={{ color: 'var(--app-accent)' }} /></Box>
         ) : skills.length === 0 ? (
           <Typography sx={{ px: 1.5, py: 1.25, color: 'var(--app-text-disabled)', fontSize: '0.8rem' }}>
-            No skills yet — AIs follow only the generic slide spec here. Start from the expression guide below.
+            {t('No skills yet — AIs follow only the generic slide spec here. Start from the expression guide below.')}
           </Typography>
         ) : skills.map((s) => {
           const mine = s.configDir === configDir;
+          const where = mine ? t('this folder') : t('from {configDir}', { configDir: s.configDir });
+          const items = s.checklist.length;
           return (
             <Box key={s.path} sx={{ px: 1.5, py: 0.75, borderBottom: '1px solid var(--app-border-subtle)' }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
@@ -129,20 +128,20 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
                 {mine ? (
                   <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ...hintSx, cursor: 'pointer', minWidth: 70 }}>
                     <input type="checkbox" checked={s.always} disabled={busy} onChange={(e) => setAlways(s, e.target.checked)} />
-                    always
+                    {t('always')}
                   </Box>
                 ) : (
-                  <span style={{ ...hintSx, minWidth: 70 }}>{s.always ? 'always' : ''}</span>
+                  <span style={{ ...hintSx, minWidth: 70 }}>{s.always ? t('always') : ''}</span>
                 )}
                 <span style={{ flex: 1, fontSize: '0.72rem', color: 'var(--app-text-disabled)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mine ? 'this folder' : `from ${s.configDir}`}
-                  {s.checklist.length ? ` — ${s.checklist.length} checklist item${s.checklist.length > 1 ? 's' : ''}` : ' — no checklist'}
+                  {!items ? t('{where} — no checklist', { where })
+                    : items > 1 ? t('{where} — {n} checklist items', { where, n: items }) : t('{where} — {n} checklist item', { where, n: items })}
                 </span>
-                {onOpenFile && <Button size="small" onClick={() => onOpenFile(s.path)} sx={linkBtnSx}>Open</Button>}
-                {mine && <Button size="small" onClick={() => remove(s)} disabled={busy} sx={linkBtnSx}>Remove</Button>}
+                {onOpenFile && <Button size="small" onClick={() => onOpenFile(s.path)} sx={linkBtnSx}>{t('Open')}</Button>}
+                {mine && <Button size="small" onClick={() => remove(s)} disabled={busy} sx={linkBtnSx}>{t('Remove')}</Button>}
               </Box>
               <Typography sx={{ ...hintSx, mt: 0.25, color: s.problem || !s.description ? 'var(--app-danger, #e57373)' : hintSx.color }}>
-                {s.problem || s.description || 'No description — the AI cannot tell when to read it. Add one to the frontmatter.'}
+                {s.problem || s.description || t('No description — the AI cannot tell when to read it. Add one to the frontmatter.')}
               </Typography>
             </Box>
           );
@@ -152,29 +151,29 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
       {draft ? (
         <Box sx={{ mt: 1, p: 1.25, border: '1px solid var(--app-border-strong)', borderRadius: 1.5, bgcolor: 'var(--app-bg-elevated)' }}>
           <Stack direction="row" spacing={1} sx={{ mb: 1, alignItems: 'center' }}>
-            <TextField label="Skill name (folder)" size="small" value={draft.name} autoFocus
+            <TextField label={t('Skill name (folder)')} size="small" value={draft.name} autoFocus
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              helperText={draft.name && skillSlug(draft.name) !== draft.name ? `saved as “${skillSlug(draft.name)}”` : ' '}
+              helperText={draft.name && skillSlug(draft.name) !== draft.name ? t('saved as “{name}”', { name: skillSlug(draft.name) }) : ' '}
               sx={{ ...fieldSx, flex: 1, '& .MuiFormHelperText-root': { color: 'var(--app-text-disabled)', m: 0 } }} />
             <select value={draft.kind} style={{ ...selectStyle, flex: 1, alignSelf: 'flex-start', marginTop: 4 }}
               onChange={(e) => {
                 const kind = e.target.value as SkillTemplateKind;
                 setDraft({ ...draft, kind, always: kind === 'starter' });
               }}>
-              <option value="starter">Slide expression guide (日本語)</option>
-              <option value="blank">Empty skill</option>
+              <option value="starter">{t('Slide expression guide (日本語)')}</option>
+              <option value="blank">{t('Empty skill')}</option>
             </select>
           </Stack>
           <Box component="label" sx={{ display: 'flex', gap: 1, alignItems: 'center', ...hintSx, mb: 1, cursor: 'pointer' }}>
             <input type="checkbox" checked={draft.always} onChange={(e) => setDraft({ ...draft, always: e.target.checked })} />
-            <span>Always include its whole text in the slide spec (for this folder&apos;s main guide; keep it short)</span>
+            <span>{t('Always include its whole text in the slide spec (for this folder\'s main guide; keep it short)')}</span>
           </Box>
           <Stack direction="row" spacing={1}>
             <Button size="small" variant="contained" onClick={create} disabled={busy || !skillSlug(draft.name)}
               sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>
-              Create &amp; open
+              {t('Create & open')}
             </Button>
-            <Button size="small" onClick={() => setDraft(null)} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>Cancel</Button>
+            <Button size="small" onClick={() => setDraft(null)} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>{t('Cancel')}</Button>
           </Stack>
         </Box>
       ) : (
@@ -182,7 +181,7 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
           onClick={() => setDraft({ name: skills.some((s) => s.name === 'slide-expression') ? '' : 'slide-expression', kind: 'starter', always: true })}
           startIcon={<AddIcon fontSize="small" />}
           sx={{ mt: 1, textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
-          New skill…
+          {t('New skill…')}
         </Button>
       )}
     </>

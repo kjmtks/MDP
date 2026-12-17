@@ -115,6 +115,7 @@ import { REFRESH_TREE_EVENT, SYNC_TABS_EVENT } from '../../features/fileTree/tre
 
 import '../../App.css';
 import './EditorPage.css';
+import { t, useLang } from '../../i18n';
 
 const blobUrlCache = new Map<string, string>();
 
@@ -137,6 +138,7 @@ function getBlobUrlFromBase64(dataUrl: string) {
 }
 
 export default function EditorPage() {
+  useLang();
   const [currentSlideIndex, setCurrentSlideIndex] = useState<number>(0);
   // What the presenter's focus chips point at on the slideshow's current slide.
   const showFocus = useBusFocus(currentSlideIndex);
@@ -227,7 +229,7 @@ export default function EditorPage() {
         }
         await apiClient.saveFile(targetTab.path, textToSave);
       } catch (err) {
-        reportError('Failed to save the file.', { detail: err });
+        reportError(t('Failed to save the file.'), { detail: err });
         return;
       }
     }
@@ -283,16 +285,16 @@ export default function EditorPage() {
 
   const handleManualSync = useCallback(async () => {
     const wantsToSync = await confirmDialog(
-      'Download and update to the latest official assets (modules, themes, fonts, templates, snippets) from GitHub?',
-      { title: 'Sync Official Assets', confirmText: 'Download', cancelText: 'Cancel' }
+      t('Download and update to the latest official assets (modules, themes, fonts, templates, snippets) from GitHub?'),
+      { title: t('Sync Official Assets'), confirmText: t('Download'), cancelText: t('Cancel') }
     );
     if (!wantsToSync) return;
     try {
       await syncOfficialCatalog();
-      notify('MDP official assets updated successfully.');
+      notify(t('MDP official assets updated successfully.'));
       refreshTree(null, { slides: true });
     } catch (err) {
-      reportError('Sync failed. Please check your network connection.', { detail: err });
+      reportError(t('Sync failed. Please check your network connection.'), { detail: err });
     }
   }, [refreshTree]);
 
@@ -323,14 +325,14 @@ export default function EditorPage() {
     if (!api?.onAppCloseRequest) return;
     return api.onAppCloseRequest(async () => {
       const choice = await choiceDialog(
-        'You have unsaved changes. Keep them as drafts so they are restored next time, or discard them?',
+        t('You have unsaved changes. Keep them as drafts so they are restored next time, or discard them?'),
         {
-          title: 'Unsaved Changes',
+          title: t('Unsaved Changes'),
           severity: 'warning',
           options: [
-            { value: 'keep', label: 'Keep Drafts & Quit', variant: 'contained', color: 'primary' },
-            { value: 'discard', label: 'Discard & Quit', color: 'error' },
-            { value: 'cancel', label: 'Cancel' },
+            { value: 'keep', label: t('Keep Drafts & Quit'), variant: 'contained', color: 'primary' },
+            { value: 'discard', label: t('Discard & Quit'), color: 'error' },
+            { value: 'cancel', label: t('Cancel') },
           ],
         },
       );
@@ -732,10 +734,10 @@ export default function EditorPage() {
       last = Date.now();
       try {
         for (const r of await syncTabsWithDisk()) {
-          if (r.state === 'reloaded') notify(`${nameOf(r.path)} changed on disk — reloaded.`, { severity: 'info' });
+          if (r.state === 'reloaded') notify(t('{name} changed on disk — reloaded.', { name: nameOf(r.path) }), { severity: 'info' });
           else if (r.state === 'changedWhileEdited' && told.get(r.path) !== r.disk) {
             told.set(r.path, r.disk || '');
-            reportError(`${nameOf(r.path)} changed on disk while you have unsaved edits here. Your edits are kept; saving will ask whether to overwrite or reload.`, { severity: 'warning' });
+            reportError(t('{name} changed on disk while you have unsaved edits here. Your edits are kept; saving will ask whether to overwrite or reload.', { name: nameOf(r.path) }), { severity: 'warning' });
           }
         }
       } catch { /* a check that fails is tried again next time */ } finally { running = false; }
@@ -1384,7 +1386,7 @@ export default function EditorPage() {
         const info = await (window as any).electronAPI?.startRemoteServer?.();
         if (info) { setRemotePort(info.port); setRemoteIps(info.ips || []); }
       } catch (e) {
-        reportError('Failed to start the remote server.', { detail: e });
+        reportError(t('Failed to start the remote server.'), { detail: e });
       }
     }
   }, []);
@@ -1433,10 +1435,12 @@ export default function EditorPage() {
       const file = await upsertRehearsal(previewFileName, run);
       applyTimingFile(previewFileName, file);
       const n = file.runs.findIndex((r) => r.id === run.id) + 1;
-      notify(`Rehearsal #${n} saved: ${formatClock(Math.round(run.totalSec))} spoken vs ${formatClock(Math.round(run.plannedTotalSec))} planned` +
-        (run.complete ? '' : ` (stopped at slide ${run.lastSlide}/${run.slideCount})`), { title: 'Rehearsal' });
+      const said = { n, spoken: formatClock(Math.round(run.totalSec)), planned: formatClock(Math.round(run.plannedTotalSec)), lastSlide: run.lastSlide, slideCount: run.slideCount };
+      notify(run.complete
+        ? t('Rehearsal #{n} saved: {spoken} spoken vs {planned} planned', said)
+        : t('Rehearsal #{n} saved: {spoken} spoken vs {planned} planned (stopped at slide {lastSlide}/{slideCount})', said), { title: t('Rehearsal') });
     } catch (e) {
-      reportError('Failed to save the rehearsal run.', { detail: e });
+      reportError(t('Failed to save the rehearsal run.'), { detail: e });
     }
   }, [previewFileName, applyTimingFile]);
 
@@ -1445,10 +1449,12 @@ export default function EditorPage() {
   // whose times the deck's slides then take. Returns what it did, for the auto-play.
   const readingCpm = appSettings.readingCharsPerMin || 320;
   const saveNarration = useCallback(async (deckPath: string, m: NarrationMeasure): Promise<string> => {
-    const from = m.source === 'video' ? 'video' : 'narration';
+    const video = m.source === 'video';
     if (!m.slides.length) {
-      const why = `Nothing measured from the ${from}: no slide with a script was played through.`;
-      notify(why, { title: 'Time estimates' });
+      const why = video
+        ? t('Nothing measured from the video: no slide with a script was played through.')
+        : t('Nothing measured from the narration: no slide with a script was played through.');
+      notify(why, { title: t('Time estimates') });
       return why;
     }
     try {
@@ -1456,19 +1462,25 @@ export default function EditorPage() {
       const file = await upsertRehearsal(deckPath, run);
       if (deckPath === previewFileName) applyTimingFile(deckPath, file);
       const n = run.slides.length;
-      const msg = `Time estimates updated from the ${from}: ${n} slide${n === 1 ? '' : 's'}, ${formatClock(run.totalSec)} (estimated ${formatClock(run.plannedTotalSec)} before)`;
-      notify(`${msg}.`, { title: 'Time estimates' });
+      const said = { n, total: formatClock(run.totalSec), before: formatClock(run.plannedTotalSec) };
+      const msg = video
+        ? (n === 1 ? t('Time estimates updated from the video: {n} slide, {total} (estimated {before} before)', said)
+          : t('Time estimates updated from the video: {n} slides, {total} (estimated {before} before)', said))
+        : (n === 1 ? t('Time estimates updated from the narration: {n} slide, {total} (estimated {before} before)', said)
+          : t('Time estimates updated from the narration: {n} slides, {total} (estimated {before} before)', said));
+      // the toast ends the line with a full stop; the auto-play's bar shows it without
+      notify(t('{sentence}.', { sentence: msg }), { title: t('Time estimates') });
       return msg;
     } catch (e) {
-      reportError('Failed to save the measured times.', { detail: e });
-      return 'The measured times could not be saved.';
+      reportError(t('Failed to save the measured times.'), { detail: e });
+      return t('The measured times could not be saved.');
     }
   }, [previewFileName, applyTimingFile, readingCpm]);
   useEffect(() => { saveNarrationRef.current = saveNarration; }, [saveNarration]);
   const forgetTimes = useCallback(async () => {
     if (!previewFileName) return;
     try { applyTimingFile(previewFileName, await forgetMeasuredTimes(previewFileName)); }
-    catch (e) { reportError('Failed to forget the measured times.', { detail: e }); }
+    catch (e) { reportError(t('Failed to forget the measured times.'), { detail: e }); }
   }, [previewFileName, applyTimingFile]);
 
   // Recording the live presentation (the audience window + microphone → a video
@@ -1502,11 +1514,11 @@ export default function EditorPage() {
   );
   // The presenter view shows the recorder's state (REC / elapsed time).
   useEffect(() => { send({ type: 'REC_STATE', state: recState, channelId }); }, [recState, send, channelId]);
-  useEffect(() => { if (recState.error) reportError(recState.error, { title: 'Recording' }); }, [recState.error]);
+  useEffect(() => { if (recState.error) reportError(recState.error, { title: t('Recording') }); }, [recState.error]);
   useEffect(() => {
     onRecordingSaved((path) => {
       refreshTree([path]);
-      notify(`Saved beside the deck: ${path.split('/').pop()}`, { title: 'Recording' });
+      notify(t('Saved beside the deck: {name}', { name: path.split('/').pop() }), { title: t('Recording') });
     });
     return () => onRecordingSaved(null);
   }, [refreshTree]);
@@ -1531,7 +1543,7 @@ export default function EditorPage() {
 
       setDirectDrawio({ path: target, content: base64 });
     } catch (e) {
-      reportError('Failed to open the diagram for editing.', { detail: e });
+      reportError(t('Failed to open the diagram for editing.'), { detail: e });
     }
   }, [currentFileName]);
 
@@ -1561,7 +1573,7 @@ export default function EditorPage() {
       // edited straight from the file tree does not get a tab forced open.
       if (tabs.some((t) => t.path === directDrawio.path)) loadFile(directDrawio.path, true);
     } catch (e) {
-      reportError('Failed to save the diagram.', { detail: e });
+      reportError(t('Failed to save the diagram.'), { detail: e });
     }
   };
 
@@ -1694,13 +1706,15 @@ export default function EditorPage() {
     const text = editorRef.current?.view?.state.doc.toString() ?? previewMarkdown ?? '';
     const { errors, warnings } = validateDeckText(text, themes, imageLibrary);
     if (!errors.length && !warnings.length) {
-      notify('No problems found in this deck.', { title: 'Deck check', severity: 'success' });
+      notify(t('No problems found in this deck.'), { title: t('Deck check'), severity: 'success' });
       return;
     }
     const detail = [...errors.map((e) => `❌ ${e}`), ...warnings.map((w) => `⚠️ ${w}`)].join('\n\n');
     reportError(
-      `${errors.length} error${errors.length === 1 ? '' : 's'}, ${warnings.length} warning${warnings.length === 1 ? '' : 's'}.`,
-      { title: 'Deck check', severity: errors.length ? 'error' : 'warning', detail },
+      errors.length === 1
+        ? (warnings.length === 1 ? t('{errors} error, {warnings} warning.', { errors: errors.length, warnings: warnings.length }) : t('{errors} error, {warnings} warnings.', { errors: errors.length, warnings: warnings.length }))
+        : (warnings.length === 1 ? t('{errors} errors, {warnings} warning.', { errors: errors.length, warnings: warnings.length }) : t('{errors} errors, {warnings} warnings.', { errors: errors.length, warnings: warnings.length })),
+      { title: t('Deck check'), severity: errors.length ? 'error' : 'warning', detail },
     );
   }, [editorRef, previewMarkdown, themes, imageLibrary]);
 
@@ -1739,7 +1753,7 @@ export default function EditorPage() {
     const target = typeof to === 'string' ? to : '';
     if (printingRef.current) {
       if (!target) {
-        notify('The PDF is still being prepared — the save dialog opens in a moment.', { severity: 'info', title: 'PDF' });
+        notify(t('The PDF is still being prepared — the save dialog opens in a moment.'), { severity: 'info', title: 'PDF' });
         return { missingImages: [], loadingImages: [] };
       }
       const t0 = Date.now();
@@ -1863,8 +1877,8 @@ export default function EditorPage() {
       // The menu's PDF: say which pictures it lacks (MCP gets them in its answer).
       if (!target && (report.missingImages.length || report.loadingImages.length)) {
         const parts: string[] = [];
-        if (report.missingImages.length) parts.push(`These pictures could not be loaded and are blank in the PDF: ${report.missingImages.join(', ')}.`);
-        if (report.loadingImages.length) parts.push(`These were still loading and may be blank: ${report.loadingImages.join(', ')}.`);
+        if (report.missingImages.length) parts.push(t('These pictures could not be loaded and are blank in the PDF: {list}.', { list: report.missingImages.join(', ') }));
+        if (report.loadingImages.length) parts.push(t('These were still loading and may be blank: {list}.', { list: report.loadingImages.join(', ') }));
         reportError(parts.join(' '), { severity: 'warning', title: 'PDF' });
       }
       return report;
@@ -1918,12 +1932,12 @@ export default function EditorPage() {
         // duration/easing if the effect is unknown/not yet loaded.
         const fxParams = (loadedEffects[effectName]?.config.parameters || []).filter((p) => p.name !== 'effect');
         const params: ModuleParam[] = [
-          { name: 'effect', type: 'select', label: 'Effect', options: fxOpts, default: '' },
+          { name: 'effect', type: 'select', label: t('Effect'), options: fxOpts, default: '' },
           ...fxParams,
         ];
         if (!fxParams.length) params.push(
-          { name: 'duration', type: 'number', label: 'Duration (ms)', min: 0, integer: true },
-          { name: 'easing', type: 'select', label: 'Easing', options: easeOpts },
+          { name: 'duration', type: 'number', label: t('Duration (ms)'), min: 0, integer: true },
+          { name: 'easing', type: 'select', label: t('Easing'), options: easeOpts },
         );
         setModuleSettings({ name: 'transition', kind: 'transition', params, values: { effect: effectName, ...rest }, from: d.from, to: d.to, original: d.original });
         return;
@@ -1933,16 +1947,16 @@ export default function EditorPage() {
         if (parsed.step != null && parsed.enter == null) parsed.enter = parsed.step;
         delete parsed.step;
         const params: ModuleParam[] = [
-          { name: 'enter', type: 'number', label: 'Enter step', description: 'Step at which this appears', min: 1, integer: true, default: '1' },
-          { name: 'emphasis', type: 'number', label: 'Emphasis step', min: 1, integer: true },
-          { name: 'exit', type: 'number', label: 'Exit step', min: 1, integer: true },
-          { name: 'effect', type: 'select', label: 'Enter effect', options: fxOpts, default: 'fade' },
-          { name: 'emphasisEffect', type: 'select', label: 'Emphasis effect', options: fxOpts },
-          { name: 'exitEffect', type: 'select', label: 'Exit effect', options: fxOpts },
-          { name: 'duration', type: 'text', label: 'Duration', description: 'e.g. 0.5s' },
-          { name: 'easing', type: 'select', label: 'Easing', options: easeOpts },
-          { name: 'stagger', type: 'text', label: 'Stagger', description: 'e.g. 0.1s between items' },
-          { name: 'auto', type: 'number', label: 'Auto-advance (ms)', min: 0, integer: true },
+          { name: 'enter', type: 'number', label: t('Enter step'), description: t('Step at which this appears'), min: 1, integer: true, default: '1' },
+          { name: 'emphasis', type: 'number', label: t('Emphasis step'), min: 1, integer: true },
+          { name: 'exit', type: 'number', label: t('Exit step'), min: 1, integer: true },
+          { name: 'effect', type: 'select', label: t('Enter effect'), options: fxOpts, default: 'fade' },
+          { name: 'emphasisEffect', type: 'select', label: t('Emphasis effect'), options: fxOpts },
+          { name: 'exitEffect', type: 'select', label: t('Exit effect'), options: fxOpts },
+          { name: 'duration', type: 'text', label: t('Duration'), description: t('e.g. 0.5s') },
+          { name: 'easing', type: 'select', label: t('Easing'), options: easeOpts },
+          { name: 'stagger', type: 'text', label: t('Stagger'), description: t('e.g. 0.1s between items') },
+          { name: 'auto', type: 'number', label: t('Auto-advance (ms)'), min: 0, integer: true },
         ];
         setModuleSettings({ name: 'build', kind: 'build', params, values: parsed, from: d.from, to: d.to, original: d.original });
         return;
@@ -2230,7 +2244,7 @@ export default function EditorPage() {
   // the long side up to 1280 px, the places pointed at framed in red.
   const slideCopyImage = useCallback(async (index: number, boxes: FocusBox[]) => {
     const slide = slides[index];
-    if (!slide) throw new Error('No such slide.');
+    if (!slide) throw new Error(t('No such slide.'));
     const scale = Math.min(1.5, 1280 / Math.max(slideSize.width, slideSize.height));
     const { dataUrl } = await rasterize(slide, { width: slideSize.width, height: slideSize.height, scale, basePath, themeCssUrl });
     return markedPng(dataUrl, slideSize.width, boxes);
@@ -2372,7 +2386,7 @@ export default function EditorPage() {
       const svg = entry.value.startsWith('data:') ? entry.value : await inlineLibraryImage(entry.value);
       setDrawioImageEdit({ alias: entry.alias, scope: entry.scope, base64Xml: svg, nth: entry.nth, description: entry.description, tags: entry.tags });
     } catch (e) {
-      reportError('Failed to open the diagram for editing.', { detail: e });
+      reportError(t('Failed to open the diagram for editing.'), { detail: e });
     }
   }, []);
 
@@ -2388,7 +2402,7 @@ export default function EditorPage() {
         commitLibrary({ ...imageLibraryRef.current, [cur.alias]: rebased }, imageLibraryDescRef.current, imageLibraryTagsRef.current);
       }
     } catch (e) {
-      reportError('Failed to save the diagram.', { detail: e });
+      reportError(t('Failed to save the diagram.'), { detail: e });
     }
   }, [drawioImageEdit, commitLibrary, editorRef, upsertLibraryImage]);
 
@@ -2479,7 +2493,7 @@ export default function EditorPage() {
             const nextTags = { ...imageLibraryTagsRef.current };
             if (tags && tags.length) nextTags[alias] = tags; else delete nextTags[alias];
             commitLibrary(next, nextDesc, nextTags);
-          } catch (e) { reportError('Failed to add the image to the library.', { detail: e }); }
+          } catch (e) { reportError(t('Failed to add the image to the library.'), { detail: e }); }
         })();
       },
       onEditImage: (scope, alias, value, description, tags, nth) => {
@@ -2493,19 +2507,19 @@ export default function EditorPage() {
             const nextTags = { ...imageLibraryTagsRef.current };
             if (tags && tags.length) nextTags[alias] = tags; else delete nextTags[alias];
             commitLibrary(next, nextDesc, nextTags);
-          } catch (e) { reportError('Failed to update the library image.', { detail: e }); }
+          } catch (e) { reportError(t('Failed to update the library image.'), { detail: e }); }
         })();
       },
       onDeleteImage: async (scope, alias, nth) => {
         // Say what the references show afterwards — another definition of the alias
         // may take over (this file's next one, or the shared library's).
         const inFile = fileImages.filter((e) => e.alias === alias);
-        let msg = `Delete image alias “${alias}”? References to it will stop resolving.`;
-        if (scope === 'file' && nth) msg = `Delete this duplicate definition of “${alias}”? It is not used — references show the first one.`;
-        else if (scope === 'file' && inFile.length > 1) msg = `Delete image alias “${alias}”? References to it will show the next definition in this file instead.`;
-        else if (scope === 'file' && imageLibraryRef.current[alias] != null) msg = `Delete image alias “${alias}”? References to it will show the shared library’s image instead.`;
-        else if (scope === 'library' && inFile.length) msg = `Delete “${alias}” from the shared library? This deck uses its own “${alias}” and is not affected; other decks lose it.`;
-        const ok = await confirmDialog(msg, { severity: 'warning', confirmText: 'Delete' });
+        let msg = t('Delete image alias “{alias}”? References to it will stop resolving.', { alias });
+        if (scope === 'file' && nth) msg = t('Delete this duplicate definition of “{alias}”? It is not used — references show the first one.', { alias });
+        else if (scope === 'file' && inFile.length > 1) msg = t('Delete image alias “{alias}”? References to it will show the next definition in this file instead.', { alias });
+        else if (scope === 'file' && imageLibraryRef.current[alias] != null) msg = t('Delete image alias “{alias}”? References to it will show the shared library’s image instead.', { alias });
+        else if (scope === 'library' && inFile.length) msg = t('Delete “{alias}” from the shared library? This deck uses its own “{alias}” and is not affected; other decks lose it.', { alias });
+        const ok = await confirmDialog(msg, { severity: 'warning', confirmText: t('Delete') });
         if (!ok) return;
         if (scope === 'file') { const v = view(); if (v) deleteFileImageDef(v, alias, nth); return; }
         try {
@@ -2516,7 +2530,7 @@ export default function EditorPage() {
           const nextTags = { ...imageLibraryTagsRef.current }; delete nextTags[alias];
           commitLibrary(next, nextDesc, nextTags);
           if (old) await deleteLibraryFile(old);
-        } catch (e) { reportError('Failed to delete the library image.', { detail: e }); }
+        } catch (e) { reportError(t('Failed to delete the library image.'), { detail: e }); }
       },
       onMove: (alias, to) => {
         const v = view();
@@ -2533,7 +2547,7 @@ export default function EditorPage() {
               if (entry.tags && entry.tags.length) nextTags[alias] = entry.tags; else delete nextTags[alias];
               commitLibrary(next, nextDesc, nextTags);
               if (v) deleteFileImageDef(v, alias); // then remove source
-            } catch (e) { reportError('Failed to move the image to the library.', { detail: e }); }
+            } catch (e) { reportError(t('Failed to move the image to the library.'), { detail: e }); }
           })();
         } else {
           const value = imageLibraryRef.current[alias];
@@ -2547,7 +2561,7 @@ export default function EditorPage() {
               const nextDesc = { ...imageLibraryDescRef.current }; delete nextDesc[alias];
               const nextTags = { ...imageLibraryTagsRef.current }; delete nextTags[alias];
               commitLibrary(next, nextDesc, nextTags);
-            } catch (e) { reportError('Failed to move the image to the file.', { detail: e }); }
+            } catch (e) { reportError(t('Failed to move the image to the file.'), { detail: e }); }
           })();
         }
       },
@@ -2627,8 +2641,10 @@ export default function EditorPage() {
             send({ type: 'LAYOUT_RESULT', payload: { id: layoutJob.id, slides: pages.length, same, diffs }, channelId }, 'remote');
             const where = [...new Set(diffs.map((d) => d.slide))];
             notify(diffs.length
-              ? `The device breaks lines differently on slide${where.length > 1 ? 's' : ''} ${where.join(', ')} — the device shows where.`
-              : `The device breaks every line where this computer does (${pages.length} slides).`, { title: 'Remote layout check' });
+              ? (where.length > 1
+                ? t('The device breaks lines differently on slides {slides} — the device shows where.', { slides: where.join(', ') })
+                : t('The device breaks lines differently on slide {slides} — the device shows where.', { slides: where.join(', ') }))
+              : t('The device breaks every line where this computer does ({n} slides).', { n: pages.length }), { title: t('Remote layout check') });
             console.log('[MDP] remote layout check', layoutJob.ua, { same, diffs });
             setLayoutJob(null);
           }}
@@ -2691,7 +2707,7 @@ export default function EditorPage() {
 
       {imagePrep && (
         <div style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 2000, background: 'rgba(30,30,30,0.92)', color: '#fff', padding: '10px 18px', borderRadius: 8, fontSize: '0.85rem', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
-          Preparing remote slides… {imagePrep.done}/{imagePrep.total}
+          {t('Preparing remote slides… {done}/{total}', { done: imagePrep.done, total: imagePrep.total })}
         </div>
       )}
 
@@ -2701,7 +2717,7 @@ export default function EditorPage() {
         onClose={() => setThemeMenuAnchor(null)}
       >
         <MenuItem disabled sx={{ opacity: 1, fontWeight: 'bold', color: 'primary.main', fontSize: '0.85rem' }}>
-          Select Theme
+          {t('Select Theme')}
         </MenuItem>
         <Divider />
         {themes.map(t => (
@@ -2805,10 +2821,10 @@ export default function EditorPage() {
 
       {isElectron() && !hasSelectedFolder ? (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', backgroundColor: '#222', color: 'white' }}>
-          <Typography variant="h4" gutterBottom>Welcome to MDP</Typography>
-          <Typography variant="body1" sx={{ color: '#888', mb: 4 }}>Select a workspace folder to start editing.</Typography>
+          <Typography variant="h4" gutterBottom>{t('Welcome to MDP')}</Typography>
+          <Typography variant="body1" sx={{ color: '#888', mb: 4 }}>{t('Select a workspace folder to start editing.')}</Typography>
           <Button variant="contained" size="large" startIcon={<FolderOpenIcon />} onClick={handleOpenFolderWithFlag}>
-            Open Folder
+            {t('Open Folder')}
           </Button>
         </div>
       ) : isSlideOverview && !isSlideshow ? (
@@ -2822,16 +2838,16 @@ export default function EditorPage() {
       )}
 
       <Dialog open={tabToClose !== null} onClose={() => setTabToClose(null)}>
-        <DialogTitle>Unsaved Changes</DialogTitle>
+        <DialogTitle>{t('Unsaved Changes')}</DialogTitle>
         <DialogContent>
           <Typography>
-            "{tabToClose !== null ? tabs[tabToClose]?.path.split('/').pop() : ''}" has unsaved changes. Do you want to save it before closing?
+            {t('"{name}" has unsaved changes. Do you want to save it before closing?', { name: tabToClose !== null ? tabs[tabToClose]?.path.split('/').pop() : '' })}
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setTabToClose(null)}>Cancel</Button>
-          <Button onClick={() => handleConfirmCloseTab(false)} color="error">Don't Save</Button>
-          <Button onClick={() => handleConfirmCloseTab(true)} variant="contained" color="primary">Save</Button>
+          <Button onClick={() => setTabToClose(null)}>{t('Cancel')}</Button>
+          <Button onClick={() => handleConfirmCloseTab(false)} color="error">{t('Don\'t Save')}</Button>
+          <Button onClick={() => handleConfirmCloseTab(true)} variant="contained" color="primary">{t('Save')}</Button>
         </DialogActions>
       </Dialog>
     </div>

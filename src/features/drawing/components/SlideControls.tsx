@@ -17,6 +17,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 
 import { DrawingPalette } from './DrawingPalette';
+import { t, useLang } from '../../../i18n';
 
 export type AppMode = 'view' | 'pen' | 'laser';
 
@@ -59,6 +60,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2,
 
 // REC + elapsed time + microphone menu.
 const RecordControls: React.FC<{ recording: NonNullable<SlideControlsProps['recording']>; onToggle: () => void }> = ({ recording, onToggle }) => {
+  useLang();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [mics, setMics] = useState<Array<{ deviceId: string; label: string }>>([]);
   const [mic, setMic] = useState(preferredMic);
@@ -69,13 +71,14 @@ const RecordControls: React.FC<{ recording: NonNullable<SlideControlsProps['reco
     listMicrophones().then(setMics, () => setMics([]));
   };
   const pick = (id: string) => { setPreferredMic(id); setMic(id); setAnchor(null); };
-  const title = on ? 'Stop recording (saved beside the deck)'
-    : `Record this presentation — the audience window (the output window if open) and the microphone${recording.error ? `\nLast attempt: ${recording.error}` : ''}`;
+  const title = on ? t('Stop recording (saved beside the deck)')
+    : t('Record this presentation — the audience window (the output window if open) and the microphone')
+      + (recording.error ? `\n${t('Last attempt: {error}', { error: recording.error })}` : '');
   return (
     <Stack direction="row" spacing={0.25} alignItems="center">
       <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{title}</span>}>
         <span>
-          <IconButton onClick={onToggle} disabled={busy} size="small" aria-label={on ? 'Stop recording' : 'Start recording'}
+          <IconButton onClick={onToggle} disabled={busy} size="small" aria-label={on ? t('Stop recording') : t('Start recording')}
             sx={{ color: on ? '#ff4d4f' : recording.error ? '#f0a020' : '#aaa', '&:hover': { color: on ? '#ff7875' : '#fff' } }}>
             {busy ? <CircularProgress size={16} sx={{ color: '#aaa' }} /> : on ? <StopCircleIcon fontSize="small" /> : <FiberManualRecordIcon fontSize="small" />}
           </IconButton>
@@ -83,12 +86,12 @@ const RecordControls: React.FC<{ recording: NonNullable<SlideControlsProps['reco
       </Tooltip>
       {on && <span style={{ color: '#ff4d4f', fontSize: 12, fontVariantNumeric: 'tabular-nums', minWidth: 34 }}>{clock(recording.seconds)}</span>}
       {!on && (
-        <Tooltip title="Microphone for recording">
-          <span><IconButton size="small" disabled={busy} aria-label="Microphone for recording" onClick={(e) => openMics(e.currentTarget)} sx={{ color: '#aaa', '&:hover': { color: '#fff' } }}><MicIcon fontSize="small" /></IconButton></span>
+        <Tooltip title={t('Microphone for recording')}>
+          <span><IconButton size="small" disabled={busy} aria-label={t('Microphone for recording')} onClick={(e) => openMics(e.currentTarget)} sx={{ color: '#aaa', '&:hover': { color: '#fff' } }}><MicIcon fontSize="small" /></IconButton></span>
         </Tooltip>
       )}
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} sx={{ zIndex: 3200 }}>
-        {[{ deviceId: '', label: 'System default' }, ...mics].map((m) => (
+        {[{ deviceId: '', label: t('System default') }, ...mics].map((m) => (
           <MenuItem key={m.deviceId || 'default'} dense onClick={() => pick(m.deviceId)}>
             <CheckIcon fontSize="small" sx={{ mr: 1, visibility: m.deviceId === mic ? 'visible' : 'hidden' }} />{m.label}
           </MenuItem>
@@ -109,6 +112,7 @@ export const SlideControls: React.FC<SlideControlsProps> = ({
   onHistoryBack, onHistoryForward, canHistoryBack, canHistoryForward,
   recording, onToggleRecording,
 }) => {
+  useLang();
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const isDragging = useRef(false);
   const dragStartPos = useRef({ x: 0, y: 0 });
@@ -269,10 +273,10 @@ export const SlideControls: React.FC<SlideControlsProps> = ({
             '& .MuiToggleButton-root': { border: 'none', px: 1.5 }
           }}
         >
-          <ToggleButton value="view" title="View"><VisibilityIcon fontSize="small" sx={{color:'white'}} /></ToggleButton>
-          <ToggleButton value="pen" title="Pen"><EditIcon fontSize="small" sx={{color:'white'}} /></ToggleButton>
+          <ToggleButton value="view" title={t('View')}><VisibilityIcon fontSize="small" sx={{color:'white'}} /></ToggleButton>
+          <ToggleButton value="pen" title={t('Pen')}><EditIcon fontSize="small" sx={{color:'white'}} /></ToggleButton>
           { useLaserPointerMode && (
-            <ToggleButton value="laser" title="Laser"><HighlightAltIcon fontSize="small" sx={{color:'white'}} /></ToggleButton>
+            <ToggleButton value="laser" title={t('Laser')}><HighlightAltIcon fontSize="small" sx={{color:'white'}} /></ToggleButton>
           )}
         </ToggleButtonGroup>
 
@@ -288,10 +292,10 @@ export const SlideControls: React.FC<SlideControlsProps> = ({
           <>
             <Divider orientation="vertical" flexItem sx={{ bgcolor: 'rgba(255,255,255,0.2)', mx: 1, my: 1 }} />
             <Stack direction="row" spacing={0.5} alignItems="center">
-              <Tooltip title="Back (hyperlink history)">
+              <Tooltip title={t('Back (hyperlink history)')}>
                 <span><IconButton onClick={onHistoryBack} disabled={!canHistoryBack} size="small" sx={{ color: '#aaa', '&:hover': { color: '#fff' }, '&.Mui-disabled': { color: 'rgba(255,255,255,0.25)' } }}><ArrowBackIcon fontSize="small" /></IconButton></span>
               </Tooltip>
-              <Tooltip title="Forward (hyperlink history)">
+              <Tooltip title={t('Forward (hyperlink history)')}>
                 <span><IconButton onClick={onHistoryForward} disabled={!canHistoryForward} size="small" sx={{ color: '#aaa', '&:hover': { color: '#fff' }, '&.Mui-disabled': { color: 'rgba(255,255,255,0.25)' } }}><ArrowForwardIcon fontSize="small" /></IconButton></span>
               </Tooltip>
             </Stack>
@@ -304,7 +308,7 @@ export const SlideControls: React.FC<SlideControlsProps> = ({
 
         <Stack direction="row" spacing={0.5}>
           {onAddSlide && (
-            <Tooltip title="Add Blank Slide (N)">
+            <Tooltip title={t('Add Blank Slide (N)')}>
               <IconButton onClick={onAddSlide} size="small" sx={{ color: '#aaa', '&:hover': { color: '#fff' } }}><NoteAddIcon fontSize="small" /></IconButton>
             </Tooltip>
           )}
@@ -320,7 +324,7 @@ export const SlideControls: React.FC<SlideControlsProps> = ({
         {onClose && (
            <>
              <Divider orientation="vertical" flexItem sx={{ bgcolor: 'rgba(255,255,255,0.2)', mx: 1, my: 1 }} />
-             <Tooltip title="Exit">
+             <Tooltip title={t('Exit')}>
                 <IconButton onClick={onClose} color="error" size="small"><CloseIcon fontSize="small" /></IconButton>
              </Tooltip>
            </>

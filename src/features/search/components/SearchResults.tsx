@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Box, Typography, List, ListItem, ListItemButton, Button } from '@mui/material';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import type { DeckResult, Snippet } from '../searchEngine';
+import { t, useLang } from '../../../i18n';
 
 interface SearchResultsProps {
   results: DeckResult[];
@@ -35,11 +36,12 @@ const oneLine = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'now
 // place in the deck, its heading and the text around the match. A click opens the
 // deck at that slide (the deck row: at its first match).
 export const SearchResults: React.FC<SearchResultsProps> = ({ results, onOpen }) => {
+  useLang();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   if (results.length === 0) {
     return (
       <Typography variant="body2" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2 }}>
-        No matching slides.
+        {t('No matching slides.')}
       </Typography>
     );
   }
@@ -48,7 +50,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({ results, onOpen })
   return (
     <>
       <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.66rem', px: 1.25, pt: 0.75 }}>
-        {slideCount} slide{slideCount === 1 ? '' : 's'} in {results.length} deck{results.length === 1 ? '' : 's'}
+        {slideCount === 1 ? (results.length === 1 ? t('{slideCount} slide in {length} deck', { slideCount, length: results.length }) : t('{slideCount} slide in {length} decks', { slideCount, length: results.length })) : (results.length === 1 ? t('{slideCount} slides in {length} deck', { slideCount, length: results.length }) : t('{slideCount} slides in {length} decks', { slideCount, length: results.length }))}
       </Typography>
       <List sx={{ p: 0 }}>
         {results.map(({ entry, hits }) => {
@@ -88,10 +90,10 @@ export const SearchResults: React.FC<SearchResultsProps> = ({ results, onOpen })
                       {h.slide.index + 1}
                     </Typography>
                     <Typography component="span" sx={{ color: 'var(--app-text-secondary)', fontSize: '0.76rem', fontWeight: 600, ...oneLine }}>
-                      {h.heading.text ? renderSnippet(h.heading) : <em style={{ fontWeight: 400, opacity: 0.7 }}>(no heading)</em>}
+                      {h.heading.text ? renderSnippet(h.heading) : <em style={{ fontWeight: 400, opacity: 0.7 }}>{t('(no heading)')}</em>}
                     </Typography>
                     {h.slide.hidden && (
-                      <Typography component="span" sx={{ color: 'var(--app-text-disabled)', fontSize: '0.6rem', flexShrink: 0 }}>hidden</Typography>
+                      <Typography component="span" sx={{ color: 'var(--app-text-disabled)', fontSize: '0.6rem', flexShrink: 0 }}>{t('hidden')}</Typography>
                     )}
                   </Box>
                   {h.snippet && (
@@ -105,7 +107,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({ results, onOpen })
               {hits.length > shown.length && (
                 <Button size="small" onClick={() => setExpanded((s) => new Set(s).add(entry.path))}
                   sx={{ ml: 4, mb: 0.5, textTransform: 'none', fontSize: '0.7rem', color: 'var(--app-accent)' }}>
-                  +{hits.length - shown.length} more slides
+                  {t('+{n} more slides', { n: hits.length - shown.length })}
                 </Button>
               )}
             </ListItem>

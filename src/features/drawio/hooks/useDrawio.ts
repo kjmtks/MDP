@@ -3,6 +3,7 @@ import type { ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { apiClient } from '../../../api/apiClient';
 import { reportError } from '../../../components/error/errorReporter';
 import { invalidateSvg } from '../../slide/inlineSvg';
+import { t, useLang } from '../../../i18n';
 
 // What the drawio dialog is editing. `base64` is the SVG (with its embedded
 // diagram) as base64 text. For an EMBEDDED diagram (`![@drawio](data:…)`) the
@@ -63,6 +64,7 @@ export const useDrawio = (
   // its folder.
   currentFileName?: string | null,
 ) => {
+  useLang();
   const [isDrawioModalOpen, setIsDrawioModalOpen] = useState(false);
   const [drawioEditTarget, setDrawioEditTarget] = useState<DrawioEditTarget | null>(null);
   const [drawioButtonPos, setDrawioButtonPos] = useState<{ top: number, left: number } | null>(null);
@@ -82,7 +84,7 @@ export const useDrawio = (
           await apiClient.saveFile(filePath, decodeDataUriSvg(dataUri));
           invalidateSvg(...new Set([cacheKey || filePath, filePath]));
         } catch (e) {
-          reportError('Failed to save the diagram file.', { detail: e });
+          reportError(t('Failed to save the diagram file.'), { detail: e });
         }
       })();
       setDrawioButtonPos(null);
@@ -130,7 +132,7 @@ export const useDrawio = (
             setDrawioEditTarget({ base64: encodeBase64Utf8(text), lineNo, filePath, cacheKey });
             setIsDrawioModalOpen(true);
           })
-          .catch((err: unknown) => reportError(`Could not read the diagram file "${filePath}".`, { detail: err }));
+          .catch((err: unknown) => reportError(t('Could not read the diagram file "{filePath}".', { filePath }), { detail: err }));
         return;
       }
       setDrawioEditTarget({ base64, lineNo });

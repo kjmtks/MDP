@@ -1,3 +1,4 @@
+import { N_ } from '../../../i18n';
 // v5 (2026-12-17): the work with an AI is in panels of its own — Story, Review, AI
 // Folder — instead of one AI Support panel (the author: 「Story はプレビューとおなじくらいの
 // サイズのタブでみたいね．だから，AI関連をひとつのタブにまとめる方向はやめよう．」). A saved v4
@@ -18,21 +19,21 @@ export const OPEN_CONFIGURE_MDP_EVENT = 'mdp-open-configure-mdp';
 
 export interface StaticPanel { id: string; title: string; group?: 'ai' }
 export const STATIC_PANELS: StaticPanel[] = [
-  { id: 'explorer', title: 'Explorer' },
-  { id: 'thumbnails', title: 'Thumbnails' },
-  { id: 'bookmarks', title: 'Bookmarks' },
-  { id: 'snippets', title: 'Snippets' },
-  { id: 'images', title: 'Images' },
-  { id: 'preview', title: 'Preview' },
+  { id: 'explorer', title: N_('Explorer') },
+  { id: 'thumbnails', title: N_('Thumbnails') },
+  { id: 'bookmarks', title: N_('Bookmarks') },
+  { id: 'snippets', title: N_('Snippets') },
+  { id: 'images', title: N_('Images') },
+  { id: 'preview', title: N_('Preview') },
   // working with an AI: listed apart in View → Panels
-  { id: 'story', title: 'Story', group: 'ai' },
-  { id: 'slidePlan', title: 'Slide Plan', group: 'ai' },
-  { id: 'checks', title: 'Checks', group: 'ai' },
-  { id: 'strategy', title: 'Strategy', group: 'ai' },
-  { id: 'personas', title: 'Personas', group: 'ai' },
-  { id: 'review', title: 'Review', group: 'ai' },
-  { id: 'aiFolder', title: 'AI Folder', group: 'ai' },
-  { id: 'aiJobs', title: 'AI Jobs', group: 'ai' },
+  { id: 'story', title: N_('Story'), group: 'ai' },
+  { id: 'slidePlan', title: N_('Slide Plan'), group: 'ai' },
+  { id: 'checks', title: N_('Checks'), group: 'ai' },
+  { id: 'strategy', title: N_('Strategy'), group: 'ai' },
+  { id: 'personas', title: N_('Personas'), group: 'ai' },
+  { id: 'review', title: N_('Review'), group: 'ai' },
+  { id: 'aiFolder', title: N_('AI Folder'), group: 'ai' },
+  { id: 'aiJobs', title: N_('AI Jobs'), group: 'ai' },
 ];
 export type AiPanelId = 'story' | 'slidePlan' | 'checks' | 'strategy' | 'personas' | 'review' | 'aiFolder' | 'aiJobs';
 

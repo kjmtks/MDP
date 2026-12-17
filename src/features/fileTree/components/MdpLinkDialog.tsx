@@ -3,6 +3,7 @@ import { Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, T
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import { apiClient, isElectron } from '../../../api/apiClient';
 import { reportError } from '../../../components/error/errorReporter';
+import { t, tRich, useLang } from '../../../i18n';
 
 interface Props {
   open: boolean;
@@ -55,6 +56,7 @@ const parseLinkLenient = (text: string): any => {
 // directory, LOCAL or a REMOTE dir over SSH/SFTP (with key-file auth). The link's
 // <name> is the virtual directory name shown in the tree.
 export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath, onClose, onCreated, onRenamed }) => {
+  useLang();
   const isEdit = !!editPath;
   const [name, setName] = useState('link');
   const [kind, setKind] = useState<'local' | 'ssh'>('local');
@@ -109,7 +111,7 @@ export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath
         } else {
           setLocalPath(cfg.path || '');
         }
-      } catch (e) { if (!cancelled) reportError('Could not read the link configuration.', { detail: e }); }
+      } catch (e) { if (!cancelled) reportError(t('Could not read the link configuration.'), { detail: e }); }
     })();
     return () => { cancelled = true; };
   }, [open, editPath]);
@@ -119,12 +121,12 @@ export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath
   // Pick a private-key file and store it with forward slashes so the saved
   // `.mdplink` is valid JSON without backslash-escaping (Windows accepts them).
   const browseKeyInto = async (set: (v: string) => void) => {
-    const p = await apiClient.pickFile({ title: 'Select SSH private key', filters: [{ name: 'All files', extensions: ['*'] }] });
+    const p = await apiClient.pickFile({ title: t('Select SSH private key'), filters: [{ name: t('All files'), extensions: ['*'] }] });
     if (p) set(p.replace(/\\/g, '/'));
   };
   // Pick a LOCAL target folder (forward slashes → valid JSON, Windows accepts them).
   const browseFolder = async () => {
-    const p = await apiClient.pickFile({ title: 'Select target folder', directory: true });
+    const p = await apiClient.pickFile({ title: t('Select target folder'), directory: true });
     if (p) setLocalPath(p.replace(/\\/g, '/'));
   };
 
@@ -157,7 +159,7 @@ export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath
       onCreated(newPath);
       onClose();
     } catch (e) {
-      reportError(`Failed to ${isEdit ? 'update' : 'create'} the link.`, { detail: e });
+      reportError(isEdit ? t('Failed to update the link.') : t('Failed to create the link.'), { detail: e });
     } finally {
       setBusy(false);
     }
@@ -166,69 +168,69 @@ export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"
       slotProps={{ paper: { sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text-secondary)' } } }}>
-      <DialogTitle>{isEdit ? 'Link settings' : 'Add Link (.mdplink)'}</DialogTitle>
+      <DialogTitle>{isEdit ? t('Link settings') : t('Add Link (.mdplink)')}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Typography sx={{ fontSize: '0.78rem', color: 'var(--app-text-disabled)' }}>
-            The link shows in the tree as a folder named <b>{(name.trim() || 'link').replace(/\.mdplink$/i, '')}</b> whose contents are the target's.
-            {isEdit ? '' : (parentPath ? ` Created in /${parentPath}.` : ' Created at the workspace root.')}
+            {tRich('The link shows in the tree as a folder named <0>{name}</0> whose contents are the target\'s.', { 0: <b /> }, { name: (name.trim() || 'link').replace(/\.mdplink$/i, '') })}
+            {isEdit ? '' : (parentPath ? t(' Created in /{parentPath}.', { parentPath }) : t(' Created at the workspace root.'))}
           </Typography>
-          <TextField label="Name (virtual folder)" size="small" value={name} onChange={(e) => setName(e.target.value)}
-            helperText={`File: ${(name.trim() || 'link').replace(/\.mdplink$/i, '')}.mdplink`} sx={fieldSx} />
+          <TextField label={t('Name (virtual folder)')} size="small" value={name} onChange={(e) => setName(e.target.value)}
+            helperText={t('File: {name}.mdplink', { name: (name.trim() || 'link').replace(/\.mdplink$/i, '') })} sx={fieldSx} />
 
           <ToggleButtonGroup exclusive size="small" value={kind} onChange={(_, v) => v && setKind(v)}>
-            <ToggleButton value="local" sx={toggleSx}>Local folder</ToggleButton>
-            <ToggleButton value="ssh" sx={toggleSx}>SSH remote</ToggleButton>
+            <ToggleButton value="local" sx={toggleSx}>{t('Local folder')}</ToggleButton>
+            <ToggleButton value="ssh" sx={toggleSx}>{t('SSH remote')}</ToggleButton>
           </ToggleButtonGroup>
 
           {kind === 'local' ? (
-            <TextField label="Target folder path" size="small" value={localPath} onChange={(e) => setLocalPath(e.target.value)}
-              placeholder="D:/shared/decks  or  ../sibling-folder" sx={fieldSx}
+            <TextField label={t('Target folder path')} size="small" value={localPath} onChange={(e) => setLocalPath(e.target.value)}
+              placeholder={t('D:/shared/decks  or  ../sibling-folder')} sx={fieldSx}
               slotProps={isElectron() ? { input: { endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton size="small" title="Browse for folder…" onClick={browseFolder} sx={{ color: 'var(--app-text-muted)' }}><FolderOpenIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" title={t('Browse for folder…')} onClick={browseFolder} sx={{ color: 'var(--app-text-muted)' }}><FolderOpenIcon fontSize="small" /></IconButton>
                 </InputAdornment>
               ) } } : undefined} />
           ) : (
             <>
               <Stack direction="row" spacing={1}>
-                <TextField label="Host" size="small" value={host} onChange={(e) => setHost(e.target.value)} placeholder="example.com" sx={{ ...fieldSx, flex: 2 }} />
-                <TextField label="Port" size="small" value={port} onChange={(e) => setPort(e.target.value)} sx={{ ...fieldSx, flex: 1 }} />
-                <TextField label="User" size="small" value={user} onChange={(e) => setUser(e.target.value)} placeholder="tatke" sx={{ ...fieldSx, flex: 2 }} />
+                <TextField label={t('Host')} size="small" value={host} onChange={(e) => setHost(e.target.value)} placeholder="example.com" sx={{ ...fieldSx, flex: 2 }} />
+                <TextField label={t('Port')} size="small" value={port} onChange={(e) => setPort(e.target.value)} sx={{ ...fieldSx, flex: 1 }} />
+                <TextField label={t('User')} size="small" value={user} onChange={(e) => setUser(e.target.value)} placeholder="tatke" sx={{ ...fieldSx, flex: 2 }} />
               </Stack>
-              <TextField label="Remote folder path" size="small" value={remotePath} onChange={(e) => setRemotePath(e.target.value)} placeholder="/home/tatke/decks" sx={fieldSx} />
-              <TextField label="SSH key file (identity file)" size="small" value={identityFile} onChange={(e) => setIdentityFile(e.target.value)}
-                placeholder="C:/Users/tatke/.ssh/id_ed25519  (~ allowed)" sx={fieldSx}
+              <TextField label={t('Remote folder path')} size="small" value={remotePath} onChange={(e) => setRemotePath(e.target.value)} placeholder="/home/tatke/decks" sx={fieldSx} />
+              <TextField label={t('SSH key file (identity file)')} size="small" value={identityFile} onChange={(e) => setIdentityFile(e.target.value)}
+                placeholder={t('C:/Users/tatke/.ssh/id_ed25519  (~ allowed)')} sx={fieldSx}
                 slotProps={isElectron() ? { input: { endAdornment: (
                   <InputAdornment position="end">
-                    <IconButton size="small" title="Browse…" onClick={() => browseKeyInto(setIdentityFile)} sx={{ color: 'var(--app-text-muted)' }}><FolderOpenIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" title={t('Browse…')} onClick={() => browseKeyInto(setIdentityFile)} sx={{ color: 'var(--app-text-muted)' }}><FolderOpenIcon fontSize="small" /></IconButton>
                   </InputAdornment>
                 ) } } : undefined} />
-              <TextField label="Key passphrase (optional)" size="small" type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} sx={fieldSx} />
+              <TextField label={t('Key passphrase (optional)')} size="small" type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} sx={fieldSx} />
 
               <Divider sx={{ borderColor: 'var(--app-border-subtle)' }} />
               <FormControlLabel
                 control={<Checkbox size="small" checked={useJump} onChange={(e) => setUseJump(e.target.checked)} sx={{ color: 'var(--app-text-muted)' }} />}
-                label={<Typography sx={{ fontSize: '0.85rem', color: 'var(--app-text-secondary)' }}>Connect through a jump host (ProxyJump)</Typography>}
+                label={<Typography sx={{ fontSize: '0.85rem', color: 'var(--app-text-secondary)' }}>{t('Connect through a jump host (ProxyJump)')}</Typography>}
               />
               {useJump && (
                 <>
                   <Typography sx={{ fontSize: '0.75rem', color: 'var(--app-text-disabled)', mt: -1 }}>
-                    Equivalent to <code>ProxyJump</code> / <code>ProxyCommand ssh -W %h:%p jump</code>. The session tunnels through this host to reach the target. User &amp; key default to the target's when left blank.
+                    {tRich('Equivalent to <0>ProxyJump</0> / <1>ProxyCommand ssh -W %h:%p jump</1>. The session tunnels through this host to reach the target. User & key default to the target\'s when left blank.', { 0: <code />, 1: <code /> })}
                   </Typography>
                   <Stack direction="row" spacing={1}>
-                    <TextField label="Jump host" size="small" value={jumpHost} onChange={(e) => setJumpHost(e.target.value)} placeholder="sss.eng.kagawa-u.ac.jp" sx={{ ...fieldSx, flex: 2 }} />
-                    <TextField label="Port" size="small" value={jumpPort} onChange={(e) => setJumpPort(e.target.value)} sx={{ ...fieldSx, flex: 1 }} />
-                    <TextField label="Jump user" size="small" value={jumpUser} onChange={(e) => setJumpUser(e.target.value)} placeholder="(defaults to target)" sx={{ ...fieldSx, flex: 2 }} />
+                    <TextField label={t('Jump host')} size="small" value={jumpHost} onChange={(e) => setJumpHost(e.target.value)} placeholder="sss.eng.kagawa-u.ac.jp" sx={{ ...fieldSx, flex: 2 }} />
+                    <TextField label={t('Port')} size="small" value={jumpPort} onChange={(e) => setJumpPort(e.target.value)} sx={{ ...fieldSx, flex: 1 }} />
+                    <TextField label={t('Jump user')} size="small" value={jumpUser} onChange={(e) => setJumpUser(e.target.value)} placeholder={t('(defaults to target)')} sx={{ ...fieldSx, flex: 2 }} />
                   </Stack>
-                  <TextField label="Jump SSH key file (optional)" size="small" value={jumpKey} onChange={(e) => setJumpKey(e.target.value)}
-                    placeholder="(defaults to the target's key)" sx={fieldSx}
+                  <TextField label={t('Jump SSH key file (optional)')} size="small" value={jumpKey} onChange={(e) => setJumpKey(e.target.value)}
+                    placeholder={t('(defaults to the target\'s key)')} sx={fieldSx}
                     slotProps={isElectron() ? { input: { endAdornment: (
                       <InputAdornment position="end">
-                        <IconButton size="small" title="Browse…" onClick={() => browseKeyInto(setJumpKey)} sx={{ color: 'var(--app-text-muted)' }}><FolderOpenIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" title={t('Browse…')} onClick={() => browseKeyInto(setJumpKey)} sx={{ color: 'var(--app-text-muted)' }}><FolderOpenIcon fontSize="small" /></IconButton>
                       </InputAdornment>
                     ) } } : undefined} />
-                  <TextField label="Jump key passphrase (optional)" size="small" type="password" value={jumpPass} onChange={(e) => setJumpPass(e.target.value)} sx={fieldSx} />
+                  <TextField label={t('Jump key passphrase (optional)')} size="small" type="password" value={jumpPass} onChange={(e) => setJumpPass(e.target.value)} sx={fieldSx} />
                 </>
               )}
             </>
@@ -236,9 +238,9 @@ export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)', textTransform: 'none' }}>Cancel</Button>
+        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)', textTransform: 'none' }}>{t('Cancel')}</Button>
         <Button variant="contained" onClick={submit} disabled={!canSubmit || busy}
-          sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>{busy ? 'Saving…' : (isEdit ? 'Save' : 'Create')}</Button>
+          sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>{busy ? t('Saving…') : (isEdit ? t('Save') : t('Create'))}</Button>
       </DialogActions>
     </Dialog>
   );

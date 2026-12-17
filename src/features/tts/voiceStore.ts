@@ -7,6 +7,8 @@
 // loses nothing; the set stays until the user deletes it (it is also the training
 // set for a speaker-inversion voice, see trainingSetFiles).
 
+import { t } from '../../i18n';
+
 export interface StoredTake {
   /** What was read (as spoken: math readings, no markers) — the transcript. */
   text: string;
@@ -33,11 +35,11 @@ const STORE = 'sets';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('This window has no local storage for recordings.')); return; }
+    if (typeof indexedDB === 'undefined') { reject(new Error(t('This window has no local storage for recordings.'))); return; }
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => { req.result.createObjectStore(STORE, { keyPath: 'id' }); };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Local storage for recordings could not be opened.'));
+    req.onerror = () => reject(req.error || new Error(t('Local storage for recordings could not be opened.')));
   });
 }
 
@@ -48,8 +50,8 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
       const tx = db.transaction(STORE, mode);
       const req = op(tx.objectStore(STORE));
       tx.oncomplete = () => resolve(req.result);
-      tx.onerror = () => reject(tx.error || req.error || new Error('Saving the recording failed.'));
-      tx.onabort = () => reject(tx.error || new Error('Saving the recording failed (storage full?).'));
+      tx.onerror = () => reject(tx.error || req.error || new Error(t('Saving the recording failed.')));
+      tx.onabort = () => reject(tx.error || new Error(t('Saving the recording failed (storage full?).')));
     });
   } finally {
     db.close();

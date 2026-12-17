@@ -13,6 +13,7 @@
 // "after start()" once put 5 s of audio from before the take into it.
 
 import { toMono, type Pcm } from './voiceAudio';
+import { t } from '../../i18n';
 
 // Runs on the audio thread: forwards the input in ~43 ms batches, each stamped
 // with the audio-clock frame of its first sample.
@@ -44,7 +45,7 @@ export async function listMicrophones(): Promise<MicDevice[]> {
   if (!navigator.mediaDevices?.enumerateDevices) return [];
   const all = await navigator.mediaDevices.enumerateDevices();
   return all.filter((d) => d.kind === 'audioinput')
-    .map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` }));
+    .map((d, i) => ({ id: d.deviceId, label: d.label || t('Microphone {n}', { n: i + 1 }) }));
 }
 
 export class MicInput {
@@ -66,11 +67,11 @@ export class MicInput {
     this.ctx = ctx;
     this.stream = stream;
     this.sampleRate = ctx.sampleRate;
-    this.label = stream.getAudioTracks()[0]?.label || 'Microphone';
+    this.label = stream.getAudioTracks()[0]?.label || t('Microphone');
   }
 
   static async open(deviceId?: string): Promise<MicInput> {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('This window cannot use a microphone.');
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('This window cannot use a microphone.'));
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -85,10 +86,10 @@ export class MicInput {
     } catch (e) {
       const name = (e as { name?: string } | null)?.name;
       if (name === 'NotAllowedError' || name === 'SecurityError') {
-        throw new Error('Microphone access was refused. On Windows, check Settings → Privacy & security → Microphone (“Let desktop apps access your microphone”).');
+        throw new Error(t('Microphone access was refused. On Windows, check Settings → Privacy & security → Microphone (“Let desktop apps access your microphone”).'));
       }
-      if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new Error('No microphone was found.');
-      throw new Error(`The microphone could not be opened: ${e instanceof Error ? e.message : String(e)}`);
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new Error(t('No microphone was found.'));
+      throw new Error(t('The microphone could not be opened: {error}', { error: e instanceof Error ? e.message : String(e) }));
     }
     const ctx = new AudioContext();
     try {
@@ -143,7 +144,7 @@ export class MicInput {
   get isRecording(): boolean { return this.recording; }
 
   start(): void {
-    if (this.closed) throw new Error('The microphone is closed.');
+    if (this.closed) throw new Error(t('The microphone is closed.'));
     this.chunks = [];
     this.from = this.now();
     this.recording = true;
@@ -188,7 +189,7 @@ export async function decodeAudioFile(data: ArrayBuffer): Promise<Pcm> {
     const buf = await ctx.decodeAudioData(data);
     return toMono(Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c)), buf.sampleRate);
   } catch {
-    throw new Error('This file could not be read as audio.');
+    throw new Error(t('This file could not be read as audio.'));
   } finally {
     void ctx.close();
   }

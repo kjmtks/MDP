@@ -1,6 +1,7 @@
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import { RangeSetBuilder, StateField, type EditorState } from '@codemirror/state';
 import { changeCannotAffectMarkers } from './decoChangeMap';
+import { t } from '../../../i18n';
 
 // Collapses a `<!-- @script: … -->` read-aloud manuscript into a small pill in the
 // editor (like the @note pill, with a mic icon), so a long script doesn't clutter
@@ -35,7 +36,7 @@ class ScriptWidget extends WidgetType {
     span.style.fontWeight = 'bold';
     span.style.userSelect = 'none';
     span.style.border = '1px solid color-mix(in srgb, var(--app-accent) 30%, transparent)';
-    span.title = 'Click to expand read-aloud script';
+    span.title = t('Click to expand read-aloud script');
 
     span.addEventListener('mousedown', (e) => {
       e.preventDefault();

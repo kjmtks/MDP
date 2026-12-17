@@ -26,6 +26,7 @@ import { McpSection } from './sections/McpSection';
 import { AiRunnerSection } from './sections/AiRunnerSection';
 import { AboutSection } from './sections/AboutSection';
 import './SettingsPage.css';
+import { N_, t, useLang } from '../../i18n';
 
 type SectionId = 'appearance' | 'general' | 'profile' | 'shortcuts' | 'assets' | 'ai' | 'mcp' | 'aiRunner' | 'about';
 const SECTION_IDS: SectionId[] = ['appearance', 'general', 'profile', 'shortcuts', 'assets', 'ai', 'mcp', 'aiRunner', 'about'];
@@ -37,27 +38,28 @@ type NavItem = { id: SectionId; label: string; Icon: typeof PaletteIcon };
 const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
   {
     items: [
-      { id: 'appearance', label: 'Appearance', Icon: PaletteIcon },
-      { id: 'general', label: 'General', Icon: TuneIcon },
-      { id: 'profile', label: 'Author profile', Icon: PersonOutlineIcon },
-      { id: 'shortcuts', label: 'Shortcuts', Icon: KeyboardIcon },
-      { id: 'assets', label: 'Assets', Icon: ExtensionIcon },
+      { id: 'appearance', label: N_('Appearance'), Icon: PaletteIcon },
+      { id: 'general', label: N_('General'), Icon: TuneIcon },
+      { id: 'profile', label: N_('Author profile'), Icon: PersonOutlineIcon },
+      { id: 'shortcuts', label: N_('Shortcuts'), Icon: KeyboardIcon },
+      { id: 'assets', label: N_('Assets'), Icon: ExtensionIcon },
     ],
   },
   {
-    title: 'AI support',
+    title: N_('AI support'),
     items: [
-      { id: 'ai', label: 'AI prompt', Icon: AutoAwesomeIcon },
+      { id: 'ai', label: N_('AI prompt'), Icon: AutoAwesomeIcon },
       { id: 'mcp', label: 'MCP', Icon: HubIcon },
-      { id: 'aiRunner', label: 'AI runner', Icon: SmartToyOutlinedIcon },
+      { id: 'aiRunner', label: N_('AI runner'), Icon: SmartToyOutlinedIcon },
     ],
   },
-  { items: [{ id: 'about', label: 'About', Icon: InfoOutlinedIcon }] },
+  { items: [{ id: 'about', label: N_('About'), Icon: InfoOutlinedIcon }] },
 ];
 
 const winBtnSx = { minWidth: 0, width: 46, borderRadius: 0, color: 'var(--app-text-muted)', '&:hover': { backgroundColor: 'var(--app-bg-hover)', color: 'var(--app-text-strong)' } };
 
 export const SettingsPage: React.FC = () => {
+  useLang();
   const [section, setSection] = useState<SectionId>(() => {
     const s = settingsSectionFromHash();
     return s && (SECTION_IDS as string[]).includes(s) ? s as SectionId : 'appearance';
@@ -70,12 +72,12 @@ export const SettingsPage: React.FC = () => {
   return (
     <div className="settings-overlay">
       <div className="settings-topbar" style={{ paddingLeft: mac ? 80 : undefined }}>
-        <Tooltip title="Back to editor">
+        <Tooltip title={t('Back to editor')}>
           <IconButton size="small" onClick={closeSettings} sx={{ color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' } }}>
             <ArrowBackIcon />
           </IconButton>
         </Tooltip>
-        <span className="settings-title">Settings</span>
+        <span className="settings-title">{t('Settings')}</span>
         <div style={{ flex: 1 }} />
         {isElectron() && !isMac() && (
           <div style={{ display: 'flex', height: 48 }}>
@@ -94,7 +96,7 @@ export const SettingsPage: React.FC = () => {
           {NAV_GROUPS.map((g, gi) => (
             <React.Fragment key={gi}>
               {g.title
-                ? <div className="settings-nav-group">{g.title}</div>
+                ? <div className="settings-nav-group">{t(g.title)}</div>
                 : gi > 0 && <div className="settings-nav-sep" />}
               {g.items.map(({ id, label, Icon }) => (
                 <div
@@ -103,7 +105,7 @@ export const SettingsPage: React.FC = () => {
                   onClick={() => setSection(id)}
                 >
                   <Icon fontSize="small" />
-                  <span>{label}</span>
+                  <span>{t(label)}</span>
                 </div>
               ))}
             </React.Fragment>

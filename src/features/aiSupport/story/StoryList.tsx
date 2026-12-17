@@ -3,6 +3,7 @@ import { RichText } from '../../review/RichText';
 import type { StoryNode, StoryOp, StoryResult, StoryView } from './storyTypes';
 import { KIND_NONE_COLOR, QUESTION_LABEL, kindInfo, questionOf } from './storyTypes';
 import type { StorySel } from './StoryGraph';
+import { t, useLang } from '../../../i18n';
 
 interface Props {
   view: StoryView;
@@ -23,6 +24,7 @@ const LINK = /^(つなぎ|link|transition)$/i;
  *  explicit main line it moves there too; in a file read in written order the written
  *  order IS the main line). */
 export const StoryList: React.FC<Props> = ({ view, sel, current, busy, apply, onSelect, onGoto }) => {
+  useLang();
   const order = useMemo(() => {
     const byId = new Map(view.nodes.map((n) => [n.id, n]));
     const main = view.analysis.summary.mainLine.map((id) => byId.get(id)).filter(Boolean) as StoryNode[];
@@ -49,7 +51,7 @@ export const StoryList: React.FC<Props> = ({ view, sel, current, busy, apply, on
     // the main line does not go on to the row below: say so
     const nx = nextOf.get(n.id) || [];
     const below = list[i + 1];
-    const breakNote = list === order.main && below && !nx.includes(below.id) ? 'the main line does not go on from here to the next row' : '';
+    const breakNote = list === order.main && below && !nx.includes(below.id) ? t('the main line does not go on from here to the next row') : '';
     return (
       <React.Fragment key={n.id}>
         <div className={`mdp-story-li${isSel ? ' sel' : ''}${current === n.id ? ' cur' : ''}`} style={{ '--kind': color } as React.CSSProperties}
@@ -60,20 +62,20 @@ export const StoryList: React.FC<Props> = ({ view, sel, current, busy, apply, on
               {n.num && <span className="mdp-story-num">{n.num}</span>}
               <span style={{ flex: 1 }} />
               {n.slides.map((s) => (s.slide
-                ? <button key={s.id} type="button" className="mdp-story-page" data-peek-slide={s.slide} data-peek-caption={`${s.page != null ? `p.${s.page}` : `slide ${s.slide}`} — ${s.heading || '(no heading)'}`} onClick={(e) => { e.stopPropagation(); onGoto(s.slide!); }}>{view.slides[s.slide - 1]?.cover ? 'cover' : s.page != null ? `p.${s.page}` : `s${s.slide}`}</button>
+                ? <button key={s.id} type="button" className="mdp-story-page" data-peek-slide={s.slide} data-peek-caption={`${s.page != null ? `p.${s.page}` : t('slide {slide}', { slide: s.slide })} — ${s.heading || t('(no heading)')}`} onClick={(e) => { e.stopPropagation(); onGoto(s.slide!); }}>{view.slides[s.slide - 1]?.cover ? t('cover') : s.page != null ? `p.${s.page}` : `s${s.slide}`}</button>
                 : <span key={s.id} className="mdp-story-page bad">#{s.id}</span>))}
             </div>
-            <div style={{ fontWeight: 600 }}>{n.title ? <RichText text={n.title} /> : <i>(untitled)</i>}</div>
+            <div style={{ fontWeight: 600 }}>{n.title ? <RichText text={n.title} /> : <i>{t('(untitled)')}</i>}</div>
             {q && <div className="mdp-story-node-q" style={{ WebkitLineClamp: 4 }}><b>?</b><RichText text={q} /></div>}
             {others.map((k) => <div key={k} className="mdp-story-li-field" data-field={k}><span className="k">{k}</span> <RichText text={n.fields[k]} /></div>)}
             {landsKey && <div className="mdp-story-li-field lands" data-field={landsKey}><span className="k">✓</span> <RichText text={n.fields[landsKey]} /></div>}
             {linkKey && <div className="mdp-story-li-field link" data-field={linkKey}><span className="k">→</span> <RichText text={n.fields[linkKey]} /></div>}
           </div>
           <div className="mdp-story-li-moves">
-            <button type="button" title="Move up" disabled={busy || !prevNode}
-              onClick={(e) => { e.stopPropagation(); if (prevNode) void apply([{ op: 'moveNode', id: n.id, after: gi >= 2 ? all[gi - 2].id : null }], 'move up'); }}>▲</button>
-            <button type="button" title="Move down" disabled={busy || !nextNode}
-              onClick={(e) => { e.stopPropagation(); if (nextNode) void apply([{ op: 'moveNode', id: n.id, after: nextNode.id }], 'move down'); }}>▼</button>
+            <button type="button" title={t('Move up')} disabled={busy || !prevNode}
+              onClick={(e) => { e.stopPropagation(); if (prevNode) void apply([{ op: 'moveNode', id: n.id, after: gi >= 2 ? all[gi - 2].id : null }], t('move up')); }}>▲</button>
+            <button type="button" title={t('Move down')} disabled={busy || !nextNode}
+              onClick={(e) => { e.stopPropagation(); if (nextNode) void apply([{ op: 'moveNode', id: n.id, after: nextNode.id }], t('move down')); }}>▼</button>
           </div>
         </div>
         {breakNote && <div className="mdp-story-li-break">┆ {breakNote}</div>}
@@ -86,7 +88,7 @@ export const StoryList: React.FC<Props> = ({ view, sel, current, busy, apply, on
       {order.main.map((n, i) => row(n, i, order.main))}
       {order.rest.length > 0 && (
         <>
-          <div className="mdp-ai-section-title">{order.main.length ? 'Off the main line' : 'Nodes'}</div>
+          <div className="mdp-ai-section-title">{order.main.length ? t('Off the main line') : t('Nodes')}</div>
           {order.rest.map((n, i) => row(n, i, order.rest))}
         </>
       )}

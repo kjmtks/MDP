@@ -1,6 +1,7 @@
 import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
 import type { ViewUpdate, DecorationSet } from '@uiw/react-codemirror';
 import { RangeSetBuilder } from '@codemirror/state';
+import { t } from '../../../i18n';
 
 export class ThemeWidget extends WidgetType {
   readonly themeName: string;
@@ -18,7 +19,7 @@ export class ThemeWidget extends WidgetType {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "cm-theme-select-btn";
-    btn.textContent = `🎨 Theme: ${this.themeName || 'default'}`;
+    btn.textContent = `🎨 ${t('Theme: {name}', { name: this.themeName || 'default' })}`;
 
     btn.style.cssText = `
       background-color: var(--app-bg-elevated);

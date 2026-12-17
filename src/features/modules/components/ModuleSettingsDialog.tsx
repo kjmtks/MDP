@@ -26,22 +26,23 @@ import { formatExtra, parseExtra, type SpeechServerDescription } from '../../tts
 import {
   PRESET_NAME, engineFromName, engineLabel, isSameConnection, type TtsEngine, type Utterance, type VoicePreset, type VoicevoxShape,
 } from '../../tts/ttsService';
+import { N_, t, useLang } from '../../../i18n';
 
 // Slide theme colour variables a `color` param can bind to (resolved on the
 // slide, so they follow the active deck theme). Value stored as `var(--x)`.
 const THEME_COLOR_VARS: { var: string; label: string }[] = [
-  { var: '--accent-color', label: 'Accent' },
-  { var: '--text-color', label: 'Text' },
-  { var: '--bg-color', label: 'Background' },
-  { var: '--muted-color', label: 'Muted' },
-  { var: '--border-color', label: 'Border' },
-  { var: '--panel-bg', label: 'Panel bg' },
-  { var: '--panel-text', label: 'Panel text' },
-  { var: '--panel-border', label: 'Panel border' },
-  { var: '--info-color', label: 'Info' },
-  { var: '--success-color', label: 'Success' },
-  { var: '--warning-color', label: 'Warning' },
-  { var: '--danger-color', label: 'Danger' },
+  { var: '--accent-color', label: N_('Accent') },
+  { var: '--text-color', label: N_('Text') },
+  { var: '--bg-color', label: N_('Background') },
+  { var: '--muted-color', label: N_('Muted') },
+  { var: '--border-color', label: N_('Border') },
+  { var: '--panel-bg', label: N_('Panel bg') },
+  { var: '--panel-text', label: N_('Panel text') },
+  { var: '--panel-border', label: N_('Panel border') },
+  { var: '--info-color', label: N_('Info') },
+  { var: '--success-color', label: N_('Success') },
+  { var: '--warning-color', label: N_('Warning') },
+  { var: '--danger-color', label: N_('Danger') },
 ];
 
 const labelOf = (p: ModuleParam) => p.label || p.name;
@@ -55,6 +56,7 @@ const fieldSx = {
 };
 
 const ColorField: React.FC<{ value: string; options?: ParamOption[]; onChange: (v: string) => void }> = ({ value, options, onChange }) => {
+  useLang();
   const [menuEl, setMenuEl] = useState<HTMLElement | null>(null);
   const sel = value.trim().toLowerCase();
   return (
@@ -64,22 +66,22 @@ const ColorField: React.FC<{ value: string; options?: ParamOption[]; onChange: (
           type="color"
           value={isHex(value) ? value : '#000000'}
           onChange={(e) => onChange(e.target.value)}
-          title="Pick a colour"
+          title={t('Pick a colour')}
           style={{ width: 34, height: 34, padding: 0, border: '1px solid var(--app-border-strong)', borderRadius: 4, background: 'transparent', cursor: 'pointer' }}
         />
         <TextField
           size="small" fullWidth value={value} placeholder="#rrggbb, rgba(), transparent, var(--…)"
           onChange={(e) => onChange(e.target.value)} variant="outlined" sx={fieldSx}
         />
-        <IconButton size="small" title="Theme variable / transparent" onClick={(e) => setMenuEl(e.currentTarget)} sx={{ color: 'var(--app-text-muted)' }}>
+        <IconButton size="small" title={t('Theme variable / transparent')} onClick={(e) => setMenuEl(e.currentTarget)} sx={{ color: 'var(--app-text-muted)' }}>
           <PaletteIcon fontSize="small" />
         </IconButton>
         <Menu anchorEl={menuEl} open={!!menuEl} onClose={() => setMenuEl(null)}>
-          <MenuItem onClick={() => { onChange('transparent'); setMenuEl(null); }}>Transparent</MenuItem>
+          <MenuItem onClick={() => { onChange('transparent'); setMenuEl(null); }}>{t('Transparent')}</MenuItem>
           {THEME_COLOR_VARS.map((c) => (
             <MenuItem key={c.var} onClick={() => { onChange(`var(${c.var})`); setMenuEl(null); }}>
               <Box sx={{ width: 12, height: 12, borderRadius: '50%', mr: 1, bgcolor: `var(${c.var})`, border: '1px solid var(--app-border)' }} />
-              {c.label} <Typography component="span" sx={{ ml: 0.5, color: 'var(--app-text-disabled)', fontSize: '0.75rem' }}>{c.var}</Typography>
+              {t(c.label)} <Typography component="span" sx={{ ml: 0.5, color: 'var(--app-text-disabled)', fontSize: '0.75rem' }}>{c.var}</Typography>
             </MenuItem>
           ))}
         </Menu>
@@ -130,6 +132,7 @@ const ImagePickRow: React.FC<{ entry: ImageEntry; src: string; onPick: () => voi
 };
 
 const ImageField: React.FC<{ value: string; entries: ImageEntry[]; resolveThumb: (v: string) => string; onChange: (v: string) => void }> = ({ value, entries, resolveThumb, onChange }) => {
+  useLang();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   // AND search across alias / description / tags (matches the Images panel).
@@ -143,12 +146,12 @@ const ImageField: React.FC<{ value: string; entries: ImageEntry[]; resolveThumb:
   return (
     <>
       <TextField
-        size="small" fullWidth value={value} placeholder="https://… , relative/path.png, or @alias"
+        size="small" fullWidth value={value} placeholder={t('https://… , relative/path.png, or @alias')}
         onChange={(e) => onChange(e.target.value)} variant="outlined" sx={fieldSx}
         slotProps={{ input: {
           endAdornment: entries.length ? (
             <InputAdornment position="end">
-              <IconButton size="small" title="Browse image library" onClick={(e) => setAnchor(e.currentTarget)} sx={{ color: 'var(--app-text-muted)' }}>
+              <IconButton size="small" title={t('Browse image library')} onClick={(e) => setAnchor(e.currentTarget)} sx={{ color: 'var(--app-text-muted)' }}>
                 <ImageIcon fontSize="small" />
               </IconButton>
             </InputAdornment>
@@ -163,13 +166,13 @@ const ImageField: React.FC<{ value: string; entries: ImageEntry[]; resolveThumb:
         <Box sx={{ p: 1, position: 'sticky', top: 0, zIndex: 1, bgcolor: 'var(--app-bg-panel)', borderBottom: '1px solid var(--app-border-subtle)' }}>
           <TextField
             autoFocus size="small" fullWidth value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name / description / tag…" variant="outlined" sx={fieldSx}
+            placeholder={t('Search name / description / tag…')} variant="outlined" sx={fieldSx}
             slotProps={{ input: { startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" sx={{ color: 'var(--app-text-disabled)' }} /></InputAdornment>) } }}
           />
         </Box>
         <Box sx={{ maxHeight: 320, overflowY: 'auto' }}>
           {filtered.length === 0 ? (
-            <Typography sx={{ p: 2, color: 'var(--app-text-disabled)', fontSize: '0.8rem' }}>No matching images.</Typography>
+            <Typography sx={{ p: 2, color: 'var(--app-text-disabled)', fontSize: '0.8rem' }}>{t('No matching images.')}</Typography>
           ) : filtered.map((e) => (
             <ImagePickRow key={`${e.scope}:${e.alias}`} entry={e} src={resolveThumb(e.value)} onPick={() => pick(e.alias)} />
           ))}
@@ -224,7 +227,7 @@ const presetNamed = (presets: VoicePreset[], voice: string): VoicePreset | undef
   return v.startsWith('@') ? presets.find((x) => x.name.toLowerCase() === v.slice(1).trim().toLowerCase()) : undefined;
 };
 const presetHint = (pr: VoicePreset): string =>
-  [engineLabel(pr.engine), pr.voice, pr.connection ? `on ${pr.connection}` : ''].filter(Boolean).join(' · ');
+  [engineLabel(pr.engine), pr.voice, pr.connection ? t('on {connection}', { connection: pr.connection }) : ''].filter(Boolean).join(' · ');
 // A preset name made from a voice's label ("ずんだもん（ノーマル）" → "ずんだもん-ノーマル").
 const presetNameFrom = (s: string): string =>
   s.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'voice';
@@ -234,6 +237,7 @@ const numberOrNone = (s: string | number | undefined): number | undefined => {
 };
 
 const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string) => void; eff: (name: string) => string }> = ({ p, value, onChange, eff }) => {
+  useLang();
   const { settings, updateTts } = useAppSettings();
   const presets = settings.tts.voicePresets;
   const named = engineFromName(p.engineParam ? eff(p.engineParam) : '');
@@ -266,7 +270,9 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
   // The presets first (any engine — a preset brings its own), then the engine's
   // voices, Web Speech narrators of the line's language first.
   const presetOptions = useMemo<VoiceOption[]>(
-    () => presets.map((pr) => ({ value: `@${pr.name}`, label: `@${pr.name}`, hint: presetHint(pr), preset: pr })), [presets]);
+    () => presets.map((pr) => ({ value: `@${pr.name}`, label: `@${pr.name}`, preset: pr })), [presets]);
+  // A preset's hint is written at render: it is in the person's language.
+  const hintOf = (o: VoiceOption) => (o.preset ? presetHint(o.preset) : o.hint);
   const options = useMemo(() => {
     let voices = list;
     if (engine === 'webspeech' && lang) {
@@ -323,8 +329,10 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
     if (playing) { utter.current?.stop(); utter.current = null; setPlaying(false); return; }
     const o = speakerOptions(speakerSpecOf(p, eff));
     setStatus('');
+    let speaking = '';   // the "Speaking with …" line, cleared when the audition ends
     o.onEngine = (info: MdpTtsEngineInfo) => {
-      setStatus(info.message || (info.engine ? `Speaking with ${engineLabel(info.engine)}…` : ''));
+      speaking = !info.message && info.engine ? t('Speaking with {engine}…', { engine: engineLabel(info.engine) }) : '';
+      setStatus(info.message || speaking);
     };
     const u = api.speak(/^ja/i.test(lang) ? SAMPLE_TEXT.ja : SAMPLE_TEXT.en, o);
     utter.current = u;
@@ -333,33 +341,33 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
       if (utter.current !== u) return;
       utter.current = null;
       setPlaying(false);
-      setStatus((s) => (s.startsWith('Speaking with') ? '' : s));
+      setStatus((s) => (speaking && s === speaking ? '' : s));
     });
   };
 
   const cfg = getModuleTtsApi().config();
-  const placeholder = engine === 'voicevox' ? 'Style id (a number)'
-    : engine === 'openai' ? 'Voice id — blank = the server’s default'
-      : 'Narrator name (part is enough) — blank = by language';
+  const placeholder = engine === 'voicevox' ? t('Style id (a number)')
+    : engine === 'openai' ? t('Voice id — blank = the server’s default')
+      : t('Narrator name (part is enough) — blank = by language');
   let help: React.ReactNode = null;
   let warn = false;
   if (isPreset) {
-    if (preset) help = `Preset — ${presetHint(preset)}${preset.prompt ? ` · “${preset.prompt}”` : ''}${preset.extra ? ` · ${formatExtra(preset.extra)}` : ''}`;
-    else { warn = true; help = `No preset “${value.trim()}” on this computer — the line is read by its language.`; }
-  } else if (loading) help = 'Loading the voices…';
+    if (preset) help = `${t('Preset — {hint}', { hint: presetHint(preset) })}${preset.prompt ? ` · “${preset.prompt}”` : ''}${preset.extra ? ` · ${formatExtra(preset.extra)}` : ''}`;
+    else { warn = true; help = t('No preset “{name}” on this computer — the line is read by its language.', { name: value.trim() }); }
+  } else if (loading) help = t('Loading the voices…');
   else if (listError) {
     warn = true;
-    help = engine === 'voicevox' ? `VOICEVOX did not answer (${cfg.voicevoxUrl}) — start it, or type a style id.`
-      : engine === 'openai' ? `The TTS server’s voices could not be listed (${cfg.openaiUrl}): ${listError}. Type a voice id.`
+    help = engine === 'voicevox' ? t('VOICEVOX did not answer ({url}) — start it, or type a style id.', { url: cfg.voicevoxUrl })
+      : engine === 'openai' ? t('The TTS server’s voices could not be listed ({url}): {error}. Type a voice id.', { url: cfg.openaiUrl, error: listError })
         : listError;
   } else if (engine === 'voicevox' && value.trim()) {
     if (current) help = current.label;
-    else { warn = true; help = 'Not one of this VOICEVOX’s styles.'; }
+    else { warn = true; help = t('Not one of this VOICEVOX’s styles.'); }
   } else if (engine === 'webspeech' && !list.length) {
     warn = true;
-    help = 'No Web Speech narrators are installed on this computer.';
+    help = t('No Web Speech narrators are installed on this computer.');
   } else if (!named) {
-    help = 'Auto: a name picks that Web Speech narrator; blank = the app’s narrator for the language.';
+    help = t('Auto: a name picks that Web Speech narrator; blank = the app’s narrator for the language.');
   }
 
   return (
@@ -377,7 +385,7 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
           filterOptions={(opts, st) => {
             const q = st.inputValue.trim().toLowerCase();
             if (!q || opts.some((o) => o.value.toLowerCase() === q)) return opts;
-            return opts.filter((o) => `${o.value} ${o.label} ${o.hint || ''}`.toLowerCase().includes(q));
+            return opts.filter((o) => `${o.value} ${o.label} ${hintOf(o) || ''}`.toLowerCase().includes(q));
           }}
           renderOption={(props, o) => {
             const { key, ...rest } = props as typeof props & { key: React.Key };
@@ -385,9 +393,9 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
               <li key={key} {...rest}>
                 <Typography component="span" sx={{ fontSize: '0.82rem', fontWeight: o.preset ? 600 : undefined }}>{o.label}</Typography>
                 {engine === 'voicevox' && !o.preset && <Typography component="span" sx={{ ml: 0.75, fontSize: '0.72rem', color: 'text.disabled' }}>{o.value}</Typography>}
-                {o.hint && <Typography component="span" sx={{ ml: 0.75, fontSize: '0.72rem', color: 'text.disabled', flex: o.preset ? 1 : undefined }}>{o.hint}</Typography>}
+                {hintOf(o) && <Typography component="span" sx={{ ml: 0.75, fontSize: '0.72rem', color: 'text.disabled', flex: o.preset ? 1 : undefined }}>{hintOf(o)}</Typography>}
                 {o.preset && (
-                  <IconButton size="small" title="Delete this preset (a deck naming it is then read by its language)"
+                  <IconButton size="small" title={t('Delete this preset (a deck naming it is then read by its language)')}
                     onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
                     onClick={(e) => { e.stopPropagation(); deletePreset(o.preset!); }}
                     sx={{ ml: 0.5, p: 0.25, color: 'text.disabled' }}>
@@ -399,27 +407,26 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
           }}
           renderInput={(params) => <TextField {...params} placeholder={placeholder} variant="outlined" sx={fieldSx} />}
         />
-        <IconButton size="small" title="Reload the list" onClick={() => setReload((n) => n + 1)} sx={{ color: 'var(--app-text-muted)' }}>
+        <IconButton size="small" title={t('Reload the list')} onClick={() => setReload((n) => n + 1)} sx={{ color: 'var(--app-text-muted)' }}>
           {loading ? <CircularProgress size={16} /> : <RefreshIcon fontSize="small" />}
         </IconButton>
-        <IconButton size="small" title={playing ? 'Stop' : 'Try this voice'} onClick={tryVoice} sx={{ color: 'var(--app-accent)' }}>
+        <IconButton size="small" title={playing ? t('Stop') : t('Try this voice')} onClick={tryVoice} sx={{ color: 'var(--app-accent)' }}>
           {playing ? <StopIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
         </IconButton>
-        <IconButton size="small" title="Save this speaker as a preset — decks can then name it as @name" disabled={!canSave}
+        <IconButton size="small" title={t('Save this speaker as a preset — decks can then name it as @name')} disabled={!canSave}
           onClick={() => setSaveName(saveName === null ? suggestName() : null)} sx={{ color: 'var(--app-text-muted)' }}>
           <BookmarkAddOutlinedIcon fontSize="small" />
         </IconButton>
       </Box>
       {saveName !== null && (
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75, mt: 1 }}>
-          <TextField size="small" label="Preset name" value={saveName} autoFocus variant="outlined" sx={{ ...fieldSx, width: 220 }}
+          <TextField size="small" label={t('Preset name')} value={saveName} autoFocus variant="outlined" sx={{ ...fieldSx, width: 220 }}
             onChange={(e) => setSaveName(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); savePreset(); } if (e.key === 'Escape') { e.stopPropagation(); setSaveName(null); } }}
             error={!saveOk}
-            helperText={!saveOk ? 'Letters, digits, - _ . (no spaces)'
-              : presets.some((x) => x.name.toLowerCase() === saveName.trim().toLowerCase()) ? 'Replaces the preset of that name' : `Then written as @${saveName.trim()}`} />
-          <Button size="small" variant="contained" disabled={!saveOk} onClick={savePreset} sx={{ mt: 0.25 }}>Save</Button>
-          <Button size="small" onClick={() => setSaveName(null)} sx={{ mt: 0.25, color: 'var(--app-text-muted)' }}>Cancel</Button>
+            helperText={!saveOk ? t('Letters, digits, - _ . (no spaces)') : (presets.some((x) => x.name.toLowerCase() === saveName.trim().toLowerCase()) ? t('Replaces the preset of that name') : t('Then written as @{name}', { name: saveName.trim() }))} />
+          <Button size="small" variant="contained" disabled={!saveOk} onClick={savePreset} sx={{ mt: 0.25 }}>{t('Save')}</Button>
+          <Button size="small" onClick={() => setSaveName(null)} sx={{ mt: 0.25, color: 'var(--app-text-muted)' }}>{t('Cancel')}</Button>
         </Box>
       )}
       {help && (
@@ -437,6 +444,7 @@ const VoiceField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
 // names. The server: the preset's saved connection when the voice is a preset with
 // one, else the TTS server set in the app.
 const SpeechExtraField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string) => void; eff: (name: string) => string }> = ({ p, value, onChange, eff }) => {
+  useLang();
   const { settings } = useAppSettings();
   const prefix = p.name.replace(/extra$/i, '');
   const preset = presetNamed(settings.tts.voicePresets, eff(`${prefix}voice`));
@@ -454,8 +462,8 @@ const SpeechExtraField: React.FC<{ p: ModuleParam; value: string; onChange: (v: 
   }, [connection, where]);
   const current = found && found.where === where ? found : null;
   const extra = useMemo(() => parseExtra(value), [value]);
-  const note = !current ? 'Asking the TTS server what it takes…'
-    : current.error ? `The TTS server could not be asked (${where}) — options can still be written as text: ${current.error}`
+  const note = !current ? t('Asking the TTS server what it takes…')
+    : current.error ? t('The TTS server could not be asked ({where}) — options can still be written as text: {error}', { where, error: current.error })
       : undefined;
   return (
     <Box>
@@ -464,7 +472,7 @@ const SpeechExtraField: React.FC<{ p: ModuleParam; value: string; onChange: (v: 
         note={note} onChange={(next) => onChange(formatExtra(next))} />
       {preset?.extra && (
         <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.72rem', mt: 0.4 }}>
-          On top of the preset’s own: {formatExtra(preset.extra)}
+          {t('On top of the preset’s own: {extra}', { extra: formatExtra(preset.extra) })}
         </Typography>
       )}
     </Box>
@@ -510,7 +518,7 @@ const renderTypedControl = (p: ModuleParam, val: string, onChange: (v: string) =
       return (
         <FormControlLabel
           control={<Switch checked={val === 'true' || val === '1'} onChange={(e) => onChange(e.target.checked ? 'true' : 'false')} />}
-          label={<Typography sx={{ color: 'var(--app-text-secondary)', fontSize: '0.85rem' }}>{val === 'true' || val === '1' ? 'On' : 'Off'}</Typography>}
+          label={<Typography sx={{ color: 'var(--app-text-secondary)', fontSize: '0.85rem' }}>{val === 'true' || val === '1' ? t('On') : t('Off')}</Typography>}
         />
       );
     case 'number':
@@ -551,13 +559,14 @@ const renderTypedControl = (p: ModuleParam, val: string, onChange: (v: string) =
 };
 
 const ArrayField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string) => void; ctx: ItemCtx }> = ({ p, value, onChange, ctx }) => {
+  useLang();
   const items = parseArrayLiteral(value);
   const commit = (next: string[]) => onChange(serializeArray(next));
   const swap = (i: number, j: number) => { const n = items.slice(); [n[i], n[j]] = [n[j], n[i]]; commit(n); };
   return (
     <Stack spacing={0.75} sx={{ border: '1px solid var(--app-border-subtle)', borderRadius: 1, p: 1 }}>
       {items.length === 0 && (
-        <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.78rem', fontStyle: 'italic' }}>Empty list — add an item below.</Typography>
+        <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.78rem', fontStyle: 'italic' }}>{t('Empty list — add an item below.')}</Typography>
       )}
       {items.map((it, i) => (
         <Box key={i} sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
@@ -565,13 +574,13 @@ const ArrayField: React.FC<{ p: ModuleParam; value: string; onChange: (v: string
           <Box sx={{ flex: 1, minWidth: 0 }}>
             {renderTypedControl(p, it, (v) => { const n = items.slice(); n[i] = v; commit(n); }, ctx)}
           </Box>
-          <IconButton size="small" title="Move up" disabled={i === 0} onClick={() => swap(i, i - 1)} sx={{ color: 'var(--app-text-muted)' }}><ArrowUpwardIcon fontSize="inherit" /></IconButton>
-          <IconButton size="small" title="Move down" disabled={i === items.length - 1} onClick={() => swap(i, i + 1)} sx={{ color: 'var(--app-text-muted)' }}><ArrowDownwardIcon fontSize="inherit" /></IconButton>
-          <IconButton size="small" title="Remove" onClick={() => { const n = items.slice(); n.splice(i, 1); commit(n); }} sx={{ color: 'var(--app-danger)' }}><DeleteOutlineIcon fontSize="inherit" /></IconButton>
+          <IconButton size="small" title={t('Move up')} disabled={i === 0} onClick={() => swap(i, i - 1)} sx={{ color: 'var(--app-text-muted)' }}><ArrowUpwardIcon fontSize="inherit" /></IconButton>
+          <IconButton size="small" title={t('Move down')} disabled={i === items.length - 1} onClick={() => swap(i, i + 1)} sx={{ color: 'var(--app-text-muted)' }}><ArrowDownwardIcon fontSize="inherit" /></IconButton>
+          <IconButton size="small" title={t('Remove')} onClick={() => { const n = items.slice(); n.splice(i, 1); commit(n); }} sx={{ color: 'var(--app-danger)' }}><DeleteOutlineIcon fontSize="inherit" /></IconButton>
         </Box>
       ))}
       <Button size="small" startIcon={<AddIcon />} onClick={() => commit([...items, defaultItem(p)])} sx={{ alignSelf: 'flex-start', textTransform: 'none', color: 'var(--app-accent)' }}>
-        Add item
+        {t('Add item')}
       </Button>
     </Stack>
   );
@@ -591,6 +600,7 @@ export interface ModuleSettingsDialogProps {
 export const ModuleSettingsDialog: React.FC<ModuleSettingsDialogProps> = ({
   open, moduleName, params, initialValues, imageEntries, resolveThumb, onClose, onSave,
 }) => {
+  useLang();
   const { settings } = useAppSettings();
   // Seed each control from the current directive value, falling back to default.
   const seed = useMemo(() => {
@@ -669,11 +679,11 @@ export const ModuleSettingsDialog: React.FC<ModuleSettingsDialogProps> = ({
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth
       slotProps={{ paper: { sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text-secondary)', backgroundImage: 'none' } } }}>
       <DialogTitle sx={{ fontSize: '1rem' }}>
-        <Box component="span" sx={{ color: 'var(--app-accent)' }}>⚙</Box> {moduleName} — settings
+        <Box component="span" sx={{ color: 'var(--app-accent)' }}>⚙</Box> {t('{moduleName} — settings', { moduleName })}
       </DialogTitle>
       <DialogContent dividers sx={{ borderColor: 'var(--app-border-subtle)' }}>
         {params.length === 0 ? (
-          <Typography sx={{ color: 'var(--app-text-disabled)' }}>This module has no editable parameters.</Typography>
+          <Typography sx={{ color: 'var(--app-text-disabled)' }}>{t('This module has no editable parameters.')}</Typography>
         ) : (
           <Stack spacing={2} sx={{ pt: 0.5 }}>
             {params.filter(isVisible).map((p) => {
@@ -684,17 +694,17 @@ export const ModuleSettingsDialog: React.FC<ModuleSettingsDialogProps> = ({
                 <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.4, minHeight: 24 }}>
                   <Typography sx={{ color: 'var(--app-text-secondary)', fontSize: '0.82rem', fontWeight: 600 }}>
                     {labelOf(p)}
-                    {p.required && <Box component="span" title="Required" sx={{ color: 'var(--app-danger)', ml: 0.4 }}>*</Box>}
+                    {p.required && <Box component="span" title={t('Required')} sx={{ color: 'var(--app-danger)', ml: 0.4 }}>*</Box>}
                     <Box component="span" sx={{ color: 'var(--app-text-disabled)', fontWeight: 400, ml: 0.6, fontSize: '0.72rem' }}>{p.name}</Box>
                   </Typography>
                   <Box sx={{ flex: 1 }} />
                   {p.required ? (
-                    <Box component="span" sx={{ color: 'var(--app-danger)', fontSize: '0.66rem', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>required</Box>
+                    <Box component="span" sx={{ color: 'var(--app-danger)', fontSize: '0.66rem', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{t('required')}</Box>
                   ) : (
                     <FormControlLabel
                       sx={{ m: 0 }}
                       control={<Checkbox size="small" checked={!specified[p.name]} onChange={(e) => setSpec(p.name, !e.target.checked)} sx={{ p: 0.25, color: 'var(--app-text-muted)' }} />}
-                      label={<Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.7rem' }}>Unset</Typography>}
+                      label={<Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.7rem' }}>{t('Unset')}</Typography>}
                     />
                   )}
                 </Box>
@@ -702,11 +712,13 @@ export const ModuleSettingsDialog: React.FC<ModuleSettingsDialogProps> = ({
                   renderControl(p)
                 ) : (
                   <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.78rem', fontStyle: 'italic' }}>
-                    Not set — module uses its default{p.default !== undefined && p.default !== '' ? ` (${p.default})` : ''}.
+                    {p.default !== undefined && p.default !== ''
+                      ? t('Not set — module uses its default ({value}).', { value: p.default })
+                      : t('Not set — module uses its default.')}
                   </Typography>
                 )}
                 {missingReq && (
-                  <Typography sx={{ color: 'var(--app-danger)', fontSize: '0.72rem', mt: 0.4 }}>This argument is required.</Typography>
+                  <Typography sx={{ color: 'var(--app-danger)', fontSize: '0.72rem', mt: 0.4 }}>{t('This argument is required.')}</Typography>
                 )}
                 {p.description && (
                   <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.72rem', mt: 0.4 }}>{p.description}</Typography>
@@ -718,8 +730,8 @@ export const ModuleSettingsDialog: React.FC<ModuleSettingsDialogProps> = ({
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)' }}>Cancel</Button>
-        <Button onClick={handleSave} variant="contained">Apply</Button>
+        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)' }}>{t('Cancel')}</Button>
+        <Button onClick={handleSave} variant="contained">{t('Apply')}</Button>
       </DialogActions>
     </Dialog>
   );

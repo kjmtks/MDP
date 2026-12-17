@@ -18,6 +18,7 @@ import {
 import { openVideoFile, writeVideoText, type VideoFile } from './videoFiles';
 import { openWebShow, type WebShow } from './webShow';
 import type { NarrationMeasure } from '../rehearsal/rehearsalStore';
+import { t } from '../../i18n';
 
 interface Bridge {
   openShowExport: (r: { jobId: string; width: number; height: number }) => Promise<boolean>;
@@ -57,7 +58,7 @@ interface ShowHost {
 // the capture size — sharp at any resolution).
 function desktopHost(jobId: string, slideSize: { width: number; height: number }): ShowHost {
   const api = bridge();
-  if (!api?.openShowExport || !api.showExportSource || !api.closeShowExport) throw new Error('Video export needs the desktop app.');
+  if (!api?.openShowExport || !api.showExportSource || !api.closeShowExport) throw new Error(t('Video export needs the desktop app.'));
   return {
     open: async () => { await api.openShowExport!({ jobId, width: slideSize.width, height: slideSize.height }); },
     capture: async (width, height) => {
@@ -78,7 +79,7 @@ function desktopHost(jobId: string, slideSize: { width: number; height: number }
 function webHost(jobId: string, job: VideoJobInput, cancel: () => void): ShowHost {
   const stream = job.tabStream;
   if (!stream || !stream.getVideoTracks().some((t) => t.readyState === 'live')) {
-    throw new Error('This tab is not shared any more — export again and allow sharing this tab.');
+    throw new Error(t('This tab is not shared any more — export again and allow sharing this tab.'));
   }
   let show: WebShow | null = null;
   return {
@@ -86,10 +87,10 @@ function webHost(jobId: string, job: VideoJobInput, cancel: () => void): ShowHos
     capture: async () => {
       const video = stream.getVideoTracks()[0];
       if (!stream.getAudioTracks().length) {
-        throw new Error('The recording has no sound — export again and keep “Also share tab audio” on.');
+        throw new Error(t('The recording has no sound — export again and keep “Also share tab audio” on.'));
       }
       try { await show!.cropTo(video); } catch {
-        throw new Error('Only THIS tab can be recorded — export again and share this tab.');
+        throw new Error(t('Only THIS tab can be recorded — export again and share this tab.'));
       }
       return stream;
     },
@@ -106,7 +107,7 @@ export async function recordShow(
   job: VideoJobInput, onProgress: (p: VideoProgress) => void, signal: AbortSignal, cancel: () => void = () => {},
 ): Promise<VideoResult> {
   if (!synthesizesAudio(job.tts.engine)) {
-    throw new Error('Web Speech gives no audio data — choose VOICEVOX or a TTS server to make a narrated video.');
+    throw new Error(t('Web Speech gives no audio data — choose VOICEVOX or a TTS server to make a narrated video.'));
   }
   const slides: AutoPlaySlide[] = job.slides
     .map((s, deckIndex) => ({ s, deckIndex }))
@@ -116,7 +117,7 @@ export async function recordShow(
       stepCount: s.stepCount || 0, pageNumber: s.pageNumber, transition: s.motion,
       deckIndex, plannedSec: s.plannedSec,
     }));
-  if (!slides.length) throw new Error('The deck has no slide to show.');
+  if (!slides.length) throw new Error(t('The deck has no slide to show.'));
   const jobId = `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const host = isElectron() ? desktopHost(jobId, job.slideSize) : webHost(jobId, job, cancel);
   const progress = (p: VideoProgress) => { onProgress(p); host.status(p); };
@@ -190,12 +191,10 @@ export async function recordShow(
     tracks = stream.getTracks();
     const video = stream.getVideoTracks()[0];
     const sound = stream.getAudioTracks()[0];
-    if (!video || !sound) throw new Error('The show could not be recorded.');
+    if (!video || !sound) throw new Error(t('The show could not be recorded.'));
     // The window closing (or its page crashing — or, on the web, the sharing being
     // stopped) ends the tracks.
-    video.addEventListener('ended', () => fail(new Error(host.scaled
-      ? 'The sharing of this tab was stopped before the show ended.'
-      : 'The export window closed before the show ended.')));
+    video.addEventListener('ended', () => fail(new Error(host.scaled ? t('The sharing of this tab was stopped before the show ended.') : t('The export window closed before the show ended.'))));
     const audioCfg = { numberOfChannels: sound.getSettings().channelCount || 2, sampleRate: sound.getSettings().sampleRate || 48000 };
     const mp4 = await canEncodeVideo('avc', { width, height, frameRate: 30 }) && await canEncodeAudio('aac', audioCfg);
 

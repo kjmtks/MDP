@@ -1,5 +1,6 @@
 import { apiClient } from '../../api/apiClient';
 import { contentPath, parseContent, type MdpContent } from './mdpContent';
+import { t } from '../../i18n';
 
 /** Change some fields of `<configDir>/content.json` and keep the rest: the file is
  *  read as it is on disk NOW, `edit` changes only its own fields, and it is written
@@ -15,7 +16,7 @@ export async function patchContentFile(configDir: string, edit: (c: MdpContent) 
     c = parseContent(await apiClient.readFileText(path));
   } catch (e) {
     const [st] = await apiClient.statFiles([path]).catch(() => [{ path, exists: true }]);
-    if (st?.exists) throw new Error(`${path} could not be read — not written over (${(e as Error)?.message || e})`);
+    if (st?.exists) throw new Error(t('{path} could not be read — not written over ({error})', { path, error: (e as Error)?.message || e }));
     c = {};
   }
   edit(c);

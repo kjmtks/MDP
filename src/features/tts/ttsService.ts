@@ -18,6 +18,7 @@ import {
   speechRequestBody, type SpeechServerDescription,
 } from './speechOptions';
 import { onSpeechProfilesChanged, speechProfiles } from './speechProfiles';
+import { N_, t } from '../../i18n';
 
 export type TtsEngine = 'webspeech' | 'voicevox' | 'openai';
 
@@ -89,9 +90,11 @@ export const DEFAULT_TTS: TtsConfig = {
  *  and a failure can fall back to Web Speech. */
 export const synthesizesAudio = (engine: TtsEngine): boolean => engine === 'voicevox' || engine === 'openai';
 
-/** Display name of an engine, for status lines and error messages. */
-export const engineLabel = (engine: TtsEngine): string =>
-  engine === 'voicevox' ? 'VOICEVOX' : engine === 'openai' ? 'TTS server (OpenAI-compatible)' : 'Web Speech';
+const SERVER_LABEL = N_('TTS server (OpenAI-compatible)');
+/** Display name of an engine, for status lines and error messages — in the
+ *  person's language; `screen` false = English (the module TTS API's messages). */
+export const engineLabel = (engine: TtsEngine, screen = true): string =>
+  engine === 'voicevox' ? 'VOICEVOX' : engine === 'openai' ? (screen ? t(SERVER_LABEL) : SERVER_LABEL) : 'Web Speech';
 
 /** An engine as a deck or a module script names it: 'server' / 'tts' / 'irodori' /
  *  'openai' all mean the TTS server. '' / 'auto' / anything else → null (the
@@ -254,7 +257,7 @@ export interface VoicevoxStyle { id: number; label: string }
 export async function listVoicevoxSpeakers(url: string): Promise<VoicevoxStyle[]> {
   const base = (url || DEFAULT_TTS.voicevoxUrl).replace(/\/+$/, '');
   const res = await fetch(`${base}/speakers`);
-  if (!res.ok) throw new Error(`VOICEVOX /speakers returned ${res.status}`);
+  if (!res.ok) throw new Error(t('VOICEVOX /speakers returned {status}', { status: res.status }));
   const data = await res.json() as Array<{ name: string; styles: Array<{ name: string; id: number }> }>;
   const out: VoicevoxStyle[] = [];
   for (const sp of data) for (const st of sp.styles || []) out.push({ id: st.id, label: `${sp.name} / ${st.name}` });
@@ -292,7 +295,7 @@ async function voicevoxWav(text: string, cfg: TtsConfig, signal?: AbortSignal): 
   const base = (cfg.voicevoxUrl || DEFAULT_TTS.voicevoxUrl).replace(/\/+$/, '');
   const speaker = cfg.voicevoxSpeaker || 0;
   const q = await fetch(`${base}/audio_query?speaker=${speaker}&text=${encodeURIComponent(text)}`, { method: 'POST', signal });
-  if (!q.ok) throw new Error(`VOICEVOX /audio_query returned ${q.status}`);
+  if (!q.ok) throw new Error(t('VOICEVOX /audio_query returned {status}', { status: q.status }));
   const query = await q.json();
   query.speedScale = Math.max(0.5, Math.min(2, cfg.rate || 1));
   applyVoicevoxShape(query, cfg.voicevoxShape);
@@ -300,7 +303,7 @@ async function voicevoxWav(text: string, cfg: TtsConfig, signal?: AbortSignal): 
   const s = await fetch(`${base}/synthesis?speaker=${speaker}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query), signal,
   });
-  if (!s.ok) throw new Error(`VOICEVOX /synthesis returned ${s.status}`);
+  if (!s.ok) throw new Error(t('VOICEVOX /synthesis returned {status}', { status: s.status }));
   return s.blob();
 }
 
@@ -311,7 +314,7 @@ async function voicevoxWav(text: string, cfg: TtsConfig, signal?: AbortSignal): 
 export async function synthesizeAudio(text: string, cfg: TtsConfig, signal?: AbortSignal): Promise<Uint8Array> {
   if (cfg.engine === 'openai') return (await serverSpeech(text, cfg, signal)).bytes;
   if (cfg.engine === 'voicevox') return new Uint8Array(await (await voicevoxWav(text, cfg, signal)).arrayBuffer());
-  throw new Error('Web Speech gives no audio data — choose VOICEVOX or a TTS server to make a narrated video.');
+  throw new Error(t('Web Speech gives no audio data — choose VOICEVOX or a TTS server to make a narrated video.'));
 }
 
 // ---- OpenAI-compatible TTS servers ---------------------------------------------
@@ -353,7 +356,7 @@ export interface SshBastionProblem {
 export class SshBastionError extends Error {
   readonly problem: SshBastionProblem;
   constructor(problem: SshBastionProblem) {
-    super(`SSH bastion: ${problem.message}`);
+    super(t('SSH bastion: {message}', { message: problem.message }));
     this.name = 'SshBastionError';
     this.problem = problem;
   }
@@ -476,7 +479,7 @@ export const sshBastionSupported = (): boolean => typeof sshApi()?.ttsSshInfo ==
 
 async function sshCall(name: keyof SshApi, req: unknown): Promise<SshBastionInfo> {
   const fn = sshApi()?.[name];
-  if (!fn) throw new SshBastionError({ code: 'unavailable', message: 'The SSH bastion works only in the desktop app.' });
+  if (!fn) throw new SshBastionError({ code: 'unavailable', message: t('The SSH bastion works only in the desktop app.') });
   const r = await fn(req);
   if (!r.ok) throw new SshBastionError(r.problem);
   return r.info;
@@ -499,7 +502,7 @@ export const forgetSshBastionHostKey = (ssh: SshBastion): Promise<SshBastionInfo
 const API_KEY = /^[\x21-\x7E]+$/;
 function apiKeyOf(server: SpeechServer): string {
   const key = (server.apiKey || '').trim();
-  if (key && !API_KEY.test(key)) throw new Error('TTS server: the API key may only contain printable ASCII characters (no spaces).');
+  if (key && !API_KEY.test(key)) throw new Error(t('TTS server: the API key may only contain printable ASCII characters (no spaces).'));
   return key;
 }
 
@@ -520,7 +523,7 @@ async function speechHttp(
   const electron = (window as unknown as { electronAPI?: ElectronTts }).electronAPI;
   const relay = electron?.ttsHttp;
   const ssh = server.ssh?.enabled ? server.ssh : undefined;
-  if (ssh && !relay) throw new SshBastionError({ code: 'unavailable', message: 'The SSH bastion works only in the desktop app.' });
+  if (ssh && !relay) throw new SshBastionError({ code: 'unavailable', message: t('The SSH bastion works only in the desktop app.') });
   // The relay can only be interrupted by id (an AbortSignal cannot cross IPC).
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const onAbort = () => { void electron?.ttsHttpAbort?.(id); };
@@ -559,9 +562,9 @@ async function speechHttp(
     ttsLog('TTS server request failed', url, String(e));
     if (ssh) {
       const why = String((e as Error)?.message || e).replace(/^[\s\S]*Error: /, '').replace(/^ttsHttp: /, '');
-      throw new Error(`TTS server not reachable at ${base} through the SSH bastion ${ssh.host}: ${why}`);
+      throw new Error(t('TTS server not reachable at {base} through the SSH bastion {host}: {why}', { base, host: ssh.host, why }));
     }
-    throw new Error(`TTS server not reachable at ${base} — is it running?`);
+    throw new Error(t('TTS server not reachable at {base} — is it running?', { base }));
   } finally {
     signal?.removeEventListener('abort', onAbort);
   }
@@ -573,15 +576,19 @@ async function speechHttp(
 // ({"detail":"…"} or a list of validation problems).
 function speechError(r: HttpResult): string {
   // 401 = the server wants a key and ours is missing or different.
-  const hint = r.status === 401 ? ' — set the server’s API key in the TTS settings.' : '';
+  const needsKey = r.status === 401;
   const text = new TextDecoder().decode(r.body);
   try {
     const j = JSON.parse(text);
     const detail = j?.detail;
     const m = j?.error?.message || (typeof detail === 'string' ? detail : Array.isArray(detail) ? detail[0]?.msg : '');
-    if (m) return `TTS server: ${m}${hint}`;
+    if (m) {
+      return needsKey ? t('TTS server: {message} — set the server’s API key in the TTS settings.', { message: m })
+        : t('TTS server: {message}', { message: m });
+    }
   } catch { /* not JSON */ }
-  return `The TTS server returned HTTP ${r.status}${hint}`;
+  return needsKey ? t('The TTS server returned HTTP {status} — set the server’s API key in the TTS settings.', { status: r.status })
+    : t('The TTS server returned HTTP {status}', { status: r.status });
 }
 const refused = (r: HttpResult): boolean => r.status === 401 || r.status === 403;
 
@@ -814,19 +821,19 @@ function joinWavs(parts: Uint8Array[]): Uint8Array {
   const ascii = (b: Uint8Array, i: number) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
   for (const b of parts) {
     const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-    if (b.length < 12 || ascii(b, 0) !== 'RIFF' || ascii(b, 8) !== 'WAVE') throw new Error('Irodori-TTS sent audio that is not a WAV file.');
+    if (b.length < 12 || ascii(b, 0) !== 'RIFF' || ascii(b, 8) !== 'WAVE') throw new Error(t('Irodori-TTS sent audio that is not a WAV file.'));
     for (let i = 12; i + 8 <= b.length;) {
       const id = ascii(b, i);
       const size = Math.min(v.getUint32(i + 4, true), b.length - i - 8);
       const chunk = b.subarray(i + 8, i + 8 + size);
       if (id === 'fmt ') {
         if (!fmt) fmt = chunk;
-        else if (fmt.length !== chunk.length || fmt.some((x, k) => x !== chunk[k])) throw new Error('Irodori-TTS sent chunks in different audio formats.');
+        else if (fmt.length !== chunk.length || fmt.some((x, k) => x !== chunk[k])) throw new Error(t('Irodori-TTS sent chunks in different audio formats.'));
       } else if (id === 'data') datas.push(chunk);
       i += 8 + size + (size & 1);
     }
   }
-  if (!fmt) throw new Error('Irodori-TTS sent a WAV without a format chunk.');
+  if (!fmt) throw new Error(t('Irodori-TTS sent a WAV without a format chunk.'));
   const dataLen = datas.reduce((n, d) => n + d.length, 0);
   const out = new Uint8Array(20 + fmt.length + 8 + dataLen);
   const w = new DataView(out.buffer);
@@ -863,12 +870,13 @@ async function irodoriStreamedSpeech(server: SpeechServer, json: Record<string, 
       for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
       parts.push(bytes);
     } else if (event === 'error') {
-      throw new Error(`Irodori-TTS: ${payload?.error?.message || 'synthesis failed'}`);
+      const why = payload?.error?.message;
+      throw new Error(why ? t('Irodori-TTS: {error}', { error: why }) : t('Irodori-TTS: synthesis failed'));
     } else if (event === 'done') {
       done = true;
     }
   }
-  if (!done || !parts.length) throw new Error('Irodori-TTS: the audio stream ended before the synthesis finished.');
+  if (!done || !parts.length) throw new Error(t('Irodori-TTS: the audio stream ended before the synthesis finished.'));
   return joinWavs(parts);
 }
 
@@ -902,7 +910,7 @@ async function serverSpeech(text: string, cfg: TtsConfig, signal?: AbortSignal):
   if ((r.status === 400 || r.status === 422) && /format/i.test(new TextDecoder().decode(r.body))) r = await ask('mp3');
   if (r.status !== 200) throw new Error(speechError(r));
   const type = r.contentType.split(';')[0].trim().toLowerCase();
-  if (!r.body.length || /json|^text\//.test(type)) throw new Error('The TTS server sent no audio.');
+  if (!r.body.length || /json|^text\//.test(type)) throw new Error(t('The TTS server sent no audio.'));
   return { bytes: r.body, type: type.startsWith('audio/') ? type : 'audio/wav' };
 }
 
@@ -942,7 +950,7 @@ export async function designIrodoriVoice(cfg: TtsConfig, signal?: AbortSignal): 
  *  can ask before overwriting. On a shared server every key holder sees — and
  *  can replace — the same set of voices. */
 export async function saveIrodoriVoice(server: SpeechServer, voiceId: string, wav: Uint8Array, replace = false): Promise<'saved' | 'exists'> {
-  if (!IRODORI_VOICE_ID.test(voiceId)) throw new Error('A voice name may only contain letters, digits, - and _.');
+  if (!IRODORI_VOICE_ID.test(voiceId)) throw new Error(t('A voice name may only contain letters, digits, - and _.'));
   const upload: VoiceUpload = { filename: `${voiceId}.wav`, data: wav };
   const r = replace
     ? await speechHttp(server, `/v1/audio/voices/${voiceId}`, { upload, method: 'PUT' })
@@ -955,7 +963,7 @@ export async function saveIrodoriVoice(server: SpeechServer, voiceId: string, wa
 /** Remove voice `voiceId` (its file in the server's voices/). A voices.json alias
  *  is not a file and cannot be removed this way (the server answers 404). */
 export async function deleteIrodoriVoice(server: SpeechServer, voiceId: string): Promise<void> {
-  if (!IRODORI_VOICE_ID.test(voiceId)) throw new Error('A voice name may only contain letters, digits, - and _.');
+  if (!IRODORI_VOICE_ID.test(voiceId)) throw new Error(t('A voice name may only contain letters, digits, - and _.'));
   const r = await speechHttp(server, `/v1/audio/voices/${voiceId}`, { method: 'DELETE' });
   if (r.status !== 200) throw new Error(speechError(r));
 }

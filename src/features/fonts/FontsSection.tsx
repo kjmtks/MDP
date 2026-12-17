@@ -10,6 +10,7 @@ import type { FontCategory, FontInspection, FontRequirement, FontSource, MdpFont
 import { mergeRequirements, removeRequirement, requirementStatuses, requirementsPath, sourceLabel, toEntry, upsertRequirement } from './fontRequirements';
 import { isFontInstalledLocally } from './fontRuntime';
 import { installRequiredFonts } from './useFontRequirementNotice';
+import { N_, t, tRich, useLang } from '../../i18n';
 
 // "Fonts (this folder)" in the Configure (.mdp) dialog: the workspace fonts decks
 // beneath this folder render with, the folder's default fonts, adding / removing
@@ -31,9 +32,9 @@ const MAX_FONT_BYTES = 50 * 1024 * 1024;
 const CATEGORIES: FontCategory[] = ['sans-serif', 'serif', 'monospace', 'other'];
 const FREE = new Set(['OFL-1.1', 'Apache-2.0', 'UFL-1.0']);
 const ROLES: { key: keyof MdpFontDefaults; label: string }[] = [
-  { key: 'body', label: 'Body text' },
-  { key: 'heading', label: 'Headings' },
-  { key: 'mono', label: 'Code' },
+  { key: 'body', label: N_('Body text') },
+  { key: 'heading', label: N_('Headings') },
+  { key: 'mono', label: N_('Code') },
 ];
 
 const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -116,13 +117,15 @@ function draftSource(d: Draft): FontSource | undefined {
   return undefined;
 }
 
+// `text` is shown through t().
 const STATE_LABEL: Record<string, { text: string; color: string }> = {
-  packaged: { text: 'stored in .mdp', color: 'var(--app-success, #66bb6a)' },
-  local: { text: 'installed on this computer only', color: 'var(--app-warning, #ffa726)' },
-  missing: { text: 'missing here', color: 'var(--app-danger, #ef5350)' },
+  packaged: { text: N_('stored in .mdp'), color: 'var(--app-success, #66bb6a)' },
+  local: { text: N_('installed on this computer only'), color: 'var(--app-warning, #ffa726)' },
+  missing: { text: N_('missing here'), color: 'var(--app-danger, #ef5350)' },
 };
 
 export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, value, onChange }) => {
+  useLang();
   const [fonts, setFonts] = useState<WorkspaceFont[]>([]);
   const [reqFiles, setReqFiles] = useState<RequirementsFile[]>([]);
   const [inherited, setInherited] = useState<MdpFontDefaults>({});
@@ -179,7 +182,7 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
     try { text = await apiClient.readFileText(path); } catch { /* no file yet */ }
     let next: string;
     try { next = edit(text); }
-    catch (e) { throw new Error(`${path} is not valid JSON — fix it in the editor first (${e instanceof Error ? e.message : e}).`); }
+    catch (e) { throw new Error(t('{path} is not valid JSON — fix it in the editor first ({error}).', { path, error: e instanceof Error ? e.message : e })); }
     await apiClient.saveFile(path, next);
   };
 
@@ -188,7 +191,7 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
     const family = draft.family.trim();
     if (!family) return;
     const source = draftSource(draft);
-    if (draft.kind && !source) { reportError('Give the download address for this source (or choose "declare only").'); return; }
+    if (draft.kind && !source) { reportError(t('Give the download address for this source (or choose "declare only").')); return; }
     const req: FontRequirement = {
       family,
       ...(draft.category ? { category: draft.category } : {}),
@@ -207,20 +210,20 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
       else changed();
       await reload();
     } catch (err) {
-      reportError(err instanceof Error ? err.message : 'Could not save the declaration — this .mdp may be read-only.', { detail: err });
+      reportError(err instanceof Error ? err.message : t('Could not save the declaration — this .mdp may be read-only.'), { detail: err });
     } finally { setBusy(''); }
   };
 
   const undeclare = async (r: FontRequirement) => {
     if (busy) return;
-    if (!window.confirm(`Remove the declaration of "${r.family}" from ${requirementsPath(configDir)}? (An installed package stays.)`)) return;
+    if (!window.confirm(t('Remove the declaration of "{family}" from {file}? (An installed package stays.)', { family: r.family, file: requirementsPath(configDir) }))) return;
     setBusy('declare');
     try {
       await editRequirements((text) => removeRequirement(text, r.family));
       await reload();
       changed();
     } catch (err) {
-      reportError(err instanceof Error ? err.message : 'Could not update the declarations.', { detail: err });
+      reportError(err instanceof Error ? err.message : t('Could not update the declarations.'), { detail: err });
     } finally { setBusy(''); }
   };
 
@@ -239,15 +242,15 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
     try {
       const { downloaded, failed } = await syncOfficialCatalog(ownerDir ? `${ownerDir}/` : '', ['fonts']);
       if (downloaded === 0) {
-        reportError(failed
-          ? 'The official fonts could not be downloaded — try again later.'
-          : 'The official catalog does not offer fonts yet — update MDP, or add font files yourself.');
+        reportError(failed ? t('The official fonts could not be downloaded — try again later.') : t('The official catalog does not offer fonts yet — update MDP, or add font files yourself.'));
       } else {
-        notify(`Official fonts downloaded into ${configDir}${failed ? ` (${failed} file(s) failed)` : ''}.`);
+        notify(failed
+          ? t('Official fonts downloaded into {configDir} ({failed} file(s) failed).', { configDir, failed })
+          : t('Official fonts downloaded into {configDir}.', { configDir }));
       }
       await reload();
     } catch {
-      reportError('Download failed — check your internet connection.');
+      reportError(t('Download failed — check your internet connection.'));
     } finally { setBusy(''); }
   };
 
@@ -257,12 +260,12 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > MAX_FONT_BYTES) { reportError(`"${file.name}" is larger than 50 MB.`); return; }
+    if (file.size > MAX_FONT_BYTES) { reportError(t('"{name}" is larger than 50 MB.', { name: file.name })); return; }
     setBusy('add');
     try {
       const base64 = arrayBufferToBase64(await file.arrayBuffer());
       const info = await apiClient.inspectFont(base64);
-      if (!info || info.error) { reportError(`"${file.name}" is not a font file I can read.`, { detail: info?.error }); return; }
+      if (!info || info.error) { reportError(t('"{name}" is not a font file I can read.', { name: file.name }), { detail: info?.error }); return; }
       const existing = fonts.find((f) => f.family.toLowerCase() === info.family.toLowerCase());
       setPending({
         fileName: file.name, base64, size: file.size, info,
@@ -271,7 +274,7 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
         confirmed: FREE.has(info.licenseKind),
       });
     } catch (err) {
-      reportError('Could not read the font file.', { detail: err });
+      reportError(t('Could not read the font file.'), { detail: err });
     } finally { setBusy(''); }
   };
 
@@ -316,18 +319,18 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
         await apiClient.saveFile(`${dir}/LICENSE.txt`, `${text}\n`);
       }
       await apiClient.saveFile(`${dir}/font.json`, `${JSON.stringify(meta, null, 2)}\n`);
-      notify(`Added ${family} to ${configDir}.`);
+      notify(t('Added {family} to {configDir}.', { family, configDir }));
       setPending(null);
       await reload();
       changed();
     } catch (err) {
-      reportError('Could not add the font — this .mdp may be read-only.', { detail: err });
+      reportError(t('Could not add the font — this .mdp may be read-only.'), { detail: err });
     } finally { setBusy(''); }
   };
 
   const remove = async (f: WorkspaceFont) => {
     if (busy) return;
-    if (!window.confirm(`Remove the font "${f.family}" (${f.dir})? Decks beneath this folder will fall back to other fonts.`)) return;
+    if (!window.confirm(t('Remove the font "{family}" ({dir})? Decks beneath this folder will fall back to other fonts.', { family: f.family, dir: f.dir }))) return;
     setBusy('remove');
     try {
       await apiClient.deleteFiles([f.dir]);
@@ -338,7 +341,7 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
       await reload();
       changed();
     } catch (err) {
-      reportError('Could not remove the font — this .mdp may be read-only.', { detail: err });
+      reportError(t('Could not remove the font — this .mdp may be read-only.'), { detail: err });
     } finally { setBusy(''); }
   };
 
@@ -355,20 +358,17 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
   };
 
   const embeddingNote = (info: FontInspection) => ({
-    installable: 'The font allows embedding.',
-    editable: 'The font allows editable embedding.',
-    'preview-print': 'The font allows only preview & print embedding — check its licence before sharing decks.',
-    restricted: 'The font FORBIDS embedding (Restricted License). It cannot be added.',
+    installable: t('The font allows embedding.'),
+    editable: t('The font allows editable embedding.'),
+    'preview-print': t('The font allows only preview & print embedding — check its licence before sharing decks.'),
+    restricted: t('The font FORBIDS embedding (Restricted License). It cannot be added.'),
   }[info.embedding]);
 
   return (
     <>
-      <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>Fonts (this folder)</Typography>
+      <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>{t('Fonts (this folder)')}</Typography>
       <Typography sx={{ ...hintSx, mb: 1 }}>
-        Fonts stored in a <code>.mdp</code> render the SAME on every machine, offline — no dependence on what the viewer&apos;s OS
-        has installed. Decks beneath this folder use the fonts of this <code>.mdp</code> and its parents (a nearer one wins on a
-        family name). The official themes prefer Noto Sans JP / Noto Serif JP / JetBrains Mono when present. Only add fonts
-        whose licence lets you share them (e.g. SIL Open Font License) — never copy fonts that came with your OS.
+        {tRich('Fonts stored in a <0>.mdp</0> render the SAME on every machine, offline — no dependence on what the viewer\'s OS has installed. Decks beneath this folder use the fonts of this <1>.mdp</1> and its parents (a nearer one wins on a family name). The official themes prefer Noto Sans JP / Noto Serif JP / JetBrains Mono when present. Only add fonts whose licence lets you share them (e.g. SIL Open Font License) — never copy fonts that came with your OS.', { 0: <code />, 1: <code /> })}
       </Typography>
 
       <Box sx={{ border: '1px solid var(--app-border)', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'var(--app-bg-elevated)' }}>
@@ -376,32 +376,29 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}><CircularProgress size={18} sx={{ color: 'var(--app-accent)' }} /></Box>
         ) : fonts.length === 0 ? (
           <Typography sx={{ px: 1.5, py: 1.25, color: 'var(--app-text-disabled)', fontSize: '0.8rem' }}>
-            No fonts in this folder&apos;s cascade — text uses the fonts of whichever computer shows the deck.
+            {t('No fonts in this folder\'s cascade — text uses the fonts of whichever computer shows the deck.')}
           </Typography>
         ) : fonts.map((f) => (
           <Box key={`${f.configDir}/${f.id}`} sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 0.75, borderBottom: '1px solid var(--app-border-subtle)' }}>
             <span style={{ fontWeight: 600, color: 'var(--app-text-strong)', minWidth: 130, fontFamily: `"${f.family.replace(/"/g, '')}", sans-serif` }}>{f.family}</span>
             <span style={{ fontSize: '0.72rem', color: 'var(--app-text-disabled)', minWidth: 70 }}>{f.category}</span>
             <span style={{ fontSize: '0.72rem', color: 'var(--app-text-muted)', minWidth: 56 }}>{fmtSize(f.size)}</span>
-            <span style={{ fontSize: '0.72rem', color: 'var(--app-text-muted)', minWidth: 56 }}>{f.license || (f.inferred ? 'no font.json' : '')}</span>
+            <span style={{ fontSize: '0.72rem', color: 'var(--app-text-muted)', minWidth: 56 }}>{f.license || (f.inferred ? t('no font.json') : '')}</span>
             <span style={{ flex: 1, fontSize: '0.72rem', color: 'var(--app-text-disabled)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {f.configDir === configDir ? 'this folder' : `from ${f.configDir}`}
+              {f.configDir === configDir ? t('this folder') : t('from {configDir}', { configDir: f.configDir })}
               {f.problems?.length ? ` — ${f.problems.join('; ')}` : ''}
             </span>
             {f.configDir === configDir && (
               <Button size="small" onClick={() => remove(f)} disabled={!!busy}
-                sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-text-muted)' }}>Remove</Button>
+                sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-text-muted)' }}>{t('Remove')}</Button>
             )}
           </Box>
         ))}
       </Box>
 
-      <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 1.75, mb: 0.25 }}>Required fonts</Typography>
+      <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 1.75, mb: 0.25 }}>{t('Required fonts')}</Typography>
       <Typography sx={{ ...hintSx, mb: 0.75 }}>
-        Fonts the decks beneath this folder need, declared in <code>fonts/requirements.json</code>. A font with a download
-        source (Google Fonts, a font file, a ZIP archive) is installed into the <code>.mdp</code> with one click — on this and
-        every other computer. A font without one is not shared at all, but whoever opens the decks is told it is missing and
-        where to get it.
+        {tRich('Fonts the decks beneath this folder need, declared in <0>fonts/requirements.json</0>. A font with a download source (Google Fonts, a font file, a ZIP archive) is installed into the <1>.mdp</1> with one click — on this and every other computer. A font without one is not shared at all, but whoever opens the decks is told it is missing and where to get it.', { 0: <code />, 1: <code /> })}
       </Typography>
       {merged.errors.map((e) => (
         <Typography key={e.path} sx={{ ...hintSx, color: 'var(--app-danger, #e57373)', mb: 0.5 }}>{e.path}: {e.error}</Typography>
@@ -415,28 +412,28 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
               <Box key={`${r.configDir}/${r.family}`} sx={{ px: 1.5, py: 0.75, borderBottom: '1px solid var(--app-border-subtle)' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
                   <span style={{ fontWeight: 600, color: 'var(--app-text-strong)', minWidth: 130 }}>{r.family}</span>
-                  <span style={{ fontSize: '0.72rem', color: st.color, minWidth: 90 }}>● {st.text}</span>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--app-text-muted)', minWidth: 80 }}>{sourceLabel(r.source) || 'declared only'}</span>
+                  <span style={{ fontSize: '0.72rem', color: st.color, minWidth: 90 }}>● {t(st.text)}</span>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--app-text-muted)', minWidth: 80 }}>{sourceLabel(r.source) || t('declared only')}</span>
                   <span style={{ flex: 1, fontSize: '0.72rem', color: 'var(--app-text-disabled)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {mine ? 'this folder' : `from ${r.configDir}`}{r.license ? ` — ${r.license}` : ''}
+                    {mine ? t('this folder') : t('from {configDir}', { configDir: r.configDir })}{r.license ? ` — ${r.license}` : ''}
                   </span>
                   {r.source && r.state !== 'packaged' && (
                     <Button size="small" onClick={() => install(r)} disabled={!!busy}
                       startIcon={busy === 'install' ? <CircularProgress size={12} sx={{ color: 'var(--app-accent)' }} /> : <CloudDownloadIcon sx={{ fontSize: 16 }} />}
-                      sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-accent)' }}>Download</Button>
+                      sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-accent)' }}>{t('Download')}</Button>
                   )}
                   {r.homepage && (
                     <Button size="small" component="a" href={r.homepage} target="_blank" rel="noopener noreferrer"
-                      sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-text-muted)' }}>Homepage</Button>
+                      sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-text-muted)' }}>{t('Homepage')}</Button>
                   )}
                   {mine && (
                     <Button size="small" onClick={() => undeclare(r)} disabled={!!busy}
-                      sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-text-muted)' }}>Remove</Button>
+                      sx={{ textTransform: 'none', minWidth: 0, color: 'var(--app-text-muted)' }}>{t('Remove')}</Button>
                   )}
                 </Box>
                 {(r.note || r.fallback?.length) && (
                   <Typography sx={{ ...hintSx, mt: 0.25 }}>
-                    {r.note}{r.note && r.fallback?.length ? ' — ' : ''}{r.fallback?.length ? `fallback: ${r.fallback.join(', ')}` : ''}
+                    {r.note}{r.note && r.fallback?.length ? ' — ' : ''}{r.fallback?.length ? t('fallback: {fonts}', { fonts: r.fallback.join(', ') }) : ''}
                   </Typography>
                 )}
               </Box>
@@ -448,104 +445,101 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
       {draft ? (
         <Box sx={{ mt: 1, p: 1.25, border: '1px solid var(--app-border-strong)', borderRadius: 1.5, bgcolor: 'var(--app-bg-elevated)' }}>
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-            <TextField label="Family name (as slides name it)" size="small" value={draft.family} autoFocus
+            <TextField label={t('Family name (as slides name it)')} size="small" value={draft.family} autoFocus
               onChange={(e) => setDraft({ ...draft, family: e.target.value })} sx={{ ...fieldSx, flex: 2 }} />
             <select value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value as FontCategory | '' })}
               style={{ ...selectStyle, flex: 1 }}>
-              <option value="">category: automatic</option>
+              <option value="">{t('category: automatic')}</option>
               {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </Stack>
           <Stack direction="row" spacing={1} sx={{ mb: 1, alignItems: 'center' }}>
-            <span style={{ width: 90, fontSize: '0.8rem', color: 'var(--app-text-secondary)' }}>Get it from</span>
+            <span style={{ width: 90, fontSize: '0.8rem', color: 'var(--app-text-secondary)' }}>{t('Get it from')}</span>
             <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as SourceKind })} style={selectStyle}>
-              <option value="">Nowhere — declare only (the font is not shared)</option>
+              <option value="">{t('Nowhere — declare only (the font is not shared)')}</option>
               <option value="google">Google Fonts</option>
-              <option value="urls">Font file URL(s)</option>
-              <option value="zip">A ZIP archive (e.g. a GitHub release)</option>
+              <option value="urls">{t('Font file URL(s)')}</option>
+              <option value="zip">{t('A ZIP archive (e.g. a GitHub release)')}</option>
             </select>
           </Stack>
           {draft.kind === 'google' && (
             <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-              <TextField label="Name on Google Fonts (if different)" size="small" value={draft.googleName}
+              <TextField label={t('Name on Google Fonts (if different)')} size="small" value={draft.googleName}
                 onChange={(e) => setDraft({ ...draft, googleName: e.target.value })} sx={{ ...fieldSx, flex: 2 }} />
-              <TextField label="Weights (optional, e.g. 400, 700)" size="small" value={draft.weights}
+              <TextField label={t('Weights (optional, e.g. 400, 700)')} size="small" value={draft.weights}
                 onChange={(e) => setDraft({ ...draft, weights: e.target.value })} sx={{ ...fieldSx, flex: 1 }} />
             </Stack>
           )}
           {draft.kind === 'urls' && (
-            <TextField label="https:// URL of each .woff2 / .woff / .ttf / .otf (one per line)" size="small" multiline minRows={2}
+            <TextField label={t('https:// URL of each .woff2 / .woff / .ttf / .otf (one per line)')} size="small" multiline minRows={2}
               value={draft.urls} onChange={(e) => setDraft({ ...draft, urls: e.target.value })} sx={{ ...fieldSx, width: '100%', mb: 1 }} />
           )}
           {draft.kind === 'zip' && (
             <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-              <TextField label="https:// URL of the ZIP" size="small" value={draft.zip}
+              <TextField label={t('https:// URL of the ZIP')} size="small" value={draft.zip}
                 onChange={(e) => setDraft({ ...draft, zip: e.target.value })} sx={{ ...fieldSx, flex: 2 }} />
-              <TextField label="Files to take (optional, e.g. *-Regular.ttf)" size="small" value={draft.zipFiles}
+              <TextField label={t('Files to take (optional, e.g. *-Regular.ttf)')} size="small" value={draft.zipFiles}
                 onChange={(e) => setDraft({ ...draft, zipFiles: e.target.value })} sx={{ ...fieldSx, flex: 1 }} />
             </Stack>
           )}
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-            <TextField label="Licence (e.g. OFL-1.1)" size="small" value={draft.license}
+            <TextField label={t('Licence (e.g. OFL-1.1)')} size="small" value={draft.license}
               onChange={(e) => setDraft({ ...draft, license: e.target.value })} sx={{ ...fieldSx, flex: 1 }} />
-            <TextField label="Homepage / where to buy" size="small" value={draft.homepage}
+            <TextField label={t('Homepage / where to buy')} size="small" value={draft.homepage}
               onChange={(e) => setDraft({ ...draft, homepage: e.target.value })} sx={{ ...fieldSx, flex: 2 }} />
           </Stack>
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-            <TextField label="Note for viewers (optional)" size="small" value={draft.note}
+            <TextField label={t('Note for viewers (optional)')} size="small" value={draft.note}
               onChange={(e) => setDraft({ ...draft, note: e.target.value })} sx={{ ...fieldSx, flex: 1 }} />
-            <TextField label="Fallbacks, e.g. Noto Sans JP" size="small" value={draft.fallback}
+            <TextField label={t('Fallbacks, e.g. Noto Sans JP')} size="small" value={draft.fallback}
               onChange={(e) => setDraft({ ...draft, fallback: e.target.value })} sx={{ ...fieldSx, flex: 1 }} />
           </Stack>
           <Typography sx={{ ...hintSx, mb: 1 }}>
-            Downloads are only offered for fonts you may share (open licences such as the SIL Open Font License). For a font
-            that came with your OS or that you bought, choose <em>declare only</em>: the decks then say they need it, and
-            the fallback fonts stand in where it is missing.
+            {tRich('Downloads are only offered for fonts you may share (open licences such as the SIL Open Font License). For a font that came with your OS or that you bought, choose <0>declare only</0>: the decks then say they need it, and the fallback fonts stand in where it is missing.', { 0: <em /> })}
           </Typography>
           <Stack direction="row" spacing={1}>
             {draft.kind && (
               <Button size="small" variant="contained" onClick={() => declare(true)} disabled={!!busy || !draft.family.trim()}
                 sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>
-                {busy === 'install' ? 'Downloading…' : 'Declare & download'}
+                {busy === 'install' ? t('Downloading…') : t('Declare & download')}
               </Button>
             )}
             <Button size="small" variant={draft.kind ? 'outlined' : 'contained'} onClick={() => declare(false)} disabled={!!busy || !draft.family.trim()}
               sx={{ textTransform: 'none', ...(draft.kind ? { color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' } : { bgcolor: 'var(--app-accent)' }) }}>
-              Declare
+              {t('Declare')}
             </Button>
-            <Button size="small" onClick={() => setDraft(null)} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>Cancel</Button>
+            <Button size="small" onClick={() => setDraft(null)} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>{t('Cancel')}</Button>
           </Stack>
         </Box>
       ) : (
         <Button size="small" variant="outlined" onClick={() => setDraft({ ...EMPTY_DRAFT })} disabled={!!busy}
           startIcon={<AddIcon fontSize="small" />}
           sx={{ mt: 1, textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
-          Declare a required font…
+          {t('Declare a required font…')}
         </Button>
       )}
 
       <Typography sx={{ ...hintSx, mt: 1.25, mb: 0.5 }}>
-        Default fonts for decks beneath this folder. <em>Inherit</em> takes the parent <code>.mdp</code>&apos;s choice;
-        <em> Theme&apos;s own font</em> lets the deck&apos;s theme decide.
+        {tRich('Default fonts for decks beneath this folder. <0>Inherit</0> takes the parent <1>.mdp</1>\'s choice; <2>Theme\'s own font</2> lets the deck\'s theme decide.', { 0: <em />, 1: <code />, 2: <em /> })}
       </Typography>
       <Stack spacing={0.75}>
         {ROLES.map((r) => {
           const inh = inherited[r.key];
-          const inhLabel = inh === undefined ? 'theme' : inh === '' ? 'theme' : inh;
+          const inhLabel = inh === undefined || inh === '' ? t('theme') : inh;
           const current = value[r.key];
           const missing = current && !families.some((f) => f.toLowerCase() === current.toLowerCase())
             && !declaredOnly.some((d) => d.family.toLowerCase() === current.toLowerCase());
           return (
             <Box key={r.key} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <span style={{ width: 90, fontSize: '0.8rem', color: 'var(--app-text-secondary)' }}>{r.label}</span>
+              <span style={{ width: 90, fontSize: '0.8rem', color: 'var(--app-text-secondary)' }}>{t(r.label)}</span>
               <select value={roleValue(r.key)} onChange={(e) => setRole(r.key, e.target.value)} style={selectStyle}>
-                <option value="__inherit">Inherit ({inhLabel})</option>
-                <option value="__theme">Theme&apos;s own font</option>
-                {missing && <option value={current}>{current} (not installed)</option>}
+                <option value="__inherit">{t('Inherit ({inhLabel})', { inhLabel })}</option>
+                <option value="__theme">{t('Theme\'s own font')}</option>
+                {missing && <option value={current}>{t('{current} (not installed)', { current })}</option>}
                 {fonts.map((f) => <option key={f.family} value={f.family}>{f.family} — {f.category}</option>)}
                 {declaredOnly.map((d) => (
                   <option key={`req:${d.family}`} value={d.family}>
-                    {d.family} — required, {d.state === 'local' ? 'installed on this computer only' : 'missing here'}
+                    {d.state === 'local' ? t('{family} — required, installed on this computer only', { family: d.family }) : t('{family} — required, missing here', { family: d.family })}
                   </option>
                 ))}
               </select>
@@ -558,11 +552,11 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
         <Box sx={{ mt: 1.25, p: 1.25, border: '1px solid var(--app-border-strong)', borderRadius: 1.5, bgcolor: 'var(--app-bg-elevated)' }}>
           <Typography sx={{ fontSize: '0.8rem', color: 'var(--app-text-strong)', mb: 0.5 }}>
             {pending.fileName} — {pending.info.family}{pending.info.localFamily ? ` (${pending.info.localFamily})` : ''},{' '}
-            {pending.info.weightRange ? `weights ${pending.info.weightRange[0]}–${pending.info.weightRange[1]}` : `weight ${pending.info.weight}`}
-            {pending.info.italic ? ', italic' : ''}, {pending.info.format}, {fmtSize(pending.size)}
+            {pending.info.weightRange ? t('weights {min}–{max}', { min: pending.info.weightRange[0], max: pending.info.weightRange[1] }) : t('weight {weight}', { weight: pending.info.weight })}
+            {pending.info.italic ? `, ${t('italic')}` : ''}, {pending.info.format}, {fmtSize(pending.size)}
           </Typography>
           <Typography sx={{ ...hintSx, mb: 0.5 }}>
-            Licence: {pending.info.licenseKind || 'not recognised'}
+            {t('Licence: {kind}', { kind: pending.info.licenseKind || t('not recognised') })}
             {pending.info.license ? ` — ${pending.info.license.slice(0, 220)}${pending.info.license.length > 220 ? '…' : ''}` : ''}
             {pending.info.licenseUrl ? ` (${pending.info.licenseUrl})` : ''}
           </Typography>
@@ -570,7 +564,7 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
             {embeddingNote(pending.info)}
           </Typography>
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-            <TextField label="Family name used by slides" size="small" value={pending.family}
+            <TextField label={t('Family name used by slides')} size="small" value={pending.family}
               onChange={(e) => setPending({ ...pending, family: e.target.value })} sx={{ ...fieldSx, flex: 2 }} />
             <select value={pending.category} onChange={(e) => setPending({ ...pending, category: e.target.value as FontCategory })}
               style={{ ...selectStyle, flex: 1 }}>
@@ -580,16 +574,16 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
           {!FREE.has(pending.info.licenseKind) && pending.info.embedding !== 'restricted' && (
             <Box component="label" sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', ...hintSx, mb: 1, cursor: 'pointer' }}>
               <input type="checkbox" checked={pending.confirmed} onChange={(e) => setPending({ ...pending, confirmed: e.target.checked })} />
-              <span>I have the right to store this font in the folder and share it together with the decks (it is not a font that came with my OS).</span>
+              <span>{t('I have the right to store this font in the folder and share it together with the decks (it is not a font that came with my OS).')}</span>
             </Box>
           )}
           <Stack direction="row" spacing={1}>
             <Button size="small" variant="contained" onClick={addPending}
               disabled={!!busy || !pending.family.trim() || !pending.confirmed || pending.info.embedding === 'restricted'}
               sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>
-              {own.some((f) => f.family.toLowerCase() === pending.family.trim().toLowerCase() && !f.inferred) ? 'Add as another face' : 'Add font'}
+              {own.some((f) => f.family.toLowerCase() === pending.family.trim().toLowerCase() && !f.inferred) ? t('Add as another face') : t('Add font')}
             </Button>
-            <Button size="small" onClick={() => setPending(null)} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>Cancel</Button>
+            <Button size="small" onClick={() => setPending(null)} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>{t('Cancel')}</Button>
           </Stack>
         </Box>
       )}
@@ -598,18 +592,17 @@ export const FontsSection: React.FC<Props> = ({ configDir, chain, ownerDir, valu
         <Button size="small" variant="outlined" onClick={downloadOfficial} disabled={!!busy}
           startIcon={busy === 'download' ? <CircularProgress size={14} sx={{ color: 'var(--app-accent)' }} /> : <CloudDownloadIcon fontSize="small" />}
           sx={{ textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
-          Get official fonts (≈13 MB)
+          {t('Get official fonts (≈13 MB)')}
         </Button>
         <Button size="small" variant="outlined" onClick={pickFile} disabled={!!busy}
           startIcon={busy === 'add' ? <CircularProgress size={14} sx={{ color: 'var(--app-accent)' }} /> : <AddIcon fontSize="small" />}
           sx={{ textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
-          Add font file…
+          {t('Add font file…')}
         </Button>
         <input ref={fileRef} type="file" accept=".woff2,.woff,.ttf,.otf" hidden onChange={onFile} />
       </Stack>
       <Typography sx={{ ...hintSx, mt: 0.75 }}>
-        Official fonts: Noto Sans JP, Noto Serif JP, JetBrains Mono and Klee One (handwritten, for sticky notes) — SIL Open Font License; internet required for the download,
-        then everything works offline. A font file is stored as-is under <code>{configDir}/fonts/</code>.
+        {tRich('Official fonts: Noto Sans JP, Noto Serif JP, JetBrains Mono and Klee One (handwritten, for sticky notes) — SIL Open Font License; internet required for the download, then everything works offline. A font file is stored as-is under <0>{configDir}/fonts/</0>.', { 0: <code /> }, { configDir })}
       </Typography>
     </>
   );

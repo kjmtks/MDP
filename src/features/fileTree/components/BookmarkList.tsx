@@ -9,6 +9,7 @@ import { BOOKMARK_ICON_KEYS, BOOKMARK_COLORS, bookmarkIconFor } from '../bookmar
 import { extractBookmarkTitle, extractBookmarkSubtitle, type BookmarkTitle } from '../bookmarkTitle';
 import { apiClient } from '../../../api/apiClient';
 import { notify } from '../../../components/error/errorReporter';
+import { N_, t, useLang } from '../../../i18n';
 
 // title + subtitle resolved from a bookmarked file's meta.
 interface BookmarkMeta { title: BookmarkTitle; subtitle: string | null; }
@@ -34,7 +35,7 @@ interface BookmarkListProps {
 // Changed outside MDP (renamed, moved or deleted in the OS or on another computer):
 // the bookmark is dimmed and struck through — after a moment, so the tree being
 // re-read just after a rename in MDP (the bookmark already follows) never shows it.
-const MISSING_TIP = 'Not found here — renamed, moved or deleted outside MDP? Remove this bookmark, or bookmark it again where it is now.';
+const MISSING_TIP = N_('Not found here — renamed, moved or deleted outside MDP? Remove this bookmark, or bookmark it again where it is now.');
 const goneAfter = (missing: boolean, prop: string) => (missing ? `${prop} .3s ease .8s` : `${prop} .15s ease`);
 
 // Show a file or a folder in the Explorer: open/focus the panel, then ask the file
@@ -50,6 +51,7 @@ const revealInTree = (path: string) => {
 };
 
 export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSelect, onRemove, onReorder, onUpdate, presence }) => {
+  useLang();
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [picker, setPicker] = useState<{ anchor: HTMLElement; path: string } | null>(null);
@@ -99,7 +101,7 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
   }, [bookmarks, titles]);
 
   if (bookmarks.length === 0) {
-    return <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2 }}>No bookmarks yet.</Typography>;
+    return <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2 }}>{t('No bookmarks yet.')}</Typography>;
   }
 
   const pickerBookmark = picker ? bookmarks.find((b) => b.path === picker.path) : undefined;
@@ -120,13 +122,13 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
         ) : title === undefined || title.kind === 'none' ? (
           fileName
         ) : title.kind === 'empty' ? (
-          '(No Title)'
+          t('(No Title)')
         ) : (
           <span dangerouslySetInnerHTML={{ __html: title.html }} />
         );
         // Secondary line: a folder's place; a slide's @subtitle when set, otherwise the path.
         const secondary = folder
-          ? (bm.path.includes('/') ? bm.path.slice(0, bm.path.lastIndexOf('/')) : '(workspace)')
+          ? (bm.path.includes('/') ? bm.path.slice(0, bm.path.lastIndexOf('/')) : t('(workspace)'))
           : meta?.subtitle
             ? <span dangerouslySetInnerHTML={{ __html: meta.subtitle }} />
             : bm.path;
@@ -146,7 +148,7 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
             }}
             onDragEnd={() => { setDraggedIndex(null); setOverIndex(null); }}
             secondaryAction={
-              <IconButton edge="end" aria-label="remove bookmark" onClick={(e) => { e.stopPropagation(); onRemove(bm.path); }} size="small" sx={{ color: 'var(--app-text-disabled)', '&:hover': { color: 'var(--app-danger)' } }}>
+              <IconButton edge="end" aria-label={t('remove bookmark')} onClick={(e) => { e.stopPropagation(); onRemove(bm.path); }} size="small" sx={{ color: 'var(--app-text-disabled)', '&:hover': { color: 'var(--app-danger)' } }}>
                 <CloseIcon fontSize="small" />
               </IconButton>
             }
@@ -161,15 +163,15 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
               // A folder opens in the file tree; a file opens in the editor — unless
               // it is gone from where the bookmark says.
               onClick={() => (missing
-                ? notify(`Not found: ${bm.path} — renamed, moved or deleted outside MDP? Remove the bookmark, or bookmark it again where it is now.`, { severity: 'info', title: 'Bookmark not found' })
+                ? notify(t('Not found: {path} — renamed, moved or deleted outside MDP? Remove the bookmark, or bookmark it again where it is now.', { path: bm.path }), { severity: 'info', title: t('Bookmark not found') })
                 : folder ? revealInTree(bm.path) : onFileSelect(bm.path))}
-              title={missing ? MISSING_TIP : folder ? `Show ${bm.path} in the file tree` : undefined}
+              title={missing ? t(MISSING_TIP) : (folder ? t('Show {path} in the file tree', { path: bm.path }) : undefined)}
               onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, path: bm.path }); }}
               sx={{ py: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'var(--app-bg-hover)' }, opacity: missing ? 0.45 : 1, transition: goneAfter(missing, 'opacity') }}>
               <ListItemIcon
                 sx={{ minWidth: 32 }}
                 onClick={(e) => { e.stopPropagation(); setPicker({ anchor: e.currentTarget, path: bm.path }); }}
-                title="Change icon / color"
+                title={t('Change icon / color')}
               >
                 <Icon fontSize="small" sx={{ color: bm.color }} />
               </ListItemIcon>
@@ -196,11 +198,11 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
       >
         <MenuItem onClick={() => { if (ctxMenu) revealInTree(ctxMenu.path); setCtxMenu(null); }}>
           <ListItemIcon><AccountTreeIcon fontSize="small" sx={{ color: 'var(--app-text-muted)' }} /></ListItemIcon>
-          Reveal in file tree
+          {t('Reveal in file tree')}
         </MenuItem>
         <MenuItem onClick={() => { if (ctxMenu) onRemove(ctxMenu.path); setCtxMenu(null); }} sx={{ color: 'var(--app-danger)' }}>
           <ListItemIcon><DeleteOutlineIcon fontSize="small" sx={{ color: 'var(--app-danger)' }} /></ListItemIcon>
-          Remove bookmark
+          {t('Remove bookmark')}
         </MenuItem>
       </Menu>
 
@@ -213,7 +215,7 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
       >
         {pickerBookmark && (
           <Box sx={{ width: 180 }}>
-            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>Icon</Typography>
+            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>{t('Icon')}</Typography>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 0.5, mb: 1, mt: 0.5 }}>
               {BOOKMARK_ICON_KEYS.map((key) => {
                 const Icon = bookmarkIconFor(key);
@@ -225,7 +227,7 @@ export const BookmarkList: React.FC<BookmarkListProps> = ({ bookmarks, onFileSel
                 );
               })}
             </Box>
-            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>Color</Typography>
+            <Typography variant="caption" sx={{ color: 'var(--app-text-disabled)' }}>{t('Color')}</Typography>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 0.5, mt: 0.5 }}>
               {BOOKMARK_COLORS.map((c) => (
                 <Box

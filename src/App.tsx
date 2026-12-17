@@ -8,6 +8,7 @@ import ShowExportPage from './features/video/ShowExportPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { NotificationHost } from './components/error/NotificationHost';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { t, useLang } from './i18n';
 
 function CurrentPage() {
   const path = window.location.pathname;
@@ -35,6 +36,7 @@ function CurrentPage() {
 export default function AppRouter() {
   // Re-render the router on in-app navigation (hash/popstate) so the Settings
   // overlay opens/closes without a reload.
+  useLang();
   const [, force] = useState(0);
   useEffect(() => {
     const onNav = () => force((n) => n + 1);
@@ -51,7 +53,7 @@ export default function AppRouter() {
   return (
     <>
       <ErrorBoundary
-        label="This view"
+        label={t('This view')}
         resetKeys={[window.location.pathname, window.location.hash]}
         fallback={(error, reset) => (
           <div style={{
@@ -60,7 +62,7 @@ export default function AppRouter() {
             background: 'var(--app-bg-app, #1e1e1e)', color: 'var(--app-text, #eee)',
             font: '14px/1.6 system-ui, sans-serif', textAlign: 'center',
           }}>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>Something went wrong</div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>{t('Something went wrong')}</div>
             <div style={{ maxWidth: 560, opacity: 0.85, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
               {error.message || String(error)}
             </div>
@@ -69,11 +71,11 @@ export default function AppRouter() {
                 padding: '7px 16px', borderRadius: 6, cursor: 'pointer',
                 border: '1px solid var(--app-border-strong, #444)',
                 background: 'var(--app-bg-elevated, #2d2d2d)', color: 'var(--app-text, #eee)',
-              }}>Try again</button>
+              }}>{t('Try again')}</button>
               <button type="button" onClick={() => window.location.reload()} style={{
                 padding: '7px 16px', borderRadius: 6, cursor: 'pointer', border: 'none',
                 background: 'var(--app-accent, #3b82f6)', color: '#fff',
-              }}>Reload</button>
+              }}>{t('Reload')}</button>
             </div>
           </div>
         )}

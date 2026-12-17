@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setLinkConfig: (args) => ipcRenderer.invoke('setLinkConfig', args),
   getAppSettings: () => ipcRenderer.invoke('getAppSettings'),
   setAppSettings: (obj) => ipcRenderer.invoke('setAppSettings', obj),
+  // The app's display language, for the dialogs main shows itself (src/i18n).
+  setUiLanguage: (lang) => ipcRenderer.send('set-ui-language', lang),
   setMcpEnabled: (enabled) => ipcRenderer.invoke('setMcpEnabled', enabled),
   getMcpInfo: () => ipcRenderer.invoke('getMcpInfo'),
   mcpGetHostConfig: (host, overridePath) => ipcRenderer.invoke('mcpGetHostConfig', host, overridePath),

@@ -10,10 +10,12 @@ import CheckIcon from '@mui/icons-material/Check';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { NOTIFY_EVENT, CONFIRM_EVENT, CHOICE_EVENT, HOLD_EVENT, notificationsHeld, reportError, resolveConfirm, resolveChoice, type AppNotification, type ConfirmRequest, type ChoiceRequest } from './errorReporter';
+import { t, useLang } from '../../i18n';
 
 const IGNORE = /ResizeObserver loop|Script error\.?$/i;
 
 export function NotificationHost() {
+  useLang();
   const [queue, setQueue] = useState<AppNotification[]>([]);
   const [toast, setToast] = useState<AppNotification | null>(null);
   const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
@@ -103,11 +105,11 @@ export function NotificationHost() {
       lastAt = now;
       reportError(message, { detail });
     };
-    const onError = (e: ErrorEvent) => guard(e.message || 'Unexpected error', e.error ?? e.message);
+    const onError = (e: ErrorEvent) => guard(e.message || t('Unexpected error'), e.error ?? e.message);
     const onRejection = (e: PromiseRejectionEvent) => {
       const reason = e.reason;
       const message = reason instanceof Error ? reason.message : String(reason);
-      guard(message || 'Unhandled promise rejection', reason);
+      guard(message || t('Unhandled promise rejection'), reason);
     };
     window.addEventListener('error', onError);
     window.addEventListener('unhandledrejection', onRejection);
@@ -160,7 +162,7 @@ export function NotificationHost() {
                     startIcon={<ExpandMoreIcon sx={{ transform: showDetail ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />}
                     sx={{ textTransform: 'none', color: 'text.secondary' }}
                   >
-                    {showDetail ? 'Hide details' : 'Show details'}
+                    {showDetail ? t('Hide details') : t('Show details')}
                   </Button>
                   <Collapse in={showDetail}>
                     <Box
@@ -179,17 +181,17 @@ export function NotificationHost() {
               )}
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 2 }}>
-              <Tooltip title="Copy error details for reporting">
+              <Tooltip title={t('Copy error details for reporting')}>
                 <Button
                   onClick={copy}
                   startIcon={copied ? <CheckIcon /> : <ContentCopyIcon />}
                   color={copied ? 'success' : 'inherit'}
                   sx={{ textTransform: 'none', mr: 'auto' }}
                 >
-                  {copied ? 'Copied' : 'Copy'}
+                  {copied ? t('Copied') : t('Copy')}
                 </Button>
               </Tooltip>
-              <Button onClick={close} variant="contained">Close</Button>
+              <Button onClick={close} variant="contained">{t('Close')}</Button>
             </DialogActions>
           </>
         )}

@@ -16,6 +16,7 @@
 import type {
   FontCategory, FontRequirement, FontRequirementStatus, FontSource, RequirementsFile, WorkspaceFont,
 } from './fontTypes';
+import { t } from '../../i18n';
 
 export const requirementsPath = (configDir: string) => `${configDir}/fonts/requirements.json`;
 
@@ -62,8 +63,8 @@ export function normalizeSource(src: unknown): FontSource | undefined {
 export function sourceLabel(src: FontSource | undefined): string {
   if (!src) return '';
   if (src === 'google' || 'google' in src) return 'Google Fonts';
-  if ('zip' in src) return 'ZIP download';
-  return 'download';
+  if ('zip' in src) return t('ZIP download');
+  return t('download');
 }
 
 /** Parse one requirements.json. Accepts `{ fonts: [...] }` or a bare array; an
@@ -71,11 +72,11 @@ export function sourceLabel(src: FontSource | undefined): string {
 export function parseRequirements(text: string, configDir: string): { fonts: FontRequirement[]; error?: string } {
   let data: unknown;
   try { data = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); }
-  catch (e) { return { fonts: [], error: `not valid JSON (${(e as Error).message})` }; }
+  catch (e) { return { fonts: [], error: t('not valid JSON ({error})', { error: (e as Error).message }) }; }
   const list = Array.isArray(data) ? data
     : data && typeof data === 'object' && Array.isArray((data as { fonts?: unknown }).fonts) ? (data as { fonts: unknown[] }).fonts
     : null;
-  if (!list) return { fonts: [], error: 'needs a "fonts" array' };
+  if (!list) return { fonts: [], error: t('needs a "fonts" array') };
   const fonts: FontRequirement[] = [];
   const seen = new Set<string>();
   for (const item of list) {

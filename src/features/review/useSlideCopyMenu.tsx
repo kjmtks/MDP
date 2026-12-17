@@ -6,6 +6,7 @@ import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import { notify, reportError } from '../../components/error/errorReporter';
 import type { FocusBox } from '../focus/focusTargets';
 import { pickAt, pickedBoxes, slideReference, type SlidePick } from './slideReference';
+import { t, useLang } from '../../i18n';
 
 /** What the preview needs to copy a slide's reference and picture. */
 export interface SlideCopySource {
@@ -23,6 +24,7 @@ export interface SlideCopySource {
  *  with that place framed — to paste into the AI's chat with a comment. "Add
  *  comment…" (`onComment`) keeps the comment beside the deck, for the AI to read. */
 export function useSlideCopyMenu(source: SlideCopySource | undefined, enabled: boolean, onComment?: (pick: SlidePick) => void) {
+  useLang();
   const [at, setAt] = useState<{ x: number; y: number; pick: SlidePick } | null>(null);
   // On the box around the slide; the rendered slide inside it is the root.
   const onContextMenu = useCallback((e: React.MouseEvent<HTMLElement>, index: number) => {
@@ -38,9 +40,9 @@ export function useSlideCopyMenu(source: SlideCopySource | undefined, enabled: b
     const text = reference(pick);
     try {
       await navigator.clipboard.writeText(text);
-      notify(`Copied: ${text}`, { severity: 'info' });
+      notify(t('Copied: {text}', { text }), { severity: 'info' });
     } catch (err) {
-      reportError('The reference could not be copied.', { detail: err, severity: 'warning' });
+      reportError(t('The reference could not be copied.'), { detail: err, severity: 'warning' });
     }
   };
   const copyImage = async (pick: SlidePick) => {
@@ -55,14 +57,14 @@ export function useSlideCopyMenu(source: SlideCopySource | undefined, enabled: b
       } catch {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': await png })]);
       }
-      notify(`Copied the picture: ${reference({ ...pick, quote: '' })}`, { severity: 'info' });
+      notify(t('Copied the picture: {ref}', { ref: reference({ ...pick, quote: '' }) }), { severity: 'info' });
     } catch (err) {
-      reportError('The picture could not be copied.', { detail: err, severity: 'warning' });
+      reportError(t('The picture could not be copied.'), { detail: err, severity: 'warning' });
     }
   };
 
   const pick = at?.pick;
-  const what = pick ? (pick.quote ? `「${pick.quote.length > 24 ? `${pick.quote.slice(0, 23)}…` : pick.quote}」` : pick.place ? pick.place.target : 'the slide') : '';
+  const what = pick ? (pick.quote ? `「${pick.quote.length > 24 ? `${pick.quote.slice(0, 23)}…` : pick.quote}」` : pick.place ? pick.place.target : t('the slide')) : '';
   const menu = (
     <Menu
       open={!!at} onClose={() => setAt(null)}
@@ -78,14 +80,14 @@ export function useSlideCopyMenu(source: SlideCopySource | undefined, enabled: b
       <ListSubheader className="mdp-slide-menu-ai" sx={{ lineHeight: '22px', fontSize: 11, fontWeight: 700, letterSpacing: 0.4, bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>AI</ListSubheader>
       {onComment && (
         <MenuItem dense onClick={() => { const p = at?.pick; setAt(null); if (p) onComment(p); }}>
-          <ListItemIcon><RateReviewOutlinedIcon fontSize="small" /></ListItemIcon>Add comment…
+          <ListItemIcon><RateReviewOutlinedIcon fontSize="small" /></ListItemIcon>{t('Add comment…')}
         </MenuItem>
       )}
       <MenuItem dense onClick={() => { const p = at?.pick; setAt(null); if (p) void copyReference(p); }}>
-        <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon>Copy reference
+        <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon>{t('Copy reference')}
       </MenuItem>
       <MenuItem dense onClick={() => { const p = at?.pick; setAt(null); if (p) void copyImage(p); }}>
-        <ListItemIcon><ImageIcon fontSize="small" /></ListItemIcon>Copy image
+        <ListItemIcon><ImageIcon fontSize="small" /></ListItemIcon>{t('Copy image')}
       </MenuItem>
     </Menu>
   );

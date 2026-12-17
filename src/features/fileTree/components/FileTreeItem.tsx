@@ -13,6 +13,7 @@ import LinkOffIcon from '@mui/icons-material/LinkOff';
 import FolderSpecialIcon from '@mui/icons-material/FolderSpecial';
 import type { FileNode } from '../../../types';
 import { isFileTreeDrag } from '../dragUtils';
+import { t, useLang } from '../../../i18n';
 
 interface FileTreeItemProps {
   node: FileNode;
@@ -35,6 +36,7 @@ export const FileTreeItem: React.FC<FileTreeItemProps> = ({
   onSelect, onDoubleClick, onToggleExpand, onContextMenu,
   onDragStart, onDragOver, onDrop
 }) => {
+  useLang();
   const isDir = node.type === 'directory';
   const isOpen = expandedDirs.has(node.path);
   const isLoading = !!loadingLinks?.has(node.path);
@@ -82,7 +84,7 @@ export const FileTreeItem: React.FC<FileTreeItemProps> = ({
         onClick={(e) => onSelect(e, node)}
         onDoubleClick={() => onDoubleClick(node)}
         onContextMenu={(e) => onContextMenu(e, node)}
-        title={node.isLink ? (node.linkError ? `Link error: ${node.linkError}` : `${node.linkType === 'ssh' ? 'SSH' : 'Local'} link`) : undefined}
+        title={node.isLink ? (node.linkError ? t('Link error: {linkError}', { linkError: node.linkError }) : node.linkType === 'ssh' ? t('SSH link') : t('Local link')) : undefined}
         draggable
         onDragStart={(e) => onDragStart(e, node)}
         onDragOver={(e) => { if (!isFileTreeDrag(e)) return; e.preventDefault(); e.stopPropagation(); onDragOver(e, node); }}
@@ -139,7 +141,7 @@ export const FileTreeItem: React.FC<FileTreeItemProps> = ({
           ))}
           {isLoading && node.children.length === 0 && (
             <Typography variant="body2" sx={{ pl: `${(level + 1) * 16 + 28}px`, py: 0.5, fontSize: '0.8rem', color: 'var(--app-text-disabled)', fontStyle: 'italic' }}>
-              Loading…
+              {t('Loading…')}
             </Typography>
           )}
         </Box>

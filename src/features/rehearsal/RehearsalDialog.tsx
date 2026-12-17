@@ -10,6 +10,7 @@ import { newRunId, type RehearsalRun } from './rehearsalStore';
 import { speak, engineLabel, type Utterance } from '../tts/ttsService';
 import { NarratorControls } from '../tts/NarratorControls';
 import { scriptSegments, speechText } from '../autoplay/autoplay';
+import { t, tRich, useLang } from '../../i18n';
 
 // Minimal shape we need from a parsed slide (`measuredSec`: its narration as measured).
 interface RehearsalSlide { raw: string; measuredSec?: number }
@@ -44,6 +45,7 @@ export const RehearsalDialog: React.FC<{
    *  deck's rehearsal history, like a presenter-tool run. */
   onRun?: (run: RehearsalRun) => void;
 }> = ({ open, onClose, slides, onRun }) => {
+  useLang();
   const { settings, update, updateTts, appThemeVariant } = useAppSettings();
   const muiTheme = useMemo(() => createTheme({ palette: { mode: appThemeVariant } }), [appThemeVariant]);
   const tts = settings.tts;
@@ -59,7 +61,7 @@ export const RehearsalDialog: React.FC<{
   const steps: Step[] = useMemo(() => slides.map((s, i) => {
     const script = spokenScript(s.raw);
     const budget = explicitSlideSeconds(s.raw) ?? slideSecondsFromRaw(s.raw, cpm, s.measuredSec);
-    return { index: i, title: firstHeading(s.raw) || `Slide ${i + 1}`, script, budget };
+    return { index: i, title: firstHeading(s.raw), script, budget };
   }).filter((st) => st.script), [slides, cpm]);
 
   // Why the last run stopped (the engine failed), shown under the narrator controls.
@@ -102,7 +104,7 @@ export const RehearsalDialog: React.FC<{
       totalSec: Math.round(total * 10) / 10, plannedTotalSec: Math.round(planned),
       slideCount: slides.length, lastSlide: spoken[spoken.length - 1].step.index + 1, complete,
       readingCpm: cpm,
-      slides: spoken.map(({ step, secs }) => ({ slide: step.index + 1, heading: step.title, plannedSec: Math.round(step.budget), actualSec: Math.round(secs * 10) / 10, visits: 1 })),
+      slides: spoken.map(({ step, secs }) => ({ slide: step.index + 1, heading: step.title || `Slide ${step.index + 1}`, plannedSec: Math.round(step.budget), actualSec: Math.round(secs * 10) / 10, visits: 1 })),
     });
   };
 
@@ -122,7 +124,7 @@ export const RehearsalDialog: React.FC<{
       try { await u.done; } catch (e) {
         // Engine failed (e.g. VOICEVOX / the TTS server not running) — stop the whole run and report.
         stopTick(); setRunning(false);
-        setRunError(e instanceof Error ? e.message : `${engineLabel(tts.engine)} speech failed.`);
+        setRunError(e instanceof Error ? e.message : t('{engine} speech failed.', { engine: engineLabel(tts.engine) }));
         return;
       }
       stopTick();
@@ -149,13 +151,13 @@ export const RehearsalDialog: React.FC<{
     <NarratorControls open={open} tts={tts} patchTts={patchTts} slideRaws={slideRaws} error={runError}
       extra={(
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Tooltip title="Sets each slide's time BUDGET & the talk-time estimate (General)"><span style={{ fontSize: 13, color: 'var(--app-text-muted)' }}>Reading speed</span></Tooltip>
+          <Tooltip title={t('Sets each slide\'s time BUDGET & the talk-time estimate (General)')}><span style={{ fontSize: 13, color: 'var(--app-text-muted)' }}>{t('Reading speed')}</span></Tooltip>
           <Slider size="small" min={150} max={600} step={10} value={cpm}
             onChange={(_, v) => update({ readingCharsPerMin: v as number })} sx={{ width: 110 }} />
-          <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{cpm} c/min</span>
+          <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{t('{cpm} c/min', { cpm })}</span>
         </div>
       )}
-      note={<><b>Reading speed</b> sets the time budget / talk-time estimate (shared with General). <b>Voice speed</b> is how fast the TTS voice actually reads — adjust it separately from your target pace.</>} />
+      note={<>{tRich('<0>Reading speed</0> sets the time budget / talk-time estimate (shared with General). <1>Voice speed</1> is how fast the TTS voice actually reads — adjust it separately from your target pace.', { 0: <b />, 1: <b /> })}</>} />
   );
 
   return (
@@ -163,7 +165,7 @@ export const RehearsalDialog: React.FC<{
     <Dialog open={open} onClose={running ? undefined : onClose} maxWidth="sm" fullWidth
       PaperProps={{ sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text)' } }}>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 1 }}>
-        Rehearsal
+        {t('Rehearsal')}
         <IconButton size="small" onClick={onClose} disabled={running}><CloseIcon fontSize="small" /></IconButton>
       </DialogTitle>
       <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -171,18 +173,20 @@ export const RehearsalDialog: React.FC<{
 
         {steps.length === 0 ? (
           <div style={{ color: 'var(--app-text-muted)', fontSize: 14 }}>
-            No slides have a read-aloud script yet. Add a <code>&lt;!-- @script: … --&gt;</code> to slides (or ask the AI to write one), then rehearse.
+            {tRich('No slides have a read-aloud script yet. Add a <0><!-- @script: … --></0> to slides (or ask the AI to write one), then rehearse.', { 0: <code /> })}
           </div>
         ) : (
           <>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
               <div style={{ fontWeight: 700 }}>
-                {running ? `Slide ${cur + 1}/${steps.length}: ${steps[cur]?.title || ''}` : done ? 'Summary' : `${steps.length} slides with a script`}
+                {running
+                  ? t('Slide {n}/{total}: {title}', { n: cur + 1, total: steps.length, title: steps[cur] ? (steps[cur].title || t('Slide {n}', { n: steps[cur].index + 1 })) : '' })
+                  : (done ? t('Summary') : t('{n} slides with a script', { n: steps.length }))}
               </div>
               <div style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {running
                   ? <>{formatClock(Math.round(elapsed))} <span style={{ color: 'var(--app-text-muted)' }}>/ {formatClock(Math.round(steps[cur]?.budget || 0))}</span></>
-                  : <span style={{ color: 'var(--app-text-muted)' }}>total budget {formatClock(Math.round(totalBudget))}</span>}
+                  : <span style={{ color: 'var(--app-text-muted)' }}>{t('total budget {time}', { time: formatClock(Math.round(totalBudget)) })}</span>}
               </div>
             </div>
 
@@ -196,7 +200,7 @@ export const RehearsalDialog: React.FC<{
               {steps.map((s, i) => (
                 <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '4px 8px', borderRadius: 6,
                   background: running && i === cur ? 'color-mix(in srgb, var(--accent-color) 14%, transparent)' : 'transparent', fontSize: 13 }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i + 1}. {s.title}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i + 1}. {s.title || t('Slide {n}', { n: s.index + 1 })}</span>
                   <span style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                     {spent[i] != null
                       ? <>{formatClock(Math.round(spent[i]))} <Delta spoken={spent[i]} budget={s.budget} /></>
@@ -208,7 +212,7 @@ export const RehearsalDialog: React.FC<{
 
             {done && (
               <div style={{ fontSize: 14, fontWeight: 600 }}>
-                Spoken total {formatClock(Math.round(totalSpent))} vs budget {formatClock(Math.round(totalBudget))} <Delta spoken={totalSpent} budget={totalBudget} />
+                {t('Spoken total {spoken} vs budget {budget}', { spoken: formatClock(Math.round(totalSpent)), budget: formatClock(Math.round(totalBudget)) })} <Delta spoken={totalSpent} budget={totalBudget} />
               </div>
             )}
           </>
@@ -217,14 +221,14 @@ export const RehearsalDialog: React.FC<{
       <DialogActions sx={{ px: 2, py: 1.5 }}>
         {running ? (
           <>
-            <Button onClick={skip} sx={{ textTransform: 'none' }}>Skip slide</Button>
-            <Button onClick={stop} variant="contained" color="error" sx={{ textTransform: 'none' }}>Stop</Button>
+            <Button onClick={skip} sx={{ textTransform: 'none' }}>{t('Skip slide')}</Button>
+            <Button onClick={stop} variant="contained" color="error" sx={{ textTransform: 'none' }}>{t('Stop')}</Button>
           </>
         ) : (
           <>
-            <Button onClick={onClose} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>Close</Button>
+            <Button onClick={onClose} sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}>{t('Close')}</Button>
             <Button onClick={start} variant="contained" disabled={steps.length === 0}
-              sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>{done ? 'Rehearse again' : 'Start'}</Button>
+              sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)' }}>{done ? t('Rehearse again') : t('Start')}</Button>
           </>
         )}
       </DialogActions>

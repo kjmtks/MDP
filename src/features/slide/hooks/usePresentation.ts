@@ -5,6 +5,7 @@ import { focusStepsAt, lineCues, posAfterChip, presentMarkers, pressEnd, pressSt
 import { sendFocus } from '../../focus/focusBus';
 import { mdpBus } from '../../bus/mdpBus';
 import { moduleSyncBus } from '../../modules/moduleSyncBus';
+import { t } from '../../../i18n';
 
 interface DisplayInfo {
   id: number; label: string; width: number; height: number;
@@ -29,15 +30,17 @@ const pickSlideshowDisplay = async (): Promise<null | 'stay' | 'moved'> => {
 
   const last = localStorage.getItem('mdp_slideshow_display');
   const options = displays.map((d) => {
-    const notes = [d.primary && 'primary', d.current && 'current'].filter(Boolean).join(', ');
+    const notes = d.primary && d.current ? t('primary, current')
+      : d.primary ? t('primary') : d.current ? t('current') : '';
+    const size = { name: d.label, width: d.width, height: d.height };
     return {
       value: String(d.id),
-      label: `${d.label} — ${d.width}×${d.height}${notes ? ` (${notes})` : ''}`,
+      label: notes ? t('{name} — {width}×{height} ({notes})', { ...size, notes }) : t('{name} — {width}×{height}', size),
       variant: (last ? String(d.id) === last : d.current) ? 'contained' as const : 'outlined' as const,
     };
   });
-  const choice = await choiceDialog('Which display should show the slideshow?', {
-    title: 'Start Slideshow', options,
+  const choice = await choiceDialog(t('Which display should show the slideshow?'), {
+    title: t('Start Slideshow'), options,
   });
   if (choice === null) return null;
   localStorage.setItem('mdp_slideshow_display', choice);

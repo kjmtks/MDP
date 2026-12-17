@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, Typography, FormControlLabel, Checkbox, TextField, LinearProgress } from '@mui/material';
 import { apiClient } from '../../../api/apiClient';
 import { confirmDialog } from '../../../components/error/errorReporter';
+import { t, tRich, useLang } from '../../../i18n';
 
 interface Props { open: boolean; onClose: () => void; }
 
@@ -22,6 +23,7 @@ const fieldSx = {
 // clear action. Files a slide references are cached on read (and via "Pin deck for
 // offline"); when offline the cached copies are served.
 export const OfflineCacheDialog: React.FC<Props> = ({ open, onClose }) => {
+  useLang();
   const [info, setInfo] = useState<Info | null>(null);
   const [maxMb, setMaxMb] = useState('300');
   const [busy, setBusy] = useState(false);
@@ -37,7 +39,7 @@ export const OfflineCacheDialog: React.FC<Props> = ({ open, onClose }) => {
   };
 
   const onClear = async () => {
-    if (!(await confirmDialog('Delete all cached remote files? They will be re-downloaded when next needed (online).', { title: 'Clear offline cache', confirmText: 'Clear', cancelText: 'Cancel', severity: 'warning' }))) return;
+    if (!(await confirmDialog(t('Delete all cached remote files? They will be re-downloaded when next needed (online).'), { title: t('Clear offline cache'), confirmText: t('Clear'), cancelText: t('Cancel'), severity: 'warning' }))) return;
     setBusy(true);
     try { setInfo(await apiClient.clearCache()); } finally { setBusy(false); }
   };
@@ -47,32 +49,32 @@ export const OfflineCacheDialog: React.FC<Props> = ({ open, onClose }) => {
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs"
       slotProps={{ paper: { sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text-secondary)' } } }}>
-      <DialogTitle>Offline cache</DialogTitle>
+      <DialogTitle>{t('Offline cache')}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Typography sx={{ fontSize: '0.78rem', color: 'var(--app-text-disabled)' }}>
-            Remote files behind a <b>.mdplink</b> (SSH) are cached on this machine when read, so the slides that reference them keep working offline. Local files are never cached.
+            {tRich('Remote files behind a <0>.mdplink</0> (SSH) are cached on this machine when read, so the slides that reference them keep working offline. Local files are never cached.', { 0: <b /> })}
           </Typography>
 
           <FormControlLabel
             control={<Checkbox size="small" checked={!!info?.enabled} disabled={busy || !info} onChange={(e) => apply({ enabled: e.target.checked })} sx={{ color: 'var(--app-text-muted)' }} />}
-            label={<Typography sx={{ fontSize: '0.85rem', color: 'var(--app-text-secondary)' }}>Enable offline cache</Typography>}
+            label={<Typography sx={{ fontSize: '0.85rem', color: 'var(--app-text-secondary)' }}>{t('Enable offline cache')}</Typography>}
           />
 
           <Stack direction="row" spacing={1} alignItems="center">
-            <TextField label="Max size (MB)" size="small" value={maxMb} onChange={(e) => setMaxMb(e.target.value.replace(/[^\d]/g, ''))}
+            <TextField label={t('Max size (MB)')} size="small" value={maxMb} onChange={(e) => setMaxMb(e.target.value.replace(/[^\d]/g, ''))}
               onBlur={() => { const mb = Math.max(10, Number(maxMb) || 0); setMaxMb(String(mb)); apply({ maxBytes: mb * 1024 * 1024 }); }}
               sx={{ ...fieldSx, width: 140 }} disabled={busy} />
             <Typography sx={{ fontSize: '0.78rem', color: 'var(--app-text-disabled)' }}>
-              Used: {info ? `${fmt(info.usedBytes)} · ${info.count} files` : '—'}
+              {info ? t('Used: {size} · {count} files', { size: fmt(info.usedBytes), count: info.count }) : t('Used: —')}
             </Typography>
           </Stack>
           <LinearProgress variant="determinate" value={usedPct} sx={{ height: 6, borderRadius: 3, bgcolor: 'var(--app-bg-editor)', '& .MuiLinearProgress-bar': { bgcolor: 'var(--app-accent)' } }} />
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClear} disabled={busy || !info || info.usedBytes === 0} sx={{ color: 'var(--app-danger)', textTransform: 'none', mr: 'auto' }}>Clear cache</Button>
-        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)', textTransform: 'none' }}>Close</Button>
+        <Button onClick={onClear} disabled={busy || !info || info.usedBytes === 0} sx={{ color: 'var(--app-danger)', textTransform: 'none', mr: 'auto' }}>{t('Clear cache')}</Button>
+        <Button onClick={onClose} sx={{ color: 'var(--app-text-muted)', textTransform: 'none' }}>{t('Close')}</Button>
       </DialogActions>
     </Dialog>
   );

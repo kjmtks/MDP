@@ -4,6 +4,7 @@ import { syncOfficialCatalog, fetchCatalog, catalogLocalPath, assetHash, isBinar
 import type { FileNode } from '../../../types';
 import { MDP_DIR } from '../../workspace/specialFolders';
 import { reportError, notify, confirmDialog } from '../../../components/error/errorReporter';
+import { t, useLang } from '../../../i18n';
 
 // Versions the user chose NOT to update, as `{ 'modules/x.mdpmod.xml': hash }`.
 // Kept in the workspace so a deliberately customised asset stops asking, while a
@@ -32,6 +33,7 @@ export function useCatalogSync(
   fileTree: FileNode[],
   onManualRefresh: () => void
 ) {
+  useLang();
   const hasPrompted = useRef(false);
 
   useEffect(() => {
@@ -126,26 +128,33 @@ export function useCatalogSync(
 
         if (missing.length === 0 && stale.length === 0) return;
 
-        const what = [
-          missing.length ? `${missing.length} missing` : '',
-          stale.length ? `${stale.length} out of date` : '',
-        ].filter(Boolean).join(' and ');
+        const lines: string[] = [
+          missing.length && stale.length
+            ? t('Official MDP assets: {missing} missing and {stale} out of date.', { missing: missing.length, stale: stale.length })
+            : missing.length
+              ? t('Official MDP assets: {n} missing.', { n: missing.length })
+              : t('Official MDP assets: {n} out of date.', { n: stale.length }),
+        ];
+        if (stale.length) {
+          const names = stale.slice(0, 6).map((p) => p.split('/').pop()).join(', ');
+          lines.push(stale.length > 6
+            ? t('Out of date: {names}, +{more} more', { names, more: stale.length - 6 })
+            : t('Out of date: {names}', { names }));
+        }
+        lines.push(t('Download the latest modules, themes, fonts, templates and snippets?'));
+        lines.push(t('Local edits to these files WILL be overwritten.'));
         const wantsToSync = await confirmDialog(
-          `Official MDP assets: ${what}.\n` +
-          (stale.length ? `Out of date: ${stale.slice(0, 6).map((p) => p.split('/').pop()).join(', ')}` +
-            `${stale.length > 6 ? `, +${stale.length - 6} more` : ''}\n` : '') +
-          'Download the latest modules, themes, fonts, templates and snippets?\n' +
-          'Local edits to these files WILL be overwritten.',
-          { title: 'Update Official Assets', confirmText: 'Update', cancelText: 'Not now' }
+          lines.join('\n'),
+          { title: t('Update Official Assets'), confirmText: t('Update'), cancelText: t('Not now') }
         );
 
         if (wantsToSync) {
           try {
             await syncOfficialCatalog();
-            notify('MDP official assets setup completed successfully.');
+            notify(t('MDP official assets setup completed successfully.'));
             onManualRefresh();
           } catch (err) {
-            reportError('Sync failed. Please check your network connection.', { detail: err });
+            reportError(t('Sync failed. Please check your network connection.'), { detail: err });
           }
         } else if (missing.length) {
           // Declining the FIRST-TIME setup means this workspace doesn't want

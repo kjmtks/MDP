@@ -658,6 +658,24 @@ ipcMain.handle('setBaseDir', async (event, dirPath) => {
   return { success: false };
 });
 
+// The app's display language (src/i18n): the renderer says which one, main words its own
+// dialogs in it. Only what main shows itself — everything else is the renderer's.
+let uiLang = 'en';
+ipcMain.on('set-ui-language', (_event, lang) => { uiLang = lang === 'ja' ? 'ja' : 'en'; });
+const UI_JA = {
+  'Choose the MCP host config file': 'MCP ホストの設定ファイルを選ぶ',
+  'All files': 'すべてのファイル',
+  'Select a folder': 'フォルダを選ぶ',
+  'Select a file': 'ファイルを選ぶ',
+  'Save the video as': '動画の保存先',
+  'Video': '動画',
+  'Export as PDF': 'PDF として書き出す',
+  'PDF Files': 'PDF ファイル',
+  'Export': '書き出す',
+  'File': 'ファイル',
+};
+const ui = (text) => (uiLang === 'ja' && UI_JA[text]) || text;
+
 ipcMain.handle('openFolder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory']
@@ -808,9 +826,9 @@ ipcMain.handle('mcpGetHostConfig', async (event, host, overridePath) => {
 ipcMain.handle('mcpPickHostConfig', async (event, host) => {
   const guess = hostConfigPath(host);
   const opts = {
-    title: 'Choose the MCP host config file',
+    title: ui('Choose the MCP host config file'),
     properties: ['openFile', 'createDirectory', 'promptToCreate', 'showHiddenFiles'],
-    filters: [{ name: 'JSON', extensions: ['json'] }, { name: 'All files', extensions: ['*'] }],
+    filters: [{ name: 'JSON', extensions: ['json'] }, { name: ui('All files'), extensions: ['*'] }],
   };
   if (guess) opts.defaultPath = guess;
   try {
@@ -875,7 +893,7 @@ ipcMain.handle('pickFile', async (event, options) => {
   const directory = !!(options && options.directory);
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: [directory ? 'openDirectory' : 'openFile', 'showHiddenFiles'],
-    title: (options && options.title) || (directory ? 'Select a folder' : 'Select a file'),
+    title: (options && options.title) || ui(directory ? 'Select a folder' : 'Select a file'),
     filters: (options && options.filters) || [],
   });
   if (result.canceled || !result.filePaths.length) return null;
@@ -916,9 +934,9 @@ ipcMain.handle('videoSaveDialog', async (event, { name, folder }) => {
   const file = `${String(name || 'video').replace(/[\\/:*?"<>|]/g, '_')}.mp4`;
   const dir = folder && path.isAbsolute(folder) && fsSync.existsSync(folder) ? folder : app.getPath('videos');
   const { filePath, canceled } = await dialog.showSaveDialog(win, {
-    title: 'Save the video as',
+    title: ui('Save the video as'),
     defaultPath: path.join(dir, file),
-    filters: [{ name: 'Video', extensions: ['mp4'] }],
+    filters: [{ name: ui('Video'), extensions: ['mp4'] }],
   });
   if (canceled || !filePath) return null;
   const abs = path.resolve(VIDEO_EXT.test(filePath) ? filePath.replace(VIDEO_EXT, '.mp4') : `${filePath}.mp4`);
@@ -1240,9 +1258,9 @@ ipcMain.on('export-pdf', async (event, filename) => {
   const defaultFileName = filename ? `${filename}.pdf` : 'presentation.pdf';
   try {
     const { filePath, canceled } = await dialog.showSaveDialog(win, {
-      title: 'Export as PDF',
+      title: ui('Export as PDF'),
       defaultPath: defaultFileName,
-      filters: [{ name: 'PDF Files', extensions: ['pdf'] }]
+      filters: [{ name: ui('PDF Files'), extensions: ['pdf'] }]
     });
     if (canceled || !filePath) return;
     const pdfData = await win.webContents.printToPDF({
@@ -1284,9 +1302,9 @@ ipcMain.handle('saveBinaryDialog', async (event, { suggestedName, content, filte
   try {
     const dir = outsideWorkspace ? app.getPath('downloads') : currentBaseDir;
     const { filePath, canceled } = await dialog.showSaveDialog(win, {
-      title: 'Export',
+      title: ui('Export'),
       defaultPath: dir ? path.join(dir, suggestedName || 'export') : (suggestedName || 'export'),
-      filters: [{ name: filterName || 'File', extensions: [ext || 'bin'] }],
+      filters: [{ name: filterName || ui('File'), extensions: [ext || 'bin'] }],
     });
     if (canceled || !filePath) return { saved: false, canceled: true };
     await fs.writeFile(filePath, Buffer.from(content, 'base64'));

@@ -10,6 +10,7 @@
 // The encoder library is loaded when a recording starts (not with the editor).
 import type { Output, StreamTargetChunk } from 'mediabunny';
 import { videoBaseOf } from '../video/videoTypes';
+import { t } from '../../i18n';
 
 export type RecordingStatus = 'idle' | 'starting' | 'recording' | 'stopping';
 
@@ -59,7 +60,7 @@ export function setPreferredMic(deviceId: string): void {
 export async function listMicrophones(): Promise<Array<{ deviceId: string; label: string }>> {
   const devices = await navigator.mediaDevices.enumerateDevices();
   return devices.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'communications')
-    .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${i + 1}` }));
+    .map((d, i) => ({ deviceId: d.deviceId, label: d.label || t('Microphone {n}', { n: i + 1 }) }));
 }
 
 // ---- recording --------------------------------------------------------------------
@@ -91,8 +92,8 @@ const frameFor = (w: number, h: number) => {
 };
 const messageOf = (e: unknown) => {
   const name = (e as { name?: string })?.name;
-  if (name === 'NotAllowedError') return 'The screen or the microphone may not be recorded (permission denied).';
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'The chosen microphone is not connected.';
+  if (name === 'NotAllowedError') return t('The screen or the microphone may not be recorded (permission denied).');
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return t('The chosen microphone is not connected.');
   return e instanceof Error ? e.message : String(e);
 };
 
@@ -104,7 +105,7 @@ export async function startRecording(deckPath: string, micId = '', mainShowsSlid
   if (state.status !== 'idle') return;
   const api = bridge();
   if (!api?.getSlideWindowSource || !api.streamFileOpen || !api.streamFileWrite || !api.streamFileClose) {
-    set({ error: 'Recording needs the desktop app.' });
+    set({ error: t('Recording needs the desktop app.') });
     return;
   }
   set({ status: 'starting', error: '', seconds: 0 });
@@ -117,7 +118,7 @@ export async function startRecording(deckPath: string, micId = '', mainShowsSlid
       StreamTarget, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
     } = await import('mediabunny');
     const src = await api.getSlideWindowSource();
-    if (src.which === 'main' && !mainShowsSlides) throw new Error('Start the slideshow or open the output window first — there is nothing to record yet.');
+    if (src.which === 'main' && !mainShowsSlides) throw new Error(t('Start the slideshow or open the output window first — there is nothing to record yet.'));
     const size = frameFor(src.width, src.height);
     const screen = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -202,7 +203,7 @@ export async function stopRecording(reason = ''): Promise<void> {
   } catch (e) {
     await s.output.cancel().catch(() => { /* already torn down */ });
     await api.streamFileClose!({ id: s.fileId, commit: false }).catch(() => { /* ignore */ });
-    set({ status: 'idle', error: `The recording could not be saved: ${messageOf(e)}` });
+    set({ status: 'idle', error: t('The recording could not be saved: {error}', { error: messageOf(e) }) });
   } finally {
     s.tracks.forEach((t) => t.stop());
   }

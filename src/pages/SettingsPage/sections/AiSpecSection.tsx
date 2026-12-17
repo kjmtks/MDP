@@ -10,12 +10,14 @@ import { buildSlideSpecPrompt } from '../../../features/ai/slideSpecPrompt';
 import { loadTaxonomy } from '../../../features/ai/loadTaxonomy';
 import { specExtrasFor } from '../../../features/aiSupport/personas/personaApi';
 import type { ThemeOption } from '../../../types';
+import { t, useLang } from '../../../i18n';
 
 // Settings → "AI prompt": assemble ONE English prompt (built-in slide format spec
 // + every installed theme / animation effect / module describing itself) for
 // pasting into a generative AI so it can author `.slide.md` files. Copy or
 // download; the preview shows exactly what will be handed over.
 export const AiSpecSection: React.FC = () => {
+  useLang();
   const [prompt, setPrompt] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
@@ -84,12 +86,9 @@ export const AiSpecSection: React.FC = () => {
 
   return (
     <div>
-      <h2 className="settings-section-title">AI prompt</h2>
+      <h2 className="settings-section-title">{t('AI prompt')}</h2>
       <p className="settings-section-desc">
-        A single English prompt that teaches a generative AI how to write MDP
-        slides — the built-in slide format plus every installed theme, animation
-        effect, and module (each describing itself). Copy it and paste it before
-        your request to the AI.
+        {t('A single English prompt that teaches a generative AI how to write MDP slides — the built-in slide format plus every installed theme, animation effect, and module (each describing itself). Copy it and paste it before your request to the AI.')}
       </p>
 
       <div className="settings-field" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -97,28 +96,28 @@ export const AiSpecSection: React.FC = () => {
           variant="contained" size="small" startIcon={<ContentCopyIcon />} onClick={copy}
           sx={{ textTransform: 'none', bgcolor: 'var(--app-accent)', '&:hover': { bgcolor: 'var(--app-accent)' } }}
         >
-          {copied ? 'Copied!' : 'Copy to clipboard'}
+          {copied ? t('Copied!') : t('Copy to clipboard')}
         </Button>
         <Button
           variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={download}
           sx={{ textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}
         >
-          Download .md
+          {t('Download .md')}
         </Button>
         <Button
           variant="text" size="small" startIcon={<RefreshIcon />} onClick={generate}
           sx={{ textTransform: 'none', color: 'var(--app-text-muted)' }}
         >
-          Regenerate
+          {t('Regenerate')}
         </Button>
         <span style={{ color: 'var(--app-text-disabled)', fontSize: '0.8rem' }}>
-          {moduleCount} module{moduleCount === 1 ? '' : 's'}, {effectCount} effect{effectCount === 1 ? '' : 's'}
+          {moduleCount === 1 ? (effectCount === 1 ? t('{moduleCount} module, {effectCount} effect', { moduleCount, effectCount }) : t('{moduleCount} module, {effectCount} effects', { moduleCount, effectCount })) : (effectCount === 1 ? t('{moduleCount} modules, {effectCount} effect', { moduleCount, effectCount }) : t('{moduleCount} modules, {effectCount} effects', { moduleCount, effectCount }))}
         </span>
       </div>
 
       <div className="settings-field">
-        <div className="settings-field-label">Preview</div>
-        <pre className="settings-about-pre" style={{ maxHeight: 460, whiteSpace: 'pre-wrap' }}>{prompt || 'Generating…'}</pre>
+        <div className="settings-field-label">{t('Preview')}</div>
+        <pre className="settings-about-pre" style={{ maxHeight: 460, whiteSpace: 'pre-wrap' }}>{prompt || t('Generating…')}</pre>
       </div>
     </div>
   );

@@ -3,6 +3,7 @@ import { apiClient, isMcpRenderer } from '../../api/apiClient';
 import { choiceDialog, notify, reportError } from '../../components/error/errorReporter';
 import type { FontRequirementStatus } from './fontTypes';
 import { sourceLabel, toEntry } from './fontRequirements';
+import { t, useLang } from '../../i18n';
 
 // Tell the user when the open deck's folder DECLARES fonts (requirements.json)
 // that this computer has neither in a `.mdp` nor installed — each such font once
@@ -31,7 +32,7 @@ export async function installRequiredFonts(list: FontRequirementStatus[]): Promi
   const failed: string[] = [];
   for (const r of list) {
     if (!r.source) continue;
-    notify(`Downloading ${r.family} (${sourceLabel(r.source)})…`, { severity: 'info' });
+    notify(t('Downloading {family} ({source})…', { family: r.family, source: sourceLabel(r.source) }), { severity: 'info' });
     try {
       const res = await apiClient.installFont(r.configDir, toEntry(r));
       if (res.error) failed.push(`${r.family}: ${res.error}`);
@@ -40,13 +41,14 @@ export async function installRequiredFonts(list: FontRequirementStatus[]): Promi
       failed.push(`${r.family}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (ok) notify(`Installed ${ok} font${ok > 1 ? 's' : ''}.`);
-  if (failed.length) reportError(`Could not install ${failed.length} font${failed.length > 1 ? 's' : ''}.`, { detail: failed.join('\n') });
+  if (ok) notify(ok > 1 ? t('Installed {n} fonts.', { n: ok }) : t('Installed {n} font.', { n: ok }));
+  if (failed.length) reportError(failed.length > 1 ? t('Could not install {n} fonts.', { n: failed.length }) : t('Could not install {n} font.', { n: failed.length }), { detail: failed.join('\n') });
   window.dispatchEvent(new CustomEvent('mdp-fonts-changed'));
   return ok;
 }
 
 export function useFontRequirementNotice(requirements: FontRequirementStatus[], requirementsScope: string, scopeDirs: string[]) {
+  useLang();
   useEffect(() => {
     if (isMcpRenderer()) return;
     const scope = scopeDirs.join('\n');
@@ -62,25 +64,25 @@ export function useFontRequirementNotice(requirements: FontRequirementStatus[], 
       missing.forEach((r) => shown.add(idOf(r)));
       const auto = missing.filter((r) => r.source);
       const manual = missing.filter((r) => !r.source);
-      const lines: string[] = ['Decks in this folder declare fonts that this computer does not have. Until they are here, text uses fallback fonts, so the slides can look (and fit) differently from the author’s.'];
+      const lines: string[] = [t('Decks in this folder declare fonts that this computer does not have. Until they are here, text uses fallback fonts, so the slides can look (and fit) differently from the author’s.')];
       if (auto.length) {
-        lines.push('', 'Can be downloaded into the folder’s .mdp:');
+        lines.push('', t('Can be downloaded into the folder’s .mdp:'));
         for (const r of auto) lines.push(`  • ${r.family} — ${sourceLabel(r.source)}${r.license ? `, ${r.license}` : ''}`);
       }
       if (manual.length) {
-        lines.push('', 'Must be installed by you (not distributed with the decks):');
+        lines.push('', t('Must be installed by you (not distributed with the decks):'));
         for (const r of manual) {
-          lines.push(`  • ${r.family}${r.note ? ` — ${r.note}` : ''}${r.homepage ? `\n     ${r.homepage}` : ''}${r.fallback?.length ? `\n     meanwhile: ${r.fallback.join(', ')}` : ''}`);
+          lines.push(`  • ${r.family}${r.note ? ` — ${r.note}` : ''}${r.homepage ? `\n     ${r.homepage}` : ''}${r.fallback?.length ? `\n     ${t('meanwhile: {fonts}', { fonts: r.fallback.join(', ') })}` : ''}`);
         }
       }
-      lines.push('', 'Details: right-click the .mdp folder → Configure (.mdp)… → Required fonts.');
+      lines.push('', t('Details: right-click the .mdp folder → Configure (.mdp)… → Required fonts.'));
       const choice = await choiceDialog(lines.join('\n'), {
-        title: 'Fonts required by this folder',
+        title: t('Fonts required by this folder'),
         severity: 'warning',
         options: [
-          ...(auto.length ? [{ value: 'install', label: `Download ${auto.length} font${auto.length > 1 ? 's' : ''}`, variant: 'contained' as const, color: 'primary' as const }] : []),
-          { value: 'later', label: 'Not now' },
-          { value: 'mute', label: 'Don’t remind me' },
+          ...(auto.length ? [{ value: 'install', label: auto.length > 1 ? t('Download {n} fonts', { n: auto.length }) : t('Download {n} font', { n: auto.length }), variant: 'contained' as const, color: 'primary' as const }] : []),
+          { value: 'later', label: t('Not now') },
+          { value: 'mute', label: t('Don’t remind me') },
         ],
       });
       if (choice === 'install') await installRequiredFonts(auto);

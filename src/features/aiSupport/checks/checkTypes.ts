@@ -2,6 +2,7 @@
 // a run = one check of a deck by its audience personas or its presenter, kept in
 // `<deck>.ai.json`. Slide numbers are the deck's as it was when the run was made;
 // `located` says where each one is now.
+import { N_ } from '../../../i18n';
 
 export type CheckKind = 'audience' | 'presenter';
 export type RunStatus = 'running' | 'done';
@@ -139,16 +140,16 @@ export interface CheckMarks { deck: string; run: string | null; presenterRun?: s
 /** The words and the sign of each kind of remark. */
 export const REMARK_KIND: Record<CheckKind, Record<string, { label: string; glyph: string }>> = {
   audience: {
-    question: { label: 'question', glyph: '?' },
-    stuck: { label: 'lost here', glyph: '!' },
-    comment: { label: 'comment', glyph: '…' },
-    praise: { label: 'worked for them', glyph: '✓' },
+    question: { label: N_('question'), glyph: '?' },
+    stuck: { label: N_('lost here'), glyph: '!' },
+    comment: { label: N_('comment'), glyph: '…' },
+    praise: { label: N_('worked for them'), glyph: '✓' },
   },
   presenter: {
-    question: { label: 'a question they cannot answer yet', glyph: '?' },
-    hard: { label: 'hard to say', glyph: '!' },
-    unsure: { label: 'not sure it is right', glyph: '~' },
-    comment: { label: 'comment', glyph: '…' },
+    question: { label: N_('a question they cannot answer yet'), glyph: '?' },
+    hard: { label: N_('hard to say'), glyph: '!' },
+    unsure: { label: N_('not sure it is right'), glyph: '~' },
+    comment: { label: N_('comment'), glyph: '…' },
   },
 };
 export const remarkKey = (r: Pick<SlideRemark, 'run' | 'persona' | 'slide' | 'i'>) => `${r.run}|${r.persona}|${r.slide}|${r.i}`;

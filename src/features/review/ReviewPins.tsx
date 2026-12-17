@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react';
 import type { FocusBox } from '../focus/focusTargets';
 import type { LocatedItem } from './reviewModel';
 import { anchorBox, itemColor, itemTooltip } from './reviewPlace';
+import { useLang } from '../../i18n';
 
-interface Pin { id: string; label: string; x: number; y: number; box: FocusBox | null; color: string; tip: string; dim: boolean }
+interface Pin { id: string; label: string; x: number; y: number; box: FocusBox | null; color: string; dim: boolean }
 
 /** The review items of the slide on the preview, as pins beside what they point at
  *  (in the slide's own px: this sits in the scaled slide box) — an open one numbered
@@ -11,6 +12,7 @@ interface Pin { id: string; label: string; x: number; y: number; box: FocusBox |
  *  click shows the item in the panel; hovering frames what it points at; `flashId`
  *  (its card was clicked) frames it and makes its pin pulse. */
 export const ReviewPins: React.FC<{ items: LocatedItem[]; container: HTMLElement | null; onPick: (id: string) => void; flashId?: string | null }> = ({ items, container, onPick, flashId }) => {
+  useLang();
   const [pins, setPins] = useState<Pin[]>([]);
   const [hover, setHover] = useState<string | null>(null);
   useEffect(() => {
@@ -22,7 +24,7 @@ export const ReviewPins: React.FC<{ items: LocatedItem[]; container: HTMLElement
       setPins(items.map((it) => {
         const box = anchorBox(root, it);
         const at = box ? { x: Math.min(root.offsetWidth - 18, box.x + box.w + 4), y: Math.max(4, box.y - 14) } : { x: 8 + 34 * loose++, y: 8 };
-        return { id: it.id, label: it.status === 'open' ? String(++open) : '✓', ...at, box, color: itemColor(it), tip: itemTooltip(it), dim: it.decision === 'later' };
+        return { id: it.id, label: it.status === 'open' ? String(++open) : '✓', ...at, box, color: itemColor(it), dim: it.decision === 'later' };
       }));
     };
     // in the next frame, and again once the slide has settled (fonts, pictures, modules)
@@ -32,8 +34,10 @@ export const ReviewPins: React.FC<{ items: LocatedItem[]; container: HTMLElement
     ro.observe(root);
     return () => { cancelAnimationFrame(raf); window.clearTimeout(t); ro.disconnect(); };
   }, [items, container]);
-  // only these items' pins (a measurement of an earlier set is not shown)
-  const live = pins.filter((p) => items.some((it) => it.id === p.id));
+  // only these items' pins (a measurement of an earlier set is not shown); a pin's
+  // tooltip is made here, so it follows the app's language
+  const byId = new Map(items.map((it) => [it.id, it]));
+  const live = pins.filter((p) => byId.has(p.id));
   if (!live.length) return null;
   const shown = live.find((p) => p.id === hover) || live.find((p) => p.id === flashId);
   return (
@@ -43,7 +47,7 @@ export const ReviewPins: React.FC<{ items: LocatedItem[]; container: HTMLElement
       )}
       {live.map((p) => (
         <button
-          key={p.id} type="button" className={`mdp-review-pin mdp-interactive${p.id === flashId ? ' mdp-review-pin-flash' : ''}`} title={p.tip}
+          key={p.id} type="button" className={`mdp-review-pin mdp-interactive${p.id === flashId ? ' mdp-review-pin-flash' : ''}`} title={itemTooltip(byId.get(p.id)!)}
           onMouseEnter={() => setHover(p.id)} onMouseLeave={() => setHover((h) => (h === p.id ? null : h))}
           onClick={(e) => { e.stopPropagation(); onPick(p.id); }}
           style={{

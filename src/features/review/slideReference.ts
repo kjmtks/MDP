@@ -4,6 +4,7 @@
 // — named as get_focus_targets names it — and the words selected. "Copy image" gives
 // the slide as a picture with those places framed in red.
 import { placeAt, placesOf, screenLines, slidePoint, type FocusBox } from '../focus/focusTargets';
+import { t } from '../../i18n';
 
 /** What was pointed at on one slide (boxes in slide px). */
 export interface SlidePick {
@@ -102,7 +103,7 @@ export async function markedPng(src: string, slideWidth: number, boxes: readonly
   c.width = img.naturalWidth;
   c.height = img.naturalHeight;
   const g = c.getContext('2d');
-  if (!g) throw new Error('No canvas to draw the picture on.');
+  if (!g) throw new Error(t('No canvas to draw the picture on.'));
   g.drawImage(img, 0, 0);
   const s = c.width / (slideWidth || c.width);
   g.strokeStyle = '#e53935';
@@ -110,5 +111,5 @@ export async function markedPng(src: string, slideWidth: number, boxes: readonly
   g.lineJoin = 'round';
   const pad = 5 * s;
   for (const b of boxes) g.strokeRect(b.x * s - pad, b.y * s - pad, b.w * s + 2 * pad, b.h * s + 2 * pad);
-  return new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('The picture could not be made.'))), 'image/png'));
+  return new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error(t('The picture could not be made.')))), 'image/png'));
 }

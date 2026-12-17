@@ -3,6 +3,7 @@
 // WebKit) could wrap a line elsewhere even with the same font files. Both sides
 // render every slide the same way (LayoutProbe) and record, per text element, where
 // each new line starts; the host compares the two.
+import { t } from '../../i18n';
 
 /** One element's own text (its direct text nodes, as is) and the indices in it
  *  where a new line starts. */
@@ -81,7 +82,7 @@ export function compareLayouts(host: LinePage[], device: LinePage[]): { same: nu
     if (!d) continue;
     let differs = false;
     if (h.items.length !== d.items.length || h.items.some((it, i) => squash(it.t) !== squash(d.items[i]?.t || ''))) {
-      diffs.push({ slide: h.n, text: '', host: [`${h.items.length} text elements`], device: [`${d.items.length} text elements`], kind: 'content' });
+      diffs.push({ slide: h.n, text: '', host: [t('{n} text elements', { n: h.items.length })], device: [t('{n} text elements', { n: d.items.length })], kind: 'content' });
       differs = true;
     } else {
       h.items.forEach((it, i) => {
@@ -92,7 +93,7 @@ export function compareLayouts(host: LinePage[], device: LinePage[]): { same: nu
       });
     }
     if (Math.abs(h.h - d.h) > 2) {
-      diffs.push({ slide: h.n, text: '', host: [`content ${h.h}px high`], device: [`content ${d.h}px high`], kind: 'height' });
+      diffs.push({ slide: h.n, text: '', host: [t('content {h}px high', { h: h.h })], device: [t('content {h}px high', { h: d.h })], kind: 'height' });
       differs = true;
     }
     if (!differs) same++;

@@ -1,3 +1,4 @@
+import { N_ } from '../i18n';
 // App theme metadata. The actual colors are authored as CSS variable blocks in
 // `src/styles/app-theme.css` (`html[data-app-theme="<id>"] { ... }`). This file
 // only carries metadata used by the picker UI and — crucially — the `variant`
@@ -12,11 +13,11 @@ export interface AppThemeDef {
 }
 
 export const APP_THEMES: AppThemeDef[] = [
-  { id: 'dark',          label: 'Dark',          variant: 'dark'  },
-  { id: 'light',         label: 'Light',         variant: 'light' },
-  { id: 'midnight',      label: 'Midnight',      variant: 'dark'  },
-  { id: 'solarized-dark', label: 'Solarized Dark', variant: 'dark' },
-  { id: 'high-contrast', label: 'High Contrast', variant: 'dark'  },
+  { id: 'dark',          label: N_('Dark'),          variant: 'dark'  },
+  { id: 'light',         label: N_('Light'),         variant: 'light' },
+  { id: 'midnight',      label: N_('Midnight'),      variant: 'dark'  },
+  { id: 'solarized-dark', label: N_('Solarized Dark'), variant: 'dark' },
+  { id: 'high-contrast', label: N_('High Contrast'), variant: 'dark'  },
 ];
 
 export const DEFAULT_APP_THEME = 'dark';

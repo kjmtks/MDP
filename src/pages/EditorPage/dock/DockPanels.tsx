@@ -79,6 +79,7 @@ import { AiPanelsMenu } from '../../../features/aiSupport/AiPanelsMenu';
 import { setPersonaShown, useSlideLayer } from '../../../features/review/reviewPinsStore';
 import { SlideRemarks } from '../../../features/aiSupport/checks/RemarkPins';
 import { remarkKind, type SlideRemark } from '../../../features/aiSupport/checks/checkTypes';
+import { N_, t, tc, useLang, type Lang } from '../../../i18n';
 
 const toolbarSx = {
   display: 'flex', alignItems: 'center', gap: 0.5, px: 0.5, py: 0.25,
@@ -87,13 +88,14 @@ const toolbarSx = {
 const toolBtnSx = { color: 'var(--app-text-muted)', '&:hover': { color: 'var(--app-text-strong)' }, '&.Mui-disabled': { color: 'var(--app-text-disabled)' } };
 
 export const ExplorerPanel: React.FC = () => {
+  useLang();
   const sidebar = useSidebar();
   const h = useHeaderActions();
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'var(--app-bg-panel)' }}>
       {h.onOpenFolder && (
         <Box sx={toolbarSx}>
-          <Tooltip title="Open Folder"><IconButton size="small" sx={toolBtnSx} onClick={h.onOpenFolder}><FolderOpenIcon fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title={t('Open Folder')}><IconButton size="small" sx={toolBtnSx} onClick={h.onOpenFolder}><FolderOpenIcon fontSize="small" /></IconButton></Tooltip>
         </Box>
       )}
       <Box sx={{ flex: 1, minHeight: 0 }}>
@@ -113,7 +115,24 @@ export const BookmarksPanel: React.FC = () => {
   return <Sidebar {...sidebar} section="bookmarks" />;
 };
 
+/** The categories of the official modules and effects (their <category>) and the fallback for a
+ *  module without one, marked for the dictionary. A snippet's category, name and description are
+ *  shown through the dictionary — the built-in snippets' words are keys (public/default-snippets.json,
+ *  read by scripts/i18n-check.cjs); a workspace's own words have no entry and stay as written. */
+const SNIPPET_CATEGORIES: readonly string[] = [
+  N_('Math'), N_('Layout'), N_('UI Parts'), N_('Presentation UI'), N_('Transitions'), N_('Diagrams'),
+  N_('Builds'), N_('Data'), N_('Structure'), N_('Education'), N_('Content'), N_('Media'),
+  N_('Interactive'), N_('Diagram'), N_('Shapes'), N_('Custom Modules'),
+];
+void SNIPPET_CATEGORIES; // only marks the words for the dictionary
+// `lang` from useLang(): the memo that searches the words lists it
+const shown = (lang: Lang, s: string | undefined, custom?: boolean): string => {
+  void lang;
+  return !s || custom ? s || '' : tc('snippet', s);
+};
+
 export const SnippetsPanel: React.FC = () => {
+  const lang = useLang();
   const { snippets, onInsertText } = useSnippets();
   const [query, setQuery] = useState('');
 
@@ -126,12 +145,12 @@ export const SnippetsPanel: React.FC = () => {
       .map((section) => ({
         ...section,
         items: section.items.filter((item) => {
-          const hay = `${item.label} ${item.description || ''} ${section.category}`.toLowerCase();
+          const hay = [item.label, item.description || '', section.category, shown(lang, item.label, item.isCustom), shown(lang, item.description, item.isCustom), shown(lang, section.category)].join(' ').toLowerCase();
           return terms.every((t) => hay.includes(t));
         }),
       }))
       .filter((section) => section.items.length > 0);
-  }, [snippets, query]);
+  }, [snippets, query, lang]);
 
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'var(--app-bg-panel)' }}>
@@ -139,7 +158,7 @@ export const SnippetsPanel: React.FC = () => {
         <TextField
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search snippets…"
+          placeholder={t('Search snippets…')}
           size="small"
           fullWidth
           variant="outlined"
@@ -155,14 +174,14 @@ export const SnippetsPanel: React.FC = () => {
       </Box>
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
         {filtered.length === 0 ? (
-          <Typography variant="body2" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2 }}>No matching snippets.</Typography>
+          <Typography variant="body2" sx={{ color: 'var(--app-text-disabled)', textAlign: 'center', p: 2 }}>{t('No matching snippets.')}</Typography>
         ) : (
         <List subheader={<li />} sx={{ p: 0 }}>
           {filtered.map((section) => (
             <li key={section.category}>
               <Box component="ul" sx={{ p: 0, m: 0 }}>
                 <ListSubheader sx={{ bgcolor: 'var(--app-bg-editor)', color: 'var(--app-text-secondary)', lineHeight: '30px', fontWeight: 'bold', borderBottom: '1px solid var(--app-border)' }}>
-                  {section.category}
+                  {shown(lang, section.category)}
                 </ListSubheader>
                 {section.items.map((item) => (
                   <ListItem key={item.label} disablePadding>
@@ -171,12 +190,12 @@ export const SnippetsPanel: React.FC = () => {
                         <div style={{ marginRight: '8px', display: 'flex', alignItems: 'center', width: '20px', height: '20px', fill: 'var(--app-text-secondary)' }} dangerouslySetInnerHTML={{ __html: item.icon }} />
                       )}
                       <ListItemText
-                        primary={item.label}
+                        primary={shown(lang, item.label, item.isCustom)}
                         slotProps={{
                           primary: { fontSize: '0.85rem', color: 'var(--app-text-secondary)', fontWeight: item.isCustom ? 'bold' : 'normal' },
                           secondary: { fontSize: '0.7rem', color: 'var(--app-text-disabled)' },
                         }}
-                        secondary={item.description}
+                        secondary={shown(lang, item.description, item.isCustom) || undefined}
                       />
                     </ListItemButton>
                   </ListItem>
@@ -260,6 +279,7 @@ const ImageRow: React.FC<{
   onDelete: (e: ImageEntry) => void; onMove: (alias: string, to: 'file' | 'library') => void;
   onEditDrawio?: (e: ImageEntry) => void; onPreview?: (e: ImageEntry) => void;
 }> = ({ entry, overrides, overridden, duplicate, moveDisabled, highlight, resolveThumb, onInsert, onEdit, onDelete, onMove, onEditDrawio, onPreview }) => {
+  useLang();
   const [broken, setBroken] = useState(false);
   const [hoverEl, setHoverEl] = useState<HTMLElement | null>(null);
   const src = resolveThumb(entry.value);
@@ -297,37 +317,38 @@ const ImageRow: React.FC<{
             ))}
           </Box>
         )}
-        {overrides && <Chip label="overrides library" size="small" sx={{ height: 16, fontSize: '0.6rem', color: 'var(--app-warning)', bgcolor: 'var(--app-warning-soft)', mt: 0.25 }} />}
+        {overrides && <Chip label={t('overrides library')} size="small" sx={{ height: 16, fontSize: '0.6rem', color: 'var(--app-warning)', bgcolor: 'var(--app-warning-soft)', mt: 0.25 }} />}
         {overridden && (
-          <Tooltip title="This file defines the same alias — in this deck, references show the file's own image.">
-            <Chip label="overridden in this file" size="small" sx={{ height: 16, fontSize: '0.6rem', color: 'var(--app-warning)', bgcolor: 'var(--app-warning-soft)', mt: 0.25 }} />
+          <Tooltip title={t('This file defines the same alias — in this deck, references show the file\'s own image.')}>
+            <Chip label={t('overridden in this file')} size="small" sx={{ height: 16, fontSize: '0.6rem', color: 'var(--app-warning)', bgcolor: 'var(--app-warning-soft)', mt: 0.25 }} />
           </Tooltip>
         )}
         {duplicate && (
-          <Tooltip title="The alias is defined earlier in this file; references use the first definition. Delete this one, or give it another alias in the editor.">
-            <Chip label="duplicate — not used" size="small" sx={{ height: 16, fontSize: '0.6rem', color: 'var(--app-warning)', bgcolor: 'var(--app-warning-soft)', mt: 0.25 }} />
+          <Tooltip title={t('The alias is defined earlier in this file; references use the first definition. Delete this one, or give it another alias in the editor.')}>
+            <Chip label={t('duplicate — not used')} size="small" sx={{ height: 16, fontSize: '0.6rem', color: 'var(--app-warning)', bgcolor: 'var(--app-warning-soft)', mt: 0.25 }} />
           </Tooltip>
         )}
       </TableCell>
       <TableCell align="right" sx={{ border: 0, p: 0.25, whiteSpace: 'nowrap', width: '1%' }}>
         {onPreview && (
-          <Tooltip title="Preview in panel"><IconButton size="small" sx={toolBtnSx} onClick={() => onPreview(entry)}><VisibilityIcon fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title={t('Preview in panel')}><IconButton size="small" sx={toolBtnSx} onClick={() => onPreview(entry)}><VisibilityIcon fontSize="small" /></IconButton></Tooltip>
         )}
-        <Tooltip title={overridden ? 'Insert reference (in this deck it shows the file’s own image)' : 'Insert reference'}><IconButton size="small" sx={toolBtnSx} onClick={() => onInsert(entry.alias)}><InputIcon fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title={overridden ? t('Insert reference (in this deck it shows the file’s own image)') : t('Insert reference')}><IconButton size="small" sx={toolBtnSx} onClick={() => onInsert(entry.alias)}><InputIcon fontSize="small" /></IconButton></Tooltip>
         {onEditDrawio && isSvgValue(entry.value) && (
-          <Tooltip title="Edit in drawio"><IconButton size="small" sx={toolBtnSx} onClick={() => onEditDrawio(entry)}><AccountTreeIcon fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title={t('Edit in drawio')}><IconButton size="small" sx={toolBtnSx} onClick={() => onEditDrawio(entry)}><AccountTreeIcon fontSize="small" /></IconButton></Tooltip>
         )}
-        <Tooltip title="Edit"><IconButton size="small" sx={toolBtnSx} onClick={() => onEdit(entry)}><EditIcon fontSize="small" /></IconButton></Tooltip>
-        <Tooltip title={duplicate ? 'Cannot move a duplicate definition' : moveDisabled ? 'Cannot move: this alias exists in both this file and the library' : (entry.scope === 'file' ? 'Move to library' : 'Move to file')}>
+        <Tooltip title={t('Edit')}><IconButton size="small" sx={toolBtnSx} onClick={() => onEdit(entry)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title={duplicate ? t('Cannot move a duplicate definition') : (moveDisabled ? t('Cannot move: this alias exists in both this file and the library') : (entry.scope === 'file' ? t('Move to library') : t('Move to file')))}>
           <span><IconButton size="small" sx={toolBtnSx} disabled={moveDisabled} onClick={() => onMove(entry.alias, entry.scope === 'file' ? 'library' : 'file')}><SwapHorizIcon fontSize="small" /></IconButton></span>
         </Tooltip>
-        <Tooltip title="Delete"><IconButton size="small" sx={toolBtnSx} onClick={() => onDelete(entry)}><DeleteOutlineIcon fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title={t('Delete')}><IconButton size="small" sx={toolBtnSx} onClick={() => onDelete(entry)}><DeleteOutlineIcon fontSize="small" /></IconButton></Tooltip>
       </TableCell>
     </TableRow>
   );
 };
 
 export const ImagesPanel: React.FC = () => {
+  useLang();
   const img = useImages();
   const [dialog, setDialog] = useState<null | { mode: 'add' | 'edit'; scope: 'file' | 'library'; alias: string; value: string; description: string; tags: string[]; nth?: number }>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -411,12 +432,12 @@ export const ImagesPanel: React.FC = () => {
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', bgcolor: 'var(--app-bg-editor)', px: 1, py: 0.25, borderBottom: '1px solid var(--app-border)', position: 'sticky', top: 0, zIndex: 1 }}>
         <Typography sx={{ color: 'var(--app-text-secondary)', fontSize: '0.75rem', fontWeight: 'bold' }}>{title} ({query ? `${visible.length}/${entries.length}` : entries.length})</Typography>
-        <Tooltip title={`Add image to ${scope === 'file' ? 'this file' : 'shared library'}`}>
+        <Tooltip title={scope === 'file' ? t('Add image to this file') : t('Add image to shared library')}>
           <IconButton size="small" sx={toolBtnSx} onClick={() => setDialog({ mode: 'add', scope, alias: '', value: '', description: '', tags: [] })}><AddPhotoAlternateIcon fontSize="small" /></IconButton>
         </Tooltip>
       </Box>
       {visible.length === 0
-        ? <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.72rem', p: 1 }}>{query ? 'No matching images.' : 'No images.'}</Typography>
+        ? <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.72rem', p: 1 }}>{query ? t('No matching images.') : t('No images.')}</Typography>
         : (
           <Box sx={{ overflowX: 'auto' }}>
           <Table size="small" sx={{ minWidth: 360 }}><TableBody>
@@ -445,11 +466,11 @@ export const ImagesPanel: React.FC = () => {
     if (!a) return null;
     const inFile = fileAliases.has(a), inLib = libAliases.has(a);
     if (dialog.scope === 'file') {
-      if (inFile) return { block: true, text: `“${a}” is already defined in this file — edit that one, or choose another alias.` };
-      if (inLib) return { text: `The shared library also has “${a}”. This deck will show the image added here.` };
+      if (inFile) return { block: true, text: t('“{alias}” is already defined in this file — edit that one, or choose another alias.', { alias: a }) };
+      if (inLib) return { text: t('The shared library also has “{alias}”. This deck will show the image added here.', { alias: a }) };
     } else {
-      if (inLib) return { replaces: true, text: `“${a}” is already in the shared library — this replaces its image.` };
-      if (inFile) return { text: `This file defines “${a}” too — this deck keeps showing its own; other decks get this one.` };
+      if (inLib) return { replaces: true, text: t('“{alias}” is already in the shared library — this replaces its image.', { alias: a }) };
+      if (inFile) return { text: t('This file defines “{alias}” too — this deck keeps showing its own; other decks get this one.', { alias: a }) };
     }
     return null;
   })();
@@ -463,22 +484,22 @@ export const ImagesPanel: React.FC = () => {
       onDrop={(e) => { if (!isImageDrag(e)) return; e.preventDefault(); setDragOver(false); imageFromTransfer(e.dataTransfer).then((v) => { if (v) openAddWithValue(v); }); }}
       sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'var(--app-bg-panel)', overflowY: 'auto', outline: 'none', position: 'relative', ...(dragOver ? { boxShadow: 'inset 0 0 0 2px var(--app-accent)' } : {}) }}>
       <Box sx={{ p: 0.75, borderBottom: '1px solid var(--app-border)', position: 'sticky', top: 0, zIndex: 2, bgcolor: 'var(--app-bg-panel)' }}>
-        <TextField value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name / description / tag…"
+        <TextField value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search name / description / tag…')}
           size="small" fullWidth variant="outlined"
           slotProps={{ input: {
             startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" sx={{ color: 'var(--app-text-disabled)' }} /></InputAdornment>),
             sx: { color: 'var(--app-text-secondary)', fontSize: '0.8rem', bgcolor: 'var(--app-bg-editor)', '& fieldset': { borderColor: 'var(--app-border-subtle)' }, '&:hover fieldset': { borderColor: 'var(--app-border-strong)' } },
           } }} />
       </Box>
-      {renderSection('In this file', img.fileImages, 'file')}
-      {renderSection('Shared library', img.libraryImages, 'library')}
+      {renderSection(t('In this file'), img.fileImages, 'file')}
+      {renderSection(t('Shared library'), img.libraryImages, 'library')}
       <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.66rem', textAlign: 'center', p: 1 }}>
-        Drop or paste an image / image URL here to add it.
+        {t('Drop or paste an image / image URL here to add it.')}
       </Typography>
 
       <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="xs" fullWidth
         slotProps={{ paper: { sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text-secondary)', backgroundImage: 'none' } } }}>
-        <DialogTitle sx={{ fontSize: '0.95rem' }}>{dialog?.mode === 'add' ? 'Add image' : `Edit “${dialog?.alias}”`}</DialogTitle>
+        <DialogTitle sx={{ fontSize: '0.95rem' }}>{dialog?.mode === 'add' ? t('Add image') : t('Edit “{alias}”', { alias: dialog?.alias })}</DialogTitle>
         <DialogContent
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => { e.preventDefault(); imageFromTransfer(e.dataTransfer).then((v) => { if (v) setDialog((d) => (d ? { ...d, value: v } : d)); }); }}
@@ -492,19 +513,19 @@ export const ImagesPanel: React.FC = () => {
           <Stack spacing={1.5} sx={{ pt: 0.5 }}>
             {dialog?.mode === 'add' && (
               <Box>
-                <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.72rem', mb: 0.5 }}>Where to store this image</Typography>
+                <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.72rem', mb: 0.5 }}>{t('Where to store this image')}</Typography>
                 <ToggleButtonGroup exclusive fullWidth size="small" value={dialog?.scope}
                   onChange={(_e, v) => v && setDialog((d) => (d ? { ...d, scope: v } : d))}>
-                  <ToggleButton value="file" sx={scopeBtnSx}><InsertDriveFileOutlinedIcon fontSize="small" sx={{ mr: 0.5 }} />This file</ToggleButton>
-                  <ToggleButton value="library" sx={scopeBtnSx}><CollectionsBookmarkOutlinedIcon fontSize="small" sx={{ mr: 0.5 }} />Shared library</ToggleButton>
+                  <ToggleButton value="file" sx={scopeBtnSx}><InsertDriveFileOutlinedIcon fontSize="small" sx={{ mr: 0.5 }} />{t('This file')}</ToggleButton>
+                  <ToggleButton value="library" sx={scopeBtnSx}><CollectionsBookmarkOutlinedIcon fontSize="small" sx={{ mr: 0.5 }} />{t('Shared library')}</ToggleButton>
                 </ToggleButtonGroup>
                 <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.66rem', mt: 0.5 }}>
-                  {dialog?.scope === 'file' ? 'Embedded in this deck — travels with the file.' : 'Reusable across decks — saved under .mdp/images/.'}
+                  {dialog?.scope === 'file' ? t('Embedded in this deck — travels with the file.') : t('Reusable across decks — saved under .mdp/images/.')}
                 </Typography>
               </Box>
             )}
             <Box>
-              <TextField label="Alias" size="small" fullWidth value={dialog?.alias || ''} disabled={dialog?.mode === 'edit'}
+              <TextField label={t('Alias')} size="small" fullWidth value={dialog?.alias || ''} disabled={dialog?.mode === 'edit'}
                 onChange={(e) => setDialog((d) => (d ? { ...d, alias: e.target.value.replace(/[^\w-]/g, '') } : d))}
                 variant="outlined"
                 slotProps={{
@@ -512,7 +533,7 @@ export const ImagesPanel: React.FC = () => {
                   input: { sx: { color: 'var(--app-text-secondary)', '& .MuiInputBase-input.Mui-disabled': { WebkitTextFillColor: 'var(--app-text-disabled)' } } },
                 }} />
               <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.68rem', mt: 0.4, ml: 0.25 }}>
-                Reference as ![alt](@alias)
+                {t('Reference as ![alt](@alias)')}
               </Typography>
               {aliasNote && (
                 <Typography sx={{ color: 'var(--app-warning)', fontSize: '0.68rem', mt: 0.4, ml: 0.25 }}>
@@ -522,24 +543,24 @@ export const ImagesPanel: React.FC = () => {
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               {dialog?.value
-                ? <img src={img.resolveThumb(dialog.value)} alt="preview" className="mdp-transparency-checker mdp-transparency-checker--sm"
+                ? <img src={img.resolveThumb(dialog.value)} alt={t('preview')} className="mdp-transparency-checker mdp-transparency-checker--sm"
                     style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 4 }} />
                 : <Box sx={{ width: 48, height: 48, bgcolor: 'var(--app-bg-editor)', borderRadius: 1 }} />}
               <Button component="label" size="small" startIcon={<UploadFileIcon />} sx={{ color: 'var(--app-accent)' }}>
-                Upload
+                {t('Upload')}
                 <input hidden type="file" accept="image/*" onChange={(e) => onUpload(e.target.files?.[0])} />
               </Button>
               <Button size="small" startIcon={<AccountTreeIcon />} sx={{ color: 'var(--app-accent)' }}
                 onClick={() => window.dispatchEvent(new CustomEvent('mdp-open-drawio-for-image', { detail: { value: dialog?.value || '' } }))}>
-                Diagram
+                {t('Diagram')}
               </Button>
             </Box>
-            <TextField label="…or URL / path" size="small" value={dialogIsData ? '' : (dialog?.value || '')}
-              placeholder={dialogIsData ? 'Using uploaded image data' : 'https://… or relative/path.png'}
+            <TextField label={t('…or URL / path')} size="small" value={dialogIsData ? '' : (dialog?.value || '')}
+              placeholder={dialogIsData ? t('Using uploaded image data') : t('https://… or relative/path.png')}
               onChange={(e) => setDialog((d) => (d ? { ...d, value: e.target.value } : d))}
               variant="outlined"
               slotProps={{ inputLabel: { sx: { color: 'var(--app-text-disabled)' } }, input: { sx: { color: 'var(--app-text-secondary)' } } }} />
-            <TextField label="Description (optional)" size="small" value={dialog?.description || ''}
+            <TextField label={t('Description (optional)')} size="small" value={dialog?.description || ''}
               onChange={(e) => setDialog((d) => (d ? { ...d, description: e.target.value } : d))}
               multiline maxRows={3} variant="outlined"
               slotProps={{ inputLabel: { sx: { color: 'var(--app-text-disabled)' } }, input: { sx: { color: 'var(--app-text-secondary)' } } }} />
@@ -551,16 +572,16 @@ export const ImagesPanel: React.FC = () => {
                     sx={{ color: 'var(--app-accent)', bgcolor: 'var(--app-accent-soft)' }} />
                 ))}
                 renderInput={(params) => (
-                  <TextField {...params} label="Tags (optional)" placeholder="Add tag + Enter" variant="outlined"
+                  <TextField {...params} label={t('Tags (optional)')} placeholder={t('Add tag + Enter')} variant="outlined"
                     slotProps={{ inputLabel: { sx: { color: 'var(--app-text-disabled)' } } }} sx={{ '& .MuiInputBase-input': { color: 'var(--app-text-secondary)' } }} />
                 )} />
             )}
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDialog(null)} sx={{ color: 'var(--app-text-muted)' }}>Cancel</Button>
+          <Button onClick={() => setDialog(null)} sx={{ color: 'var(--app-text-muted)' }}>{t('Cancel')}</Button>
           <Button onClick={submit} disabled={!dialog?.alias.trim() || !dialog?.value.trim() || !!aliasNote?.block} variant="contained">
-            {dialog?.mode === 'add' ? (aliasNote?.replaces ? 'Replace' : 'Add') : 'Save'}
+            {dialog?.mode === 'add' ? (aliasNote?.replaces ? t('Replace') : t('Add')) : t('Save')}
           </Button>
         </DialogActions>
       </Dialog>
@@ -577,18 +598,24 @@ const FOCUS_MARKS_KEY = 'mdp.preview.focusTargets';
 const REVIEW_FLASH_MS = 2600;
 // The edit-layout mode's "add ink" menu: the shape the next drawing on the slide makes.
 const INK_TOOLS: [string, string, string][] = [
-  ['arrow', '→', 'Arrow — press where it starts, release on what it points at'],
-  ['line', '—', 'Line (no head)'],
-  ['circle', '◯', 'Circle — click a place'],
-  ['box', '▭', 'Box'],
-  ['underline', '＿', 'Underline'],
-  ['cross', '✕', 'Cross out'],
-  ['check', '✓', 'Check mark'],
-  ['bracket', '〕', 'Bracket'],
+  ['arrow', '→', N_('Arrow — press where it starts, release on what it points at')],
+  ['line', '—', N_('Line (no head)')],
+  ['circle', '◯', N_('Circle — click a place')],
+  ['box', '▭', N_('Box')],
+  ['underline', '＿', N_('Underline')],
+  ['cross', '✕', N_('Cross out')],
+  ['check', '✓', N_('Check mark')],
+  ['bracket', '〕', N_('Bracket')],
 ];
+// The shape's name in "Drawing a new … on the slide" (English: the shape's own id).
+const INK_SHAPE_NAMES: Record<string, string> = {
+  arrow: N_('arrow'), line: N_('line'), circle: N_('circle'), box: N_('box'),
+  underline: N_('underline'), cross: N_('cross'), check: N_('check'), bracket: N_('bracket'),
+};
 const HAS_CUE = /\[\[\s*(?:look|mark|clear|ink)\s*(?::|\]\])/i;
 
 export const PreviewPanel: React.FC = () => {
+  useLang();
   const p = usePreview();
   const h = useHeaderActions();
   const [exportAnchor, setExportAnchor] = useState<null | HTMLElement>(null);
@@ -672,32 +699,30 @@ export const PreviewPanel: React.FC = () => {
       {/* wraps when the preview is narrow (Story beside it): a button cut off could not be pressed */}
       <Stack direction="row" sx={{ ...toolbarSx, flexWrap: 'wrap', rowGap: 0.25 }} spacing={0.25} useFlexGap>
         { isElectron() ? ( <></> ) : (
-          <Tooltip title="Switch to Remote Mode"><IconButton size="small" sx={toolBtnSx} onClick={h.onSwitchToRemote}><SmartphoneIcon fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title={t('Switch to Remote Mode')}><IconButton size="small" sx={toolBtnSx} onClick={h.onSwitchToRemote}><SmartphoneIcon fontSize="small" /></IconButton></Tooltip>
         ) }
-        <Tooltip title="Connect Remote"><IconButton size="small" sx={toolBtnSx} onClick={h.onOpenConnectDialog}><DevicesIcon fontSize="small" /></IconButton></Tooltip>
-        <Tooltip title={p.livePreview ? 'Live preview on — click to pause auto-parsing while typing' : 'Live preview paused — edits are not parsed until you apply'}>
+        <Tooltip title={t('Connect Remote')}><IconButton size="small" sx={toolBtnSx} onClick={h.onOpenConnectDialog}><DevicesIcon fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title={p.livePreview ? t('Live preview on — click to pause auto-parsing while typing') : t('Live preview paused — edits are not parsed until you apply')}>
           <span><IconButton size="small" sx={{ ...toolBtnSx, color: p.livePreview ? 'var(--app-accent)' : 'var(--app-warning)' }} onClick={p.onToggleLivePreview}>{p.livePreview ? <SyncIcon fontSize="small" /> : <SyncDisabledIcon fontSize="small" />}</IconButton></span>
         </Tooltip>
         {!p.livePreview && (
-          <Tooltip title={p.previewStale ? 'Apply edits to the preview now' : 'Preview is up to date'}>
+          <Tooltip title={p.previewStale ? t('Apply edits to the preview now') : t('Preview is up to date')}>
             <span><IconButton size="small" sx={{ ...toolBtnSx, color: p.previewStale ? 'var(--app-warning)' : 'var(--app-text-muted)' }} onClick={p.onApplyPreview}><RefreshIcon fontSize="small" /></IconButton></span>
           </Tooltip>
         )}
-        <Tooltip title="Reload slides — re-fetch replaced images / referenced files (bypass cache)">
+        <Tooltip title={t('Reload slides — re-fetch replaced images / referenced files (bypass cache)')}>
           <IconButton size="small" sx={toolBtnSx} onClick={p.onReloadSlides}><CachedIcon fontSize="small" /></IconButton>
         </Tooltip>
-        <Tooltip title={p.canEditLayout ? 'Edit layout (move/resize/rotate modules; reshape the [[ink]] of the script — drag its ends or middle)' : 'Edit layout — open the slide being previewed to enable'}>
+        <Tooltip title={p.canEditLayout ? t('Edit layout (move/resize/rotate modules; reshape the [[ink]] of the script — drag its ends or middle)') : t('Edit layout — open the slide being previewed to enable')}>
           <span><IconButton size="small" sx={{ ...toolBtnSx, color: p.editLayout ? 'var(--app-accent)' : 'var(--app-text-muted)' }} disabled={!p.canEditLayout} onClick={p.onToggleEditLayout}><ControlCameraIcon fontSize="small" /></IconButton></span>
         </Tooltip>
         {p.editLayout && (
-          <Tooltip title={`Grid snap ${p.snapOn ? 'on' : 'off'} (hold Alt to bypass)`}>
+          <Tooltip title={p.snapOn ? t('Grid snap on (hold Alt to bypass)') : t('Grid snap off (hold Alt to bypass)')}>
             <span><IconButton size="small" sx={{ ...toolBtnSx, color: p.snapOn ? 'var(--app-accent)' : 'var(--app-text-muted)' }} onClick={p.onToggleSnap}><GridOnIcon fontSize="small" /></IconButton></span>
           </Tooltip>
         )}
         {p.editLayout && p.canEditLayout && (
-          <Tooltip title={inkTool
-            ? `Drawing a new ${inkTool} on the slide — then pick the narration line it goes with. Esc or click here to stop`
-            : 'Add ink — pick a shape, draw it on the slide, then pick the narration line it goes with (or right-click a place on the slide)'}>
+          <Tooltip title={inkTool ? t('Drawing a new {shape} on the slide — then pick the narration line it goes with. Esc or click here to stop', { shape: INK_SHAPE_NAMES[inkTool] ? t(INK_SHAPE_NAMES[inkTool]) : inkTool }) : t('Add ink — pick a shape, draw it on the slide, then pick the narration line it goes with (or right-click a place on the slide)')}>
             <IconButton size="small" sx={{ ...toolBtnSx, color: inkTool ? 'var(--app-accent)' : 'var(--app-text-muted)' }}
               onClick={(e) => (inkTool ? setInkTool(null) : setInkMenu(e.currentTarget))}><DrawIcon fontSize="small" /></IconButton>
           </Tooltip>
@@ -706,38 +731,40 @@ export const PreviewPanel: React.FC = () => {
         <Menu anchorEl={inkMenu} open={!!inkMenu} onClose={() => setInkMenu(null)} transitionDuration={{ enter: 120, exit: 0 }}>
           {INK_TOOLS.map(([shape, icon, label]) => (
             <MenuItem key={shape} dense onClick={() => { setInkMenu(null); setInkTool(shape); }}>
-              <ListItemIcon sx={{ fontSize: '1.05rem', color: 'inherit' }}>{icon}</ListItemIcon>{label}
+              <ListItemIcon sx={{ fontSize: '1.05rem', color: 'inherit' }}>{icon}</ListItemIcon>{t(label)}
             </MenuItem>
           ))}
         </Menu>
         <Box sx={{ flex: 1 }} />
         {deckHasCues && (
-          <Tooltip title={focusMarks
-            ? 'Focus targets shown — what each [[look]] / [[mark]] of this slide points at, outlined and numbered, and where its [[ink]] runs (preview only). Click to hide'
-            : 'Show the focus targets — outline what each [[look]] / [[mark]] of this slide points at, and where its [[ink]] runs (preview only; never in the slideshow)'}>
+          <Tooltip title={focusMarks ? t('Focus targets shown — what each [[look]] / [[mark]] of this slide points at, outlined and numbered, and where its [[ink]] runs (preview only). Click to hide') : t('Show the focus targets — outline what each [[look]] / [[mark]] of this slide points at, and where its [[ink]] runs (preview only; never in the slideshow)')}>
             <IconButton size="small" sx={{ ...toolBtnSx, color: focusMarks ? 'var(--app-accent)' : 'var(--app-text-muted)' }} onClick={toggleFocusMarks}>
               {focusMarks ? <CenterFocusStrongIcon fontSize="small" /> : <CenterFocusWeakIcon fontSize="small" />}
             </IconButton>
           </Tooltip>
         )}
         {h.answers && (
-          <Tooltip title={h.answers.hidden
-            ? 'Answers hidden — @answer blocks are blank frames (handout). Preview, slideshow and every export follow. Click to show them'
-            : 'Answers shown (instructor copy). Click to hide the @answer blocks — e.g. to print a handout'}>
+          <Tooltip title={h.answers.hidden ? t('Answers hidden — @answer blocks are blank frames (handout). Preview, slideshow and every export follow. Click to show them') : t('Answers shown (instructor copy). Click to hide the @answer blocks — e.g. to print a handout')}>
             <IconButton size="small" sx={{ ...toolBtnSx, color: h.answers.hidden ? 'var(--app-warning)' : 'var(--app-accent)' }} onClick={h.answers.onToggle}>
               {h.answers.hidden ? <FactCheckOutlinedIcon fontSize="small" /> : <FactCheckIcon fontSize="small" />}
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title="Open Presenter View"><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onOpenPresenter}><PresentToAllIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Open Output Window (slide only, aspect-locked — share/capture this instead of the whole screen)"><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onOpenOutput}><BrandingWatermarkIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Rehearse (read @script aloud + time vs @time)"><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onRehearse}><RecordVoiceOverIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Auto-play with narration (read @script aloud, auto-advance; [[step]] drives builds)"><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onAutoPlay}><SmartDisplayIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Start Slideshow (F5)"><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onToggleSlideshow}><PlayArrowIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Slide Overview"><span><IconButton size="small" sx={{ ...toolBtnSx, color: h.isSlideOverview ? 'var(--app-text-strong)' : 'var(--app-text-muted)' }} disabled={!h.canPresent} onClick={h.onToggleOverview}><GridViewIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t('Open Presenter View')}><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onOpenPresenter}><PresentToAllIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t('Open Output Window (slide only, aspect-locked — share/capture this instead of the whole screen)')}><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onOpenOutput}><BrandingWatermarkIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t('Rehearse (read @script aloud + time vs @time)')}><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onRehearse}><RecordVoiceOverIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t('Auto-play with narration (read @script aloud, auto-advance; [[step]] drives builds)')}><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onAutoPlay}><SmartDisplayIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t('Start Slideshow (F5)')}><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onToggleSlideshow}><PlayArrowIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t('Slide Overview')}><span><IconButton size="small" sx={{ ...toolBtnSx, color: h.isSlideOverview ? 'var(--app-text-strong)' : 'var(--app-text-muted)' }} disabled={!h.canPresent} onClick={h.onToggleOverview}><GridViewIcon fontSize="small" /></IconButton></span></Tooltip>
         {p.review && (
           // short and not interactive: the menu opens right under it
-          <Tooltip disableInteractive title={`Working with an AI: Story, Slide Plan, Personas, Review, AI Folder${attention.length ? ` — ${attention.length} open in the review` : ''}${openReview.length > attention.length ? ` · ${openReview.length - attention.length} later` : ''}`}>
+          <Tooltip disableInteractive title={(() => {
+            const open = attention.length, later = openReview.length - attention.length;
+            if (open && later > 0) return t('Working with an AI: Story, Slide Plan, Personas, Review, AI Folder — {open} open in the review · {later} later', { open, later });
+            if (open) return t('Working with an AI: Story, Slide Plan, Personas, Review, AI Folder — {open} open in the review', { open });
+            if (later > 0) return t('Working with an AI: Story, Slide Plan, Personas, Review, AI Folder · {later} later', { later });
+            return t('Working with an AI: Story, Slide Plan, Personas, Review, AI Folder');
+          })()}>
             <IconButton size="small" sx={{ ...toolBtnSx, position: 'relative' }} onClick={(e) => setAiMenu(e.currentTarget)} className="mdp-ai-support-button mdp-review-button">
               <AutoAwesomeOutlinedIcon fontSize="small" />
               {attention.length > 0 && (
@@ -747,7 +774,7 @@ export const PreviewPanel: React.FC = () => {
           </Tooltip>
         )}
         <AiPanelsMenu anchorEl={aiMenu} onClose={() => setAiMenu(null)} />
-        <Tooltip title="Export (PDF / PowerPoint / images / narrated video)">
+        <Tooltip title={t('Export (PDF / PowerPoint / images / narrated video)')}>
           <span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent || h.pptxBusy} onClick={(e) => setExportAnchor(e.currentTarget)}>
             {h.pptxBusy ? <CircularProgress size={16} sx={{ color: 'var(--app-accent)' }} /> : <FileDownloadIcon fontSize="small" />}
           </IconButton></span>
@@ -757,34 +784,34 @@ export const PreviewPanel: React.FC = () => {
           {h.answers && (
             <MenuItem onClick={h.answers.onToggle} dense>
               <ListItemIcon>{h.answers.hidden ? <CheckBoxOutlineBlankIcon fontSize="small" /> : <CheckBoxIcon fontSize="small" />}</ListItemIcon>
-              Include answers (@answer blocks)
+              {t('Include answers (@answer blocks)')}
             </MenuItem>
           )}
           {h.answers && <Divider />}
           <MenuItem onClick={() => { setExportAnchor(null); h.onPrint(); }} dense>
-            <ListItemIcon><PrintIcon fontSize="small" /></ListItemIcon>Export PDF
+            <ListItemIcon><PrintIcon fontSize="small" /></ListItemIcon>{t('Export PDF')}
           </MenuItem>
           {h.onExportPptx && <Divider />}
           {h.onExportPptx && (
             <MenuItem onClick={() => { setExportAnchor(null); h.onExportPptx!(); }} dense>
-              <ListItemIcon><SlideshowIcon fontSize="small" /></ListItemIcon>PowerPoint — slides as pictures, script in the notes
+              <ListItemIcon><SlideshowIcon fontSize="small" /></ListItemIcon>{t('PowerPoint — slides as pictures, script in the notes')}
             </MenuItem>
           )}
           {h.onExportImages && <Divider />}
           {h.onExportImages && (
             <MenuItem onClick={() => { setExportAnchor(null); h.onExportImages!(); }} dense disabled={!!h.imagesBusy}>
-              <ListItemIcon><ImageIcon fontSize="small" /></ListItemIcon>Images — one PNG per slide
+              <ListItemIcon><ImageIcon fontSize="small" /></ListItemIcon>{t('Images — one PNG per slide')}
             </MenuItem>
           )}
           {h.onExportVideo && <Divider />}
           {h.onExportVideo && (
             <MenuItem onClick={() => { setExportAnchor(null); h.onExportVideo!(); }} dense>
-              <ListItemIcon><MovieIcon fontSize="small" /></ListItemIcon>Narrated video (MP4) — no slideshow needed…
+              <ListItemIcon><MovieIcon fontSize="small" /></ListItemIcon>{t('Narrated video (MP4) — no slideshow needed…')}
             </MenuItem>
           )}
         </Menu>
         {p.onEditDrawio && (
-          <Button variant="text" size="small" startIcon={<EditIcon fontSize="small" />} onClick={p.onEditDrawio} sx={{ ...toolBtnSx, ml: 1, textTransform: 'none', fontSize: '0.75rem' }}>Edit Diagram</Button>
+          <Button variant="text" size="small" startIcon={<EditIcon fontSize="small" />} onClick={p.onEditDrawio} sx={{ ...toolBtnSx, ml: 1, textTransform: 'none', fontSize: '0.75rem' }}>{t('Edit Diagram')}</Button>
         )}
       </Stack>
 
@@ -793,11 +820,11 @@ export const PreviewPanel: React.FC = () => {
           {/* Dedicated bar so the control is never hidden behind a large image. */}
           <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', px: 1, py: 0.5, bgcolor: 'var(--app-bg-editor)', borderBottom: '1px solid var(--app-border)' }}>
             <Button size="small" startIcon={<CloseIcon fontSize="small" />} onClick={p.onClosePreviewImage}
-              sx={{ color: 'var(--app-accent)', textTransform: 'none', fontSize: '0.78rem' }}>Back to slides</Button>
-            <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.7rem', ml: 1 }}>Image preview</Typography>
+              sx={{ color: 'var(--app-accent)', textTransform: 'none', fontSize: '0.78rem' }}>{t('Back to slides')}</Button>
+            <Typography sx={{ color: 'var(--app-text-disabled)', fontSize: '0.7rem', ml: 1 }}>{t('Image preview')}</Typography>
           </Box>
           <Box sx={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', p: 2 }}>
-            <img src={p.previewImage} alt="preview" className="mdp-transparency-checker"
+            <img src={p.previewImage} alt={t('preview')} className="mdp-transparency-checker"
               style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }} />
           </Box>
         </Box>
@@ -812,7 +839,7 @@ export const PreviewPanel: React.FC = () => {
         </Box>
       ) : p.slides.length === 0 ? (
         <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--app-bg-editor)' }}>
-          <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)' }}>No slide preview for this file.</Typography>
+          <Typography variant="body1" sx={{ color: 'var(--app-text-disabled)' }}>{t('No slide preview for this file.')}</Typography>
         </Box>
       ) : (
         <div
@@ -870,7 +897,7 @@ export const PreviewPanel: React.FC = () => {
                   {/* Isolate the live slide render: a bad directive/markup throws here,
                       not up through the whole editor. Recovers as soon as the slide's
                       html/raw changes (i.e. the user edits the offending markup). */}
-                  <ErrorBoundary label="Slide preview" resetKeys={[slide.html, slide.raw]}>
+                  <ErrorBoundary label={t('Slide preview')} resetKeys={[slide.html, slide.raw]}>
                     <SlideView
                       html={slide.html} raw={slide.raw} basePath={p.basePath} pageNumber={slide.pageNumber} className={slide.className}
                       isActive={true} slideSize={p.slideSize} isEnabledPointerEvents={p.mode === 'view'} header={slide.header} footer={slide.footer}
@@ -967,6 +994,7 @@ export const FileEditorPanel: React.FC<IDockviewPanelProps<{ tabId: string }>> =
 };
 
 export const FileTab: React.FC<IDockviewPanelHeaderProps<{ tabId: string }>> = (props) => {
+  useLang();
   const e = useEditor();
   const tabId = props.params.tabId;
   const tab = e.tabs.find(t => t.id === tabId);
@@ -1007,14 +1035,14 @@ export const FileTab: React.FC<IDockviewPanelHeaderProps<{ tabId: string }>> = (
         slotProps={darkMenuSlotProps}
       >
         <MenuItem onClick={(ev) => runAndClose(() => { const i = indexOf(); if (i !== -1) e.onTabClose(ev, i); })}>
-          <ListItemIcon><CloseIcon fontSize="small" /></ListItemIcon> Close
+          <ListItemIcon><CloseIcon fontSize="small" /></ListItemIcon> {t('Close')}
         </MenuItem>
         <Divider />
         <MenuItem disabled={e.tabs.length <= 1} onClick={() => runAndClose(() => { const i = indexOf(); if (i !== -1) e.closeOtherTabs(i); })}>
-          <ListItemIcon><CloseFullscreenIcon fontSize="small" /></ListItemIcon> Close Others
+          <ListItemIcon><CloseFullscreenIcon fontSize="small" /></ListItemIcon> {t('Close Others')}
         </MenuItem>
         <MenuItem onClick={() => runAndClose(() => e.closeAllTabs())} sx={{ color: 'var(--app-danger)' }}>
-          <ListItemIcon><ClearAllIcon fontSize="small" sx={{ color: 'var(--app-danger)' }} /></ListItemIcon> Close All
+          <ListItemIcon><ClearAllIcon fontSize="small" sx={{ color: 'var(--app-danger)' }} /></ListItemIcon> {t('Close All')}
         </MenuItem>
       </Menu>
     </div>

@@ -2,11 +2,12 @@ import { StateField, type EditorState } from '@codemirror/state';
 import { Decoration, type DecorationSet, WidgetType, EditorView } from '@codemirror/view';
 import { findImageDefRanges } from '../images/imageRegistry';
 import { changeCannotAffectMarkers } from './extensions/decoChangeMap';
+import { t } from '../../i18n';
 
 class Base64Widget extends WidgetType {
   toDOM() {
     const span = document.createElement("span");
-    span.textContent = " 🖼️ Image Data ";
+    span.textContent = ` 🖼️ ${t('Image Data')} `;
     span.style.backgroundColor = "var(--app-bg-elevated)";
     span.style.color = "var(--app-text-secondary)";
     span.style.borderRadius = "4px";

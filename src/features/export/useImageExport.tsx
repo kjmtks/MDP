@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { apiClient, isElectron } from '../../api/apiClient';
 import { toPngDataUrl } from './pptxExport';
 import type { RasterizeOptions, RasterizeResult } from '../remote/capture/captureTypes';
+import { t, useLang } from '../../i18n';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
@@ -31,13 +32,14 @@ export interface ImageExportState {
  * PowerPoint image export, so the output matches the deck's @resolution exactly.
  */
 export function useImageExport({ slides, slideSize, basePath, themeCssUrl, deckPath, rasterize, onSaved }: Opts): ImageExportState {
+  useLang();
   const [exporting, setExporting] = useState<ImageExportState['exporting']>(null);
 
   const exportImages = useCallback(async () => {
     if (exporting) return;
     const visible = slides.filter((s: Slide) => !s.isHidden);
     // Never fail silently — a no-op click is indistinguishable from a broken one.
-    if (!visible.length) { alert('Image export: this deck has no visible slides.'); return; }
+    if (!visible.length) { alert(t('Image export: this deck has no visible slides.')); return; }
 
     // `dir/talk.slide.md` → stem = 'talk'
     const full = deckPath || 'slides.slide.md';
@@ -48,7 +50,7 @@ export function useImageExport({ slides, slideSize, basePath, themeCssUrl, deckP
 
     // Ask once where the images go. The web build has no filesystem access, so it
     // falls back to the browser's own save UI (one download per slide).
-    const dir = await apiClient.pickFile({ title: 'Choose a folder for the exported images', directory: true });
+    const dir = await apiClient.pickFile({ title: t('Choose a folder for the exported images'), directory: true });
     if (!dir && isElectron()) return; // cancelled
 
     setExporting({ done: 0, total: visible.length });
@@ -63,15 +65,15 @@ export function useImageExport({ slides, slideSize, basePath, themeCssUrl, deckP
           const sep = /\\/.test(dir) ? '\\' : '/';
           await apiClient.writeBinaryToPath(`${dir}${dir.endsWith(sep) ? '' : sep}${name}`, b64);
         } else {
-          await apiClient.saveBinaryWithDialog(name, b64, { name: 'PNG Image', ext: 'png', mime: 'image/png' });
+          await apiClient.saveBinaryWithDialog(name, b64, { name: t('PNG Image'), ext: 'png', mime: 'image/png' });
         }
         written.push(name);
         setExporting({ done: i + 1, total: visible.length });
       }
-      onSaved?.(written.length === 1 ? written[0] : `${written.length} images (${written[0]} …)`);
+      onSaved?.(written.length === 1 ? written[0] : t('{n} images ({first} …)', { n: written.length, first: written[0] }));
     } catch (e) {
       console.error('Image export failed', e);
-      alert('Image export failed: ' + ((e as Error)?.message || e));
+      alert(t('Image export failed: {error}', { error: (e as Error)?.message || e }));
     } finally {
       setExporting(null);
     }

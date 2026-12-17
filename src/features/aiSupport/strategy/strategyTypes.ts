@@ -2,6 +2,7 @@
 // through the service's area 'strategy'). The renderer never checks a definition itself:
 // every edit of the draft goes through op 'check', which gives back the definition made
 // regular, its problems and its arrows.
+import { N_, t } from '../../../i18n';
 
 export type StepType = 'story' | 'generate' | 'audienceCheck' | 'presenterCheck' | 'review' | 'deckCheck' | 'ask' | 'branch' | 'done';
 export type UseKind = 'audienceCheck' | 'presenterCheck' | 'review' | 'ask';
@@ -147,4 +148,52 @@ export function fmtMetric(unit: string | undefined, v: number | null | undefined
   if (v == null || !Number.isFinite(v)) return '—';
   if (unit === 'share') return `${Math.round(v * 1000) / 10} %`;
   return String(Math.round(v * 10) / 10);
+}
+
+// ---- the service's words in the UI's language -------------------------------------------
+/** The names and help of the step types and the metrics, as the service sends them (op
+ *  'meta', in English): marked here for the dictionary, shown through t().
+ *  KEEP IN STEP with TYPES and METRICS in app/strategy.cjs. */
+export const META_WORDS = [
+  N_('Story graph'), N_('Build or revise the story graph (the deck\'s flow file), reflecting the checks\' results.'),
+  N_('Make the slides'), N_('Make or revise the slides so that they follow the story graph.'),
+  N_('Audience check'), N_('Each audience persona the deck is for predicts how it takes each slide.'),
+  N_('Presenter check'), N_('The presenter persona: can they give each slide comfortably, and what must they learn first.'),
+  N_('Review round'), N_('One round of the reviewer and the reviser (the review findings on the slides).'),
+  N_('Deck check'), N_('check_deck, and fix what it reports.'),
+  N_('Ask the person'), N_('A question only the person can answer; the run waits for the answer.'),
+  N_('Branch'), N_('Go one way or the other on a number MDP computes; `maxLoops` limits how often it may send the run back.'),
+  N_('Done'), N_('The end: the AI reports to the person.'),
+  N_('Audience: above target, weighted by the targets'),
+  N_('Audience: slide × persona above target'),
+  N_('Audience: mean shortfall (points)'),
+  N_('Audience: mean predicted satisfaction'),
+  N_('Presenter: slides comfortable (≥ target)'),
+  N_('Presenter: comfortable, weighted by the targets'),
+  N_('Presenter: mean mastery'),
+  N_('Presenter: slides below ready (mastery < 60)'),
+  N_('Story graph: errors in its analysis'),
+  N_('Story graph: warnings in its analysis'),
+  N_('Review: open findings'),
+  N_('Review: open major findings'),
+  N_('Review: open major or minor findings to fix (not questions, not "later")'),
+];
+
+/** A step type's name in the UI's language (its id while the service's words are not in). */
+export function typeName(meta: StrategyMeta | null | undefined, type: string): string {
+  const l = meta?.types[type]?.label;
+  return l ? t(l) : type;
+}
+
+/** A step's name: its own label, else its type's name. The service fills a step without a
+ *  label with its type's English name — that one is shown as the type's name too. */
+export function stepLabel(meta: StrategyMeta | null | undefined, s: { type: string; label?: string }): string {
+  const own = s.label && s.label !== meta?.types[s.type]?.label ? s.label : '';
+  return own || typeName(meta, s.type);
+}
+
+/** A metric's name in the UI's language (its id while the service's words are not in). */
+export function metricName(meta: StrategyMeta | null | undefined, metric: string): string {
+  const l = meta?.metrics[metric]?.label;
+  return l ? t(l) : metric;
 }

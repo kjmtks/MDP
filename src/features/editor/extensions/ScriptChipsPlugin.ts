@@ -4,6 +4,7 @@ import { changeCannotAffectMarkers } from './decoChangeMap';
 import { parseFocusCue, parseScriptAction, type FocusCue } from '../../autoplay/autoplay';
 import { splitMarkdownToBlocks } from '../../slide/parser/slideParser';
 import { cueInForce, type FocusState } from '../../focus/focusState';
+import { t } from '../../../i18n';
 
 // Chips in the editor's read-aloud script (`<!-- @script: … -->`), as in the presenter
 // view's script pane — a presentation can be tried by hand while writing it:
@@ -52,11 +53,11 @@ class ChipWidget extends WidgetType {
     if (d.kind === 'focus') {
       b.className = `cm-mdp-chip cm-mdp-chip-focus${this.on ? ' cm-mdp-chip-on' : ''}`;
       b.textContent = d.cue.kind === 'look' ? '👁' : d.cue.kind === 'mark' ? '🖍' : d.cue.kind === 'ink' ? '🖊' : '✕';
-      b.title = d.cue.kind === 'clear' ? 'Clear the focus on this slide' : (this.on ? 'Shown — click to take it away' : 'Show this on the slide (preview, slideshow, presenter)');
+      b.title = d.cue.kind === 'clear' ? t('Clear the focus on this slide') : (this.on ? t('Shown — click to take it away') : t('Show this on the slide (preview, slideshow, presenter)'));
     } else {
       b.className = 'cm-mdp-chip cm-mdp-chip-event';
       b.textContent = '▶';
-      b.title = `Send the event ${d.topic}${d.args.length ? ` ${d.args.join(' ')}` : ''}`;
+      b.title = t('Send the event {event}', { event: [d.topic, ...d.args].join(' ') });
     }
     // The caret stays where it is: the script must not fold away under the click.
     b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
