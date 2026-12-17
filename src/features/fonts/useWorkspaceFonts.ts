@@ -9,8 +9,10 @@ import { mergeRequirements, requirementStatuses } from './fontRequirements';
 // wins) turned into @font-face rules, plus the folder's default-font variables.
 // Applied to THIS document and published (fontRuntime) for the other surfaces.
 // Also the fonts the chain DECLARES (requirements.json) and where each stands on
-// this computer. Re-fetched when the tree or the scope changes, like the theme list.
-export function useWorkspaceFonts(scopeDirs: string[], fileTree: unknown, defaults: MdpFontDefaults) {
+// this computer. Re-fetched when the scope changes or `refreshKey` does (EditorPage:
+// what the scope's `.mdp/fonts` hold + useFileManager's mdpEpoch — never on every
+// change of the tree, which read every font folder again over SFTP behind a link).
+export function useWorkspaceFonts(scopeDirs: string[], refreshKey: unknown, defaults: MdpFontDefaults) {
   const [fonts, setFonts] = useState<WorkspaceFont[]>([]);
   const [declared, setDeclared] = useState<{ scope: string; fonts: FontRequirement[]; errors: { path: string; error: string }[] }>(
     { scope: '', fonts: [], errors: [] },
@@ -43,7 +45,7 @@ export function useWorkspaceFonts(scopeDirs: string[], fileTree: unknown, defaul
       })
       .catch((e) => console.error('Failed to load font requirements', e));
     return () => { cancelled = true; };
-  }, [scopeDirs, fileTree]);
+  }, [scopeDirs, refreshKey]);
 
   const { body = '', heading = '', mono = '' } = defaults;
   const fontCss = useMemo(

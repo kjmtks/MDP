@@ -39,7 +39,7 @@ const stripBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 const FRONTMATTER_RE = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(\n|$)/;
 // What our frontmatters hold: a block of YAML-like lines with one of these keys is a
 // frontmatter, not a thematic break followed by text.
-const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title)$/;
+const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title|summary|color|icon|target)$/;
 
 /** The text as the frontmatter is looked for in (BOM dropped, LF, no empty lines above
  *  the opening `---`) and its parts: `inner` (null = no frontmatter), `close` (--- or
@@ -226,50 +226,126 @@ function parseSkill(text, folderName) {
 }
 
 // --- listing ------------------------------------------------------------------
-async function listFilesUnder(vfs, resolveTarget, dir, prefix = '', depth = 0, out = []) {
+async function listFilesUnder(vfs, resolveTarget, dir, prefix = '', depth = 0, out = [], mainFile = SKILL_FILE) {
   let entries = [];
   try { entries = await vfs.vfsList(resolveTarget(prefix ? `${dir}/${prefix}` : dir)); } catch { return out; }
   for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (out.length >= MAX_FILES || e.name.startsWith('.')) continue;
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDir) { if (depth < 2) await listFilesUnder(vfs, resolveTarget, dir, rel, depth + 1, out); }
-    else if (rel !== SKILL_FILE) out.push(rel);
+    if (e.isDir) { if (depth < 2) await listFilesUnder(vfs, resolveTarget, dir, rel, depth + 1, out, mainFile); }
+    else if (rel !== mainFile) out.push(rel);
   }
   return out;
 }
 
-/** Every skill available to a deck whose `.mdp` chain is `chain` (root→nearest),
- *  NEAREST winning on a name clash. `resolveTarget` maps a workspace-relative path
- *  to a VFS target (mdplink.resolve / the server's `vres`). `withFiles` also lists
- *  each skill's reference files. */
-async function listSkills(chain, resolveTarget, vfs, { withFiles = false } = {}) {
+// A GUIDE is a folder `<cdir>/<sub>/<name>/` with a main Markdown file and optional
+// reference files: a slide skill (`skills/<name>/SKILL.md`) or a slide paradigm
+// (`paradigm/<name>/PARADIGM.md`, app/paradigms.cjs) — the same format and cascade.
+async function listGuides(chain, resolveTarget, vfs, { withFiles = false, sub = 'skills', file = SKILL_FILE } = {}) {
   const byName = new Map();
   for (const cdir of chain) {
     let dirs = [];
-    try { dirs = (await vfs.vfsList(resolveTarget(`${cdir}/skills`))).filter((e) => e.isDir && NAME_RE.test(e.name)); }
-    catch { continue; }                       // no skills folder in this `.mdp`
+    try { dirs = (await vfs.vfsList(resolveTarget(`${cdir}/${sub}`))).filter((e) => e.isDir && NAME_RE.test(e.name)); }
+    catch { continue; }                       // no such folder in this `.mdp`
     for (const d of dirs.sort((a, b) => a.name.localeCompare(b.name))) {
-      const dir = `${cdir}/skills/${d.name}`;
+      const dir = `${cdir}/${sub}/${d.name}`;
       let text;
-      try { text = String(await vfs.vfsReadText(resolveTarget(`${dir}/${SKILL_FILE}`))); }
-      catch { continue; }                     // a folder without SKILL.md is not a skill
-      const skill = {
+      try { text = String(await vfs.vfsReadText(resolveTarget(`${dir}/${file}`))); }
+      catch { continue; }                     // a folder without its main file is not a guide
+      const guide = {
         ...parseSkill(text.slice(0, MAX_SKILL), d.name),
-        path: `${dir}/${SKILL_FILE}`,
+        path: `${dir}/${file}`,
         dir,
         configDir: cdir,
         ...(text.length > MAX_SKILL ? { truncated: true } : {}),
       };
-      if (withFiles) skill.files = await listFilesUnder(vfs, resolveTarget, dir);
-      byName.set(d.name.toLowerCase(), skill);
+      if (withFiles) guide.files = await listFilesUnder(vfs, resolveTarget, dir, '', 0, [], file);
+      byName.set(d.name.toLowerCase(), guide);
     }
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Every skill available to a deck whose `.mdp` chain is `chain` (root→nearest),
+ *  NEAREST winning on a name clash. `resolveTarget` maps a workspace-relative path
+ *  to a VFS target (mdplink.resolve / the server's `vres`). `withFiles` also lists
+ *  each skill's reference files.
+ *  A skill whose name a SLIDE PARADIGM of the chain also has is left out (2026-12-17:
+ *  the author's skills were moved into paradigms under the same names, and the old
+ *  copies stay for older MDPs — read twice, every rule would count double);
+ *  `withShadowed` keeps them, marked `shadowedBy` (the paradigm's path). */
+async function listSkills(chain, resolveTarget, vfs, { withFiles = false, withShadowed = false } = {}) {
+  const skills = await listGuides(chain, resolveTarget, vfs, { withFiles, sub: 'skills', file: SKILL_FILE });
+  if (!skills.length) return skills;
+  const paradigms = await listGuides(chain, resolveTarget, vfs, { sub: PARADIGM_DIR, file: PARADIGM_FILE });
+  if (!paradigms.length) return skills;
+  const byName = new Map(paradigms.map((p) => [p.name.toLowerCase(), p]));
+  const out = [];
+  for (const s of skills) {
+    const p = byName.get(s.name.toLowerCase());
+    if (!p) out.push(s);
+    else if (withShadowed) out.push({ ...s, shadowedBy: p.path });
+  }
+  return out;
+}
+const PARADIGM_DIR = 'paradigm';
+const PARADIGM_FILE = 'PARADIGM.md';
+
+/** A guide folder's files with their size and time (an SSH listing carries them; a local
+ *  file is stat'ed), the main file included. */
+async function guideFileTimes(vfs, resolveTarget, dir, prefix = '', depth = 0, out = []) {
+  let entries = [];
+  try { entries = await vfs.vfsList(resolveTarget(prefix ? `${dir}/${prefix}` : dir)); } catch { return out; }
+  for (const e of entries) {
+    if (out.length >= MAX_FILES || e.name.startsWith('.')) continue;
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    if (e.isDir) { if (depth < 2) await guideFileTimes(vfs, resolveTarget, dir, rel, depth + 1, out); continue; }
+    let { size, mtime } = e;
+    if (!Number.isFinite(mtime) && vfs.vfsStat) { try { ({ size, mtime } = await vfs.vfsStat(resolveTarget(`${dir}/${rel}`))); } catch { /* unknown */ } }
+    out.push({ rel, size, mtime });
+  }
+  return out;
+}
+
+/**
+ * A skill moved into a slide paradigm of the same name keeps its old copy (2026-12-17: an
+ * older MDP — before the update, or on another computer — still reads and WRITES it, and no
+ * newer MDP reads it any more). Which files of the old copy the paradigm does not have:
+ * changed after the move (later than the paradigm's oldest file by more than a minute — the
+ * files were copied together) or not in the paradigm at all. SKILL.md ↔ PARADIGM.md.
+ */
+async function movedSkillChanges(vfs, resolveTarget, skillDir, paradigmDir) {
+  const [old, now] = await Promise.all([guideFileTimes(vfs, resolveTarget, skillDir), guideFileTimes(vfs, resolveTarget, paradigmDir)]);
+  if (!old.length || !now.length) return [];
+  const times = now.map((f) => f.mtime).filter(Number.isFinite);
+  const movedAt = times.length ? Math.min(...times) : Infinity;
+  const have = new Set(now.map((f) => (f.rel === PARADIGM_FILE ? SKILL_FILE : f.rel)));
+  return old.filter((f) => !have.has(f.rel) || (Number.isFinite(f.mtime) && f.mtime > movedAt + 60000)).map((f) => f.rel)
+    .sort((x, y) => (x === SKILL_FILE ? -1 : y === SKILL_FILE ? 1 : x < y ? -1 : x > y ? 1 : 0));
+}
+
+/** The old skill copies a chain's paradigms replace, each with what changed after the move
+ *  (only those with a change). [{name, paradigm, skill, changed: [files]}] */
+async function movedSkillsChanged(chain, resolveTarget, vfs) {
+  const [pars, olds] = await Promise.all([
+    listGuides(chain, resolveTarget, vfs, { sub: PARADIGM_DIR, file: PARADIGM_FILE }),
+    listGuides(chain, resolveTarget, vfs),
+  ]);
+  const out = [];
+  for (const sk of olds) {
+    const par = findSkill(pars, sk.name);
+    if (!par) continue;
+    const changed = await movedSkillChanges(vfs, resolveTarget, sk.dir, par.dir);
+    if (changed.length) out.push({ name: sk.name, paradigm: par.path, skill: sk.dir, changed });
+  }
+  return out;
+}
+/** What to say about it (one line). */
+const movedSkillNote = (m) => `The old skill copy ${m.skill} (still read by older MDPs) has ${m.changed.join(', ')} changed after it became the slide paradigm ${m.paradigm} — those changes are NOT in effect. Take over what the paradigm lacks (patch_paradigm / write_paradigm), then remove the old copy (delete_skill) once no older MDP uses it.`;
+
 /** A skill's reference files (paths relative to its folder; SKILL.md excluded). */
 function listSkillFiles(skill, resolveTarget, vfs) {
-  return listFilesUnder(vfs, resolveTarget, skill.dir);
+  return listFilesUnder(vfs, resolveTarget, skill.dir, '', 0, [], /\/PARADIGM\.md$/.test(skill.path || '') ? PARADIGM_FILE : SKILL_FILE);
 }
 
 /** Find a skill by folder name (or its frontmatter name), case-insensitively. */
@@ -303,7 +379,8 @@ async function readSkillFile(skill, file, resolveTarget, vfs) {
 }
 
 module.exports = {
-  listSkills, listSkillFiles, findSkill, readSkillFile, checkSkillFilePath, isSkillTextFile,
+  listSkills, listGuides, listSkillFiles, findSkill, readSkillFile, checkSkillFilePath, isSkillTextFile, PARADIGM_DIR, PARADIGM_FILE,
+  movedSkillChanges, movedSkillsChanged, movedSkillNote,
   parseSkill, parseFrontmatter, extractChecklist, isChecklistHeading, SKILL_FILE, NAME_RE,
   splitFrontmatter, strayFrontmatter, strayProblem, setFrontmatterLine, yamlScalar,
 };

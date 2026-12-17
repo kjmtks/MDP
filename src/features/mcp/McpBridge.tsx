@@ -32,6 +32,8 @@ import {
 import { glossaryEntryOf, mergeGlossaries, narrationLang, readWithGlossary, type GlossaryEntry } from '../glossary/glossary';
 import type { RasterizeOptions } from '../remote/capture/captureTypes';
 import { REVIEW_CHANGED_EVENT } from '../review/useDeckReview';
+import { announceAiChange } from '../aiSupport/aiEvents';
+import { specExtrasFor } from '../aiSupport/personas/personaApi';
 import { editorFormOf, type DiskSync, type SaveResult } from '../fileTree/hooks/useFileManager';
 import { invalidateSvg } from '../slide/inlineSvg';
 import { describeChanges, merge3 } from './merge3';
@@ -85,7 +87,9 @@ export interface McpCtx {
   // A merge's result into a tab: its text, and the disk's text as its baseline.
   rebaseTab: (path: string, baseline: string, merged: string) => void;
   closeTabsByPaths: (paths: string[]) => void;
-  onRefreshTree: () => void;
+  /** Show these files in the tree — only the folders they are in are listed again
+   *  (never the whole tree behind an SSH link); none = the full listing only. */
+  onRefreshTree: (paths?: string[] | null) => void;
   // Narrated video export (export_video): queues the ACTIVE deck, as the Export menu does.
   queueVideo: (options: VideoOptions) => string | null;
   ttsEngine: TtsEngine;
@@ -183,6 +187,7 @@ const BUILTIN_DIRECTIVES = new Set([
   'aspect', 'theme', 'css', 'transition', 'build', 'header', 'footer', 'end',
   'note', 'script', 'time', 'pageclass', 'id', 'caption', 'cover', 'hide', 'draw', 'drawing', 'addstyle',
   'image', 'description', 'answer', 'answers', 'resolution',
+  'audience', 'presenter-persona', 'paradigm', 'paradigms',
 ]);
 // Builtin directives that OPEN a `<!-- @end -->`-closed block (for balance checks).
 // `image` is the in-file image DEFINITION (`<!-- @image alias -->…data…<!-- @end -->`).
@@ -733,12 +738,13 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
           // The bridge names the deck's `.mdp` chain (bootstrap may target a deck
           // other than the active one; the shared server has no active deck).
           const skillDirs: string[] = Array.isArray(params?.skillDirs) && params.skillDirs.length ? params.skillDirs.map(String) : c.scopeDirs;
-          const [skills, glossaries, audience] = await Promise.all([
+          const [skills, glossaries, audience, extras] = await Promise.all([
             apiClient.getSkills(skillDirs).catch(() => []),
             apiClient.getGlossaries(skillDirs).catch(() => []),
             apiClient.getAudience(skillDirs).catch(() => []),
+            specExtrasFor(skillDirs),
           ]);
-          return buildSlideSpecPrompt(modules, { effects, themes, fonts: c.fonts, fontDefaults: c.fontDefaults, fontRequirements: c.fontRequirements, aiNotes: c.aiNotes, styleProfile: c.styleProfile, taxonomy, skills, glossaries, audience }) + `
+          return buildSlideSpecPrompt(modules, { effects, themes, fonts: c.fonts, fontDefaults: c.fontDefaults, fontRequirements: c.fontRequirements, aiNotes: c.aiNotes, styleProfile: c.styleProfile, taxonomy, skills, glossaries, audience, paradigms: extras.paradigms, personas: extras.personas }) + `
 
 ## MCP workflow tips
 
@@ -1178,7 +1184,9 @@ Match the user's style throughout (cached profile if present, else get_style_sam
             if (/(^|\/)\.mdp\/content\.json$/i.test(p)) window.dispatchEvent(new CustomEvent('mdp-content-changed'));
             if (/(^|\/)\.mdp\/glossary\/[^/]+\.md$/i.test(p)) window.dispatchEvent(new CustomEvent('mdp-glossary-changed'));
           }
-          ctxRef.current.onRefreshTree();
+          ctxRef.current.onRefreshTree([...paths, ...deleted]);
+          // a module / effect rewritten in place: the scope's are registered again
+          if ([...paths, ...deleted].some((p) => /\.(mdpmod|mdpfx)\.xml$/i.test(p))) window.dispatchEvent(new Event('mdp-assets-changed'));
           return {
             reloadedTabs: synced.filter((x) => x.state === 'reloaded').map((x) => x.path),
             keptEdits: synced.filter((x) => x.state === 'changedWhileEdited').map((x) => x.path),
@@ -1283,14 +1291,19 @@ Match the user's style throughout (cached profile if present, else get_style_sam
           return { applied: true };
         }
         case 'refreshTree': {
-          c.onRefreshTree();
+          // the bridge names what it wrote (`paths`): only those folders are listed again
+          const paths: string[] = Array.isArray(params?.paths) ? params.paths.map(String) : [];
+          c.onRefreshTree(paths);
+          // a module / effect written (write_asset): the scope's are registered again,
+          // so it is live even when its path was already listed
+          if (paths.some((p) => /\.(mdpmod|mdpfx)\.xml$/i.test(p))) window.dispatchEvent(new Event('mdp-assets-changed'));
           return { ok: true };
         }
         case 'glossaryChanged': {
           // A glossary was written (write / patch / delete_glossary) → the open deck
           // re-reads its glossaries, so the narration follows at once.
           window.dispatchEvent(new CustomEvent('mdp-glossary-changed'));
-          c.onRefreshTree();
+          c.onRefreshTree(Array.isArray(params?.paths) ? params.paths.map(String) : null);
           return { ok: true };
         }
         case 'reviewChanged': {
@@ -1298,14 +1311,27 @@ Match the user's style throughout (cached profile if present, else get_style_sam
           // snapshot_deck, write_flow) → its Review panel and the preview's pins
           // read it again.
           window.dispatchEvent(new CustomEvent(REVIEW_CHANGED_EVENT, { detail: { path: params.path } }));
-          c.onRefreshTree();
+          // the review / flow / snapshot written beside the deck: the deck's folder;
+          // a flow open in the editor without unsaved edits follows (patch_story)
+          const written: string[] = Array.isArray(params?.paths) ? params.paths.map(String) : [];
+          if (written.length) await c.syncTabsWithDisk(written).catch(() => []);
+          c.onRefreshTree(written.length ? written : params?.path ? [String(params.path)] : null);
+          return { ok: true };
+        }
+        case 'aiChanged': {
+          // Personas, slide paradigms or a deck's plan were written by an AI (app/aiTools.cjs):
+          // the AI panels read them again; a persona / paradigm open in the editor follows.
+          const written: string[] = Array.isArray(params?.paths) ? params.paths.map(String) : [];
+          announceAiChange(written);
+          if (written.length) await c.syncTabsWithDisk(written).catch(() => []);
+          c.onRefreshTree(written.length ? written : null);
           return { ok: true };
         }
         case 'contentChanged': {
           // A `.mdp/content.json` was written (e.g. save_style_profile) → re-read the
           // cascade so the new profile/notes inject into the spec immediately.
           window.dispatchEvent(new CustomEvent('mdp-content-changed'));
-          c.onRefreshTree();
+          c.onRefreshTree(Array.isArray(params?.paths) ? params.paths.map(String) : null);
           return { ok: true };
         }
         case 'confirmAssetWrite': {

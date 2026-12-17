@@ -7,6 +7,7 @@ import { notify, reportError } from '../../components/error/errorReporter';
 import type { GlossaryFile } from './glossary';
 import { ADD_TO_GLOSSARY_EVENT, type GlossaryPick } from './glossaryPick';
 import { speakPlain } from './glossarySpeak';
+import { refreshTreeFor } from '../fileTree/treeEvents';
 
 // The editor's "Add to glossary…" (editor.addToGlossary): a term picked in the script —
 // the selection, the ruby at the caret — written into a glossary of the deck's folder
@@ -82,7 +83,7 @@ export const AddToGlossaryDialog: React.FC<{ chain: string[]; onReplace: (from: 
       if (pick.ruby && dropRuby) dropped = onReplace(pick.ruby.from, pick.ruby.to, pick.ruby.text, pick.term);
       notify(`「${term.trim()}」 → 「${reading.trim()}」 ${r.updated ? 'changed in' : 'added to'} the glossary "${r.glossary.name}"${dropped ? ', the ruby removed from the script' : pick.ruby && dropRuby ? ' (the script changed meanwhile: the ruby was left)' : ''}.`);
       window.dispatchEvent(new CustomEvent('mdp-glossary-changed'));
-      window.dispatchEvent(new CustomEvent('mdp-refresh-tree'));
+      refreshTreeFor([r.glossary?.path || path]);
       setPick(null);
     } catch (e) {
       reportError('Could not add the term to the glossary.', { detail: e });

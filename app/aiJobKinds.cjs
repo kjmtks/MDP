@@ -1,0 +1,183 @@
+'use strict';
+// What each kind of AI job asks of the AI — the PROCEDURE only (which MDP tools, in
+// which order, what to record). What makes a deck, a story or a check good is the
+// folder's: its slide skills and paradigms, its personas — the procedure tells the AI to
+// read them, so a change of policy never needs a new MDP (the author, 2026-11-13).
+// start_ai_job returns `instructions(job)`; the claude -p runner uses `subagents` (the
+// Agent tool and MDP's agent definitions) and `minutes` (the confirmation's estimate).
+
+const fs = require('fs');
+const path = require('path');
+
+const LANG_NOTE = {
+  ja: 'Write everything meant for the person (update_ai_job notes, the finish_ai_job summary) in Japanese.',
+  en: 'Write everything meant for the person (update_ai_job notes, the finish_ai_job summary) in English.',
+};
+
+function preface(job) {
+  return [
+    `This is MDP AI job ${job.id} (${job.kind})${job.deck ? ` for the deck ${job.deck}` : ''}: ${job.title}.`,
+    'Use MDP\'s tools only. Say what you are doing with update_ai_job (a short note at each step; progress {done, total} when you know the count) — the person follows it in MDP\'s Jobs panel.',
+    'End with finish_ai_job: a summary for the person (2–8 lines: what you did, what you found, what is left for them). If you cannot do it, call finish_ai_job with status "failed" and the reason.',
+    'Decide what you can yourself and say in the summary what you decided and why. Only when you cannot go on without a decision that is the person\'s, ask it in one short message and wait for their answer (in MDP\'s own runner: end your turn without finish_ai_job — MDP shows your question and sends the answer back).',
+    'What is GOOD is not in this procedure: read the folder\'s slide skills and paradigms that fit (bootstrap lists them; get_skill / get_paradigm) and follow them where they say more.',
+    LANG_NOTE[job.lang === 'en' ? 'en' : 'ja'],
+  ].join('\n');
+}
+
+const KINDS = {
+  storyBuild: {
+    label: 'Build the story graph',
+    needsDeck: true,
+    minutes: [3, 10],
+    steps: (job) => [
+      `1. get_story {deck: "${job.deck}"} to see the graph as it is, and read the deck with read_deck (a few slides at a time).`,
+      '2. Write the nodes with patch_story: claims, questions, examples, definitions, conclusions — each with its slides (#id; give a slide an @id with patch_deck if it has none), the main line (next: solid arrows) and the relations (dashed, labelled: 前提, 回収, 対比…).',
+      '3. Keep the author\'s numbers and the story sheet\'s text as they are.',
+      '4. analyze_story and fix what it reports that you can; list the rest in the summary.',
+    ],
+  },
+  storyReorganize: {
+    label: 'Reorganize the slides to the story',
+    needsDeck: true,
+    minutes: [5, 20],
+    steps: (job) => [
+      `1. snapshot_deck {path: "${job.deck}"} first (the person compares with it in the Review panel → Changes).`,
+      `2. get_story {deck: "${job.deck}"} and analyze_story; read the deck with read_deck.`,
+      '3. Reorder, merge and add slides so that they follow the main line (patch_deck, replace_slide, edit_slides …); keep each node\'s slides (#ids) in step with patch_story.',
+      '4. save_deck, then analyze_story and check_deck; report what is left.',
+    ],
+  },
+  storySuggest: {
+    label: 'Suggest a better story',
+    needsDeck: true,
+    minutes: [2, 6],
+    steps: (job) => [
+      `1. get_story {deck: "${job.deck}"}, analyze_story, and read the deck with read_deck.`,
+      '2. Do NOT write anything. Propose, as changes to nodes and arrows (add / remove / move a node, a main arrow, a relation), how to make the story easier to follow for its audience (get_slide_plan names who each page is for; get_persona tells who they are).',
+      '3. Put the proposal in the finish_ai_job summary — one line per change, the reason after it.',
+    ],
+  },
+  personaIcon: {
+    label: 'Draw a persona\'s icon',
+    needsDeck: false,
+    minutes: [1, 2],
+    steps: (job) => {
+      const p = job.params || {};
+      // the persona's own file when the panel gave it, else its name in the deck's folder
+      const who = p.file ? `file: "${p.file}"` : `name: "${p.name}", kind: "${p.kind || 'audience'}"${job.deck ? `, deck: "${job.deck}"` : ''}`;
+      return [
+        `1. get_persona {${who}} — who they are.`,
+        `2. Draw their bust (head and shoulders) in simple flat shapes, mostly in ${p.color || 'the persona\'s colour'}, as a square SVG: viewBox="0 0 64 64", a plain background, no text, no script, no external references. Keep the face friendly and the figure in the middle (it is shown in a circle).`,
+        `3. set_persona_icon {${who}, svg}.`,
+      ];
+    },
+  },
+  // persona checks (app/personaChecks.cjs): each persona reads the deck on its own — a
+  // subagent per persona (the kit's agents; claude -p gets them from `agents`)
+  audienceCheck: {
+    label: 'Audience check',
+    needsDeck: true,
+    minutes: [4, 15],
+    subagents: true,
+    agents: (job, server) => kitAgent('mdp-audience-persona', server),
+    steps: (job) => [
+      `1. start_persona_check {${checkArgs(job, 'audience')}} — it returns the run's id, each persona with its file and its slides (with the target each slide aims at for them), the reading procedure and the scale.`,
+      '2. Each persona reads the deck on its own: give every persona to the subagent mdp-audience-persona — all of them at once when you can — with only the deck path, the run id and the persona\'s name; it reads its part of the check and records its own results. Without that subagent, read as each persona yourself, one after another, following the procedure, and record with record_persona_check as you go.',
+      '3. update_ai_job as each persona finishes (progress {done, total} = the personas).',
+      '4. get_persona_checks {path, run} for the numbers. The summary for the person: the share of slide × persona that exceed their target (weighted by the targets), the slides that fall short and for whom (at most five lines), and each persona\'s overall line as they said it. Do not change the deck.',
+    ],
+  },
+  presenterCheck: {
+    label: 'Presenter check',
+    needsDeck: true,
+    minutes: [3, 12],
+    subagents: true,
+    agents: (job, server) => kitAgent('mdp-presenter-coach', server),
+    steps: (job) => [
+      `1. start_persona_check {${checkArgs(job, 'presenter')}} — it returns the run's id, the presenter persona(s) with the file and the slides (with the comfort each slide aims at), the procedure and the scales.`,
+      '2. Give each presenter persona to the subagent mdp-presenter-coach with only the deck path, the run id and the persona\'s name; it records its own results. Without that subagent, do it yourself following the procedure, recording with record_persona_check as you go.',
+      '3. get_persona_checks {path, run} for the numbers. The summary for the person: how many slides they can give comfortably (against the target), the slides to prepare first, the preparation time, and the three things to understand first. Do not change the deck — the presenter decides.',
+    ],
+  },
+  // a generation strategy (app/strategy.cjs): MDP gives the steps one at a time
+  strategyRun: {
+    label: 'Run a strategy',
+    needsDeck: true,
+    minutes: [15, 90],
+    subagents: true,
+    agents: (job, server) => ({
+      ...kitAgent('mdp-audience-persona', server), ...kitAgent('mdp-presenter-coach', server),
+      ...kitAgent('mdp-lecture-reviewer', server), ...kitAgent('mdp-lecture-reviser', server),
+    }),
+    steps: (job) => {
+      const p = job.params || {};
+      // the person chose in the Strategy panel: continue the run in progress, or stop it
+      // and start anew (`replace`); otherwise a new run
+      const first = p.continueRun
+        ? `1. get_strategy_run {path: "${job.deck}", run: "${String(p.continueRun)}"} — the person asked to CONTINUE this run: it gives the step the run is at with its instructions (start nothing new).`
+        : `1. start_strategy {path: "${job.deck}", strategy: ${JSON.stringify(String(p.strategy || '標準'))}, job: "${job.id}"${p.brief ? `, brief: ${JSON.stringify(String(p.brief))}` : ''}${p.replace ? ', replace: true' : ''}} — MDP starts the run and gives you its first step with the instructions. (When it says a run is in progress — this job is being continued —, get_strategy_run {path: "${job.deck}"} gives the step it is at.)`;
+      return [
+        first,
+        '2. Do that step exactly as its instructions say (subagents where they name them), then finish_strategy_step as they say — MDP records it, decides the branches from the numbers and gives you the next step. update_ai_job at every step: "round 2 · audience check", progress {done, total} when you know it.',
+        '3. Repeat until finish_strategy_step answers that the run has ended. Then finish_ai_job: the rounds and how the numbers went (its lines), what was made or changed, what is left for the person.',
+      ];
+    },
+  },
+  custom: {
+    label: 'A request',
+    needsDeck: false,
+    minutes: [1, 15],
+    steps: (job) => [String((job.params && job.params.prompt) || '(no request text)')],
+  },
+};
+
+// start_persona_check's arguments from the job (the Checks panel's choices)
+function checkArgs(job, kind) {
+  const p = job.params || {};
+  return [
+    `path: "${job.deck}"`, `kind: "${kind}"`, `job: "${job.id}"`,
+    ...(Array.isArray(p.personas) && p.personas.length ? [`personas: ${JSON.stringify(p.personas)}`] : []),
+    ...(p.slides ? [`slides: ${JSON.stringify(p.slides)}`] : []),
+    ...(p.onlyChanged ? ['onlyChanged: true'] : []),
+  ].join(', ');
+}
+
+/** A kit agent (app/claude-review/agents/<name>.md — the file Claude Code users install)
+ *  as claude -p's `--agents` entry: ONE text for both. Its tools are listed for both
+ *  server names (MDP, mdp); here they become the run's (`mcp__<server>__…`). */
+function kitAgent(name, server) {
+  let raw;
+  try { raw = fs.readFileSync(path.join(__dirname, 'claude-review', 'agents', `${name}.md`), 'utf8'); } catch { return null; }
+  const m = /^﻿?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
+  if (!m) return null;
+  const field = (k) => ((new RegExp(`^${k}:[ \\t]*(.*)$`, 'm').exec(m[1]) || [])[1] || '').trim();
+  const tools = [...new Set(field('tools').split(',').map((t) => t.trim()).filter(Boolean)
+    .map((t) => { const x = /^mcp__[^_]+(?:_[^_]+)*?__(.+)$/.exec(t); return x ? `mcp__${server}__${x[1]}` : t; }))];
+  return { [name]: { description: field('description'), prompt: m[2].trim(), tools } };
+}
+
+const kindOf = (k) => {
+  const kind = KINDS[k];
+  if (!kind) throw Object.assign(new Error(`Unknown AI job kind "${k}". Known: ${Object.keys(KINDS).join(', ')}.`), { status: 400 });
+  return kind;
+};
+
+/** The whole procedure start_ai_job returns. */
+function instructions(job) {
+  const kind = kindOf(job.kind);
+  return `${preface(job)}\n\nSteps:\n${kind.steps(job).join('\n')}`;
+}
+
+/** Register more kinds (the persona checks, strategy steps). */
+function addKind(name, def) { KINDS[name] = def; }
+
+/** The subagents a kind gives claude -p (`--agents`: {name: {description, prompt, tools}})
+ *  — only kinds with `subagents: true` have them; an AI client uses its own. */
+function agentsFor(job, server = 'mdp') {
+  const kind = kindOf(job.kind);
+  // `server` = the name MDP's MCP server has in the run (its tools are mcp__<server>__…)
+  return kind.subagents && typeof kind.agents === 'function' ? kind.agents(job, server) : null;
+}
+
+module.exports = { KINDS, kindOf, instructions, addKind, agentsFor, kitAgent };

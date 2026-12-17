@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect, createRef, type RefObject } from 'react';
 import type { FileNode, FileType } from '../../../types';
 import { INITIAL_MARKDOWN, MAX_FILE_SIZE } from '../../../constants';
-import { determineFileType } from '../../../utils/fileUtils';
+import { determineFileType, looksBinary } from '../../../utils/fileUtils';
 import { splitMarkdownToBlocks } from '../../../features/slide/parser/slideParser';
 import type { Stroke } from '../../drawing/components/DrawingOverlay';
 import { apiClient } from '../../../api/apiClient';
@@ -9,6 +9,7 @@ import { registerModule } from '../../modules/moduleManager';
 import { reportError, confirmDialog, choiceDialog } from '../../../components/error/errorReporter';
 import { stripDrawingData } from '../../../utils/drawingBaseline';
 import { urlForFile, urlForNoFile } from '../../../utils/fileUrl';
+import { mergeTree, replaceChildren, relistTargets, listedRemoteDirs, touchesSlideAssets } from '../treeMerge';
 
 interface UseFileManagerProps {
   setCurrentSlideIndex: (idx: number) => void;
@@ -208,15 +209,100 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     markdownRef.current = newContent;
   }, []);
 
+  // The tree as last set, for the refreshes below (they run from timers).
+  const treeRef = useRef<FileNode[]>(fileTree);
+  useEffect(() => { treeRef.current = fileTree; }, [fileTree]);
+  // When each folder behind an SSH link was last listed (re-listed on opening after a while).
+  const listedAtRef = useRef<Map<string, number>>(new Map());
+  // Bumped when a change MDP made names a `.mdp` path (or names nothing, or on the
+  // explorer's Refresh): the loaders of the scope's themes / fonts / image library
+  // read their folders again then — and NOT on every other change of the tree.
+  const [mdpEpoch, setMdpEpoch] = useState(0);
+
+  // The full listing MERGED into the tree (treeMerge.ts): what was loaded behind an
+  // SSH link is kept and an unchanged tree stays the same object — replacing it
+  // closed every open SSH folder, listed it again level by level and reloaded the
+  // deck's modules behind the link (heavy, and the tree and the preview flickered).
   const fetchFileTree = useCallback(() => {
-    apiClient.getFileTree()
-      .then(data => setFileTree(data))
+    return apiClient.getFileTree()
+      .then(data => setFileTree(prev => mergeTree(prev, Array.isArray(data) ? data : [])))
       .catch(err => console.error("Failed to fetch file tree:", err));
   }, []);
 
+  // One folder behind an SSH link listed again IN PLACE (its listed subfolders kept;
+  // the same tree when nothing changed). A failure leaves what is shown as it is —
+  // a folder that is gone goes away with its parent's listing.
+  const relistDir = useCallback(async (dir: string) => {
+    try {
+      const sub = await apiClient.getSubTree(dir);
+      if (sub?.error) return;
+      listedAtRef.current.set(dir, Date.now());
+      setFileTree(prev => replaceChildren(prev, dir, sub?.nodes || []));
+    } catch { /* keep what is shown */ }
+  }, []);
+
+  // After a change MDP made (a file created, put, written, renamed, moved, deleted —
+  // pass every path, both names of a rename): only the folders it touched are listed
+  // again — a folder behind an SSH link alone, a local change by the (cheap, merged)
+  // full listing. Without paths: the full listing only (nothing behind a link is
+  // listed again). The slides are drawn again with fresh asset URLs only when a
+  // picture / stylesheet / font / media file changed, or `slides` asks for it.
+  // Calls within 120 ms are made one.
+  const pendingRefreshRef = useRef<{ paths: Set<string>; full: boolean; slides: boolean; timer: number } | null>(null);
+  const refreshTree = useCallback((paths?: string[] | null, opts?: { slides?: boolean }) => {
+    const job = pendingRefreshRef.current || (pendingRefreshRef.current = { paths: new Set(), full: false, slides: false, timer: 0 });
+    if (!paths || !paths.length) job.full = true;
+    else for (const p of paths) if (typeof p === 'string') job.paths.add(p);
+    if (opts?.slides) job.slides = true;
+    if (job.timer) return;
+    job.timer = window.setTimeout(() => {
+      const j = pendingRefreshRef.current;
+      pendingRefreshRef.current = null;
+      if (!j) return;
+      const list = [...j.paths];
+      const { remote, local } = relistTargets(treeRef.current, list);
+      if (j.full || local) void fetchFileTree();
+      for (const dir of remote) void relistDir(dir);
+      if (j.slides || touchesSlideAssets(list)) setLastUpdated(Date.now());
+      if (j.full || list.some((p) => /(^|\/)\.mdp(\/|$)/.test(p))) setMdpEpoch((e) => e + 1);
+    }, 120);
+  }, [fetchFileTree, relistDir]);
+
+  // The explorer's Refresh (the person asked for it): the full listing, every listed
+  // folder behind an SSH link listed again — in place, four at a time, nothing
+  // collapses —, and the slides drawn again with fresh asset URLs.
   const handleManualRefresh = useCallback(() => {
-    fetchFileTree();
+    void fetchFileTree();
+    const dirs = listedRemoteDirs(treeRef.current);
+    let next = 0;
+    const worker = async () => { while (next < dirs.length) await relistDir(dirs[next++]); };
+    for (let k = 0; k < Math.min(4, dirs.length); k++) void worker();
     setLastUpdated(Date.now());
+    setMdpEpoch((e) => e + 1);
+  }, [fetchFileTree, relistDir]);
+
+  // A folder behind an SSH link opened again: listed again quietly when its last
+  // listing is older than 30 s (what changed on the server shows; nothing collapses).
+  const revalidateDir = useCallback((dir: string) => {
+    const at = listedAtRef.current.get(dir) || 0;
+    if (Date.now() - at < 30000) return;
+    listedAtRef.current.set(dir, Date.now());
+    void relistDir(dir);
+  }, [relistDir]);
+
+  // A link whose settings changed points elsewhere: what was listed under it is
+  // dropped (listed again when opened), then the full listing.
+  const forgetDir = useCallback((dir: string) => {
+    setFileTree(prev => {
+      const walk = (nodes: FileNode[]): FileNode[] => nodes.map(n => {
+        if (n.path === dir) return { ...n, children: [], lazy: n.remote || n.isLink ? true : n.lazy };
+        if (n.children && dir.startsWith(n.path + '/')) return { ...n, children: walk(n.children) };
+        return n;
+      });
+      return walk(prev);
+    });
+    for (const k of [...listedAtRef.current.keys()]) if (k === dir || k.startsWith(dir + '/')) listedAtRef.current.delete(k);
+    void fetchFileTree();
   }, [fetchFileTree]);
 
   // Lazily load the children of a deferred node (an SSH `.mdplink` or a remote
@@ -235,6 +321,7 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     });
     try {
       const sub = await apiClient.getSubTree(targetPath);
+      if (!sub.error) listedAtRef.current.set(targetPath, Date.now());
       apply(n => ({ ...n, children: sub.nodes || [], lazy: false, linkError: sub.error || undefined }));
     } catch (err) {
       apply(n => ({ ...n, lazy: false, linkError: (err as Error).message }));
@@ -345,6 +432,9 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
 
     try {
       const text = await apiClient.readFileText(fileName);
+      // bytes that are not text (a photo or an archive under a name not known as one):
+      // never into the editor — slow — and never written back, which made them text
+      if (looksBinary(text)) throw new Error('NOT_TEXT');
       const estimatedByteLength = new Blob([text]).size;
       if (estimatedByteLength > MAX_FILE_SIZE) throw new Error('FILE_TOO_LARGE');
 
@@ -384,8 +474,8 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
       isLoadingFile.current = false;
-      if (err.message === 'FILE_TOO_LARGE') {
-        const newTab: OpenTab = { id: createTabId(), path: fileName, type: 'limit-exceeded', content: "", initialContent: "", isModified: false, currentSlideIndex: 0, drawings: {}, editorRef: createRef() };
+      if (err.message === 'FILE_TOO_LARGE' || err.message === 'NOT_TEXT') {
+        const newTab: OpenTab = { id: createTabId(), path: fileName, type: err.message === 'NOT_TEXT' ? 'binary' : 'limit-exceeded', content: "", initialContent: "", isModified: false, currentSlideIndex: 0, drawings: {}, editorRef: createRef() };
         setTabState(prev => {
           if (prev.tabs.some(t => t.path === fileName)) return prev;
           const newTabs = [...prev.tabs];
@@ -579,6 +669,7 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
       const result = await apiClient.openFolder();
       if (result && result.path) {
         localStorage.setItem('mdp_root_path', result.path);
+        listedAtRef.current.clear();
         // Per-workspace app settings (.mdp/settings.json) reload on this signal.
         window.dispatchEvent(new Event('mdp-workspace-changed'));
         setFileTree(result.tree);
@@ -748,7 +839,7 @@ const updateTabContent = useCallback((path: string, newContent: string) => {
 
   return {
     markdown, setMarkdown, editorInitialValue, debouncedMarkdown,
-    fileTree, fetchFileTree, handleManualRefresh, loadLinkChildren, reloadSlides,
+    fileTree, fetchFileTree, refreshTree, handleManualRefresh, revalidateDir, forgetDir, loadLinkChildren, reloadSlides, mdpEpoch,
     lastUpdated, currentFileName, currentFileType,
     templateContent, setTemplateContent,
     markdownRef, isLoadingFile,

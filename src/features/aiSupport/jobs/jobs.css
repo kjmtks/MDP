@@ -1,0 +1,118 @@
+/* AI Jobs panel and the confirmation before a job (src/features/aiSupport/jobs) */
+.mdp-jobs { display: flex; flex-direction: column; gap: 8px; }
+.mdp-jobs-head { display: flex; align-items: flex-start; gap: 6px; }
+.mdp-jobs-runner { flex: 1; font-size: 12px; line-height: 1.45; color: var(--app-text-muted); padding-top: 4px; }
+.mdp-jobs-runner[data-runner="claude-p"] { color: var(--app-text); }
+.mdp-jobs-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 4px; }
+.mdp-jobs-empty { font-size: 12.5px; line-height: 1.5; padding: 10px 4px; }
+
+.mdp-job {
+  border: 1px solid var(--app-border-subtle);
+  border-left: 3px solid var(--app-border);
+  border-radius: 6px;
+  padding: 7px 9px 5px;
+  background: var(--app-bg-elevated, var(--app-bg-panel));
+}
+.mdp-job-running { border-left-color: var(--app-accent); }
+.mdp-job-done { border-left-color: #3fa66b; }
+.mdp-job-failed { border-left-color: var(--app-danger, #d9534f); }
+.mdp-job-cancelled { opacity: 0.75; }
+.mdp-job-focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-accent) 45%, transparent); }
+.mdp-job-top { display: flex; align-items: baseline; gap: 7px; cursor: pointer; outline: none; }
+.mdp-job-title { font-size: 13px; font-weight: 600; color: var(--app-text); line-height: 1.35; word-break: break-word; }
+.mdp-job-chip {
+  flex-shrink: 0; display: inline-flex; align-items: center;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em;
+  padding: 1px 6px; border-radius: 9px;
+  background: color-mix(in srgb, var(--app-text-muted) 18%, transparent); color: var(--app-text-muted);
+}
+.mdp-job-chip-running { background: color-mix(in srgb, var(--app-accent) 22%, transparent); color: var(--app-accent); }
+.mdp-job-chip-done { background: color-mix(in srgb, #3fa66b 22%, transparent); color: #3fa66b; }
+.mdp-job-chip-failed { background: color-mix(in srgb, var(--app-danger, #d9534f) 22%, transparent); color: var(--app-danger, #d9534f); }
+.mdp-job-chip-queued { background: color-mix(in srgb, var(--app-warning, #e0a030) 20%, transparent); color: var(--app-warning, #e0a030); }
+.mdp-job-meta { font-size: 11.5px; color: var(--app-text-muted); margin-top: 2px; }
+.mdp-job-progress { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11.5px; color: var(--app-text-muted); }
+.mdp-job-progress > :first-child { flex: 1; }
+.mdp-job-log { margin-top: 5px; font-size: 11.5px; line-height: 1.45; color: var(--app-text-muted); }
+.mdp-job-log-full { max-height: 260px; overflow: auto; border-top: 1px dashed var(--app-border-subtle); padding-top: 4px; }
+.mdp-job-logline { white-space: pre-wrap; word-break: break-word; }
+.mdp-job-logline.ai { color: var(--app-text); }
+.mdp-job-logline.tool { font-family: var(--mdp-font-mono, "JetBrains Mono", Consolas, monospace); font-size: 11px; }
+.mdp-job-logline.warn { color: var(--app-warning, #e0a030); }
+.mdp-job-logtime { color: var(--app-text-disabled); margin-right: 6px; font-variant-numeric: tabular-nums; }
+.mdp-job-summary { margin-top: 6px; font-size: 12.5px; color: var(--app-text); }
+.mdp-job-summary.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.mdp-job-usage { margin-top: 5px; font-size: 11px; color: var(--app-text-disabled); }
+.mdp-job-buttons { display: flex; align-items: center; gap: 2px; margin-top: 4px; flex-wrap: wrap; }
+
+.mdp-job-line { font-size: 12.5px; line-height: 1.5; margin-top: 8px; color: var(--app-text); }
+.mdp-job-warn { color: var(--app-warning, #e0a030); }
+.mdp-job-error { color: var(--app-danger, #d9534f); }
+.mdp-job-what { margin: 4px 0 2px; padding-left: 20px; font-size: 13px; line-height: 1.5; }
+.mdp-ai-job-dialog code { font-size: 12px; }
+.mdp-ai-job-dialog a { color: var(--app-accent); }
+
+/* the job waiting for the person's answer */
+.mdp-job-awaiting { border-left-color: var(--app-warning, #e0a030); }
+.mdp-job-awaiting .mdp-job-chip-running { background: color-mix(in srgb, var(--app-warning, #e0a030) 22%, transparent); color: var(--app-warning, #e0a030); }
+
+/* the confirmation: per-job model and effort */
+.mdp-job-opts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+
+/* the transcript of a job (TranscriptView) */
+.mdp-tx {
+  margin-top: 6px; padding: 6px 2px 4px; max-height: 440px; overflow: auto;
+  border-top: 1px dashed var(--app-border-subtle);
+  display: flex; flex-direction: column; gap: 5px;
+  font-size: 12.5px; line-height: 1.5; color: var(--app-text);
+}
+.mdp-tx.tall { max-height: calc(100vh - 260px); }
+.mdp-tx .sub { margin-left: 14px; padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--app-accent) 35%, transparent); }
+.mdp-tx-agent {
+  display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 10.5px; font-weight: 600;
+  background: color-mix(in srgb, var(--app-accent) 16%, transparent); color: var(--app-accent);
+}
+.mdp-tx-rich { word-break: break-word; }
+.mdp-tx-rich p { margin: 0.25em 0; }
+.mdp-tx-rich pre { font-size: 11.5px; padding: 6px 8px; border-radius: 4px; background: color-mix(in srgb, var(--app-text) 7%, transparent); overflow: auto; }
+.mdp-tx-rich .katex-display { margin: 0.4em 0; overflow-x: auto; overflow-y: hidden; }
+.mdp-tx-rich .mermaid-img-wrapper { background: #fff; border-radius: 4px; padding: 6px; margin: 4px 0; box-sizing: border-box; }
+/* sized from its viewBox (TranscriptView): the white box hugs the diagram */
+.mdp-tx-rich .mermaid-img-wrapper.mdp-tx-sized { width: fit-content; max-width: 100%; }
+.mdp-tx-svg { display: block; max-width: 100%; max-height: 420px; margin: 4px 0; background: #fff; border-radius: 4px; }
+.mdp-tx details > summary { cursor: pointer; list-style: none; outline: none; }
+.mdp-tx details > summary::-webkit-details-marker { display: none; }
+.mdp-tx details > summary::before { content: '▸'; display: inline-block; width: 12px; color: var(--app-text-disabled); }
+.mdp-tx details[open] > summary::before { content: '▾'; }
+.mdp-tx-peek { color: var(--app-text-disabled); }
+.mdp-tx details[open] .mdp-tx-peek { display: none; }
+.mdp-tx-prompt { font-size: 11.5px; color: var(--app-text-muted); }
+.mdp-tx-pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 2px 12px; font-size: 11.5px; color: var(--app-text-muted); }
+.mdp-tx-think { font-size: 12px; color: var(--app-text-muted); }
+.mdp-tx-think .mdp-tx-rich { margin-left: 12px; font-style: italic; color: var(--app-text-muted); }
+.mdp-tx-think-label { font-weight: 600; margin-right: 4px; }
+.mdp-tx-tool > summary { font-family: var(--mdp-font-mono, "JetBrains Mono", Consolas, monospace); font-size: 11px; color: var(--app-text-muted); }
+.mdp-tx-tool pre { margin: 3px 0 2px 12px; font-size: 10.5px; max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--app-text-muted); }
+.mdp-tx-error { font-size: 11.5px; color: var(--app-danger, #d9534f); word-break: break-word; }
+.mdp-tx-note { font-size: 11.5px; color: var(--app-text-disabled); font-style: italic; }
+.mdp-tx-pic { margin: 2px 0; }
+.mdp-tx-img { display: block; max-width: min(100%, 360px); border: 1px solid var(--app-border-subtle); border-radius: 4px; cursor: zoom-in; }
+.mdp-tx-img.big { max-width: 100%; cursor: zoom-out; }
+.mdp-tx-img-wait { width: 160px; height: 90px; border-radius: 4px; background: color-mix(in srgb, var(--app-text) 8%, transparent); }
+.mdp-tx-you {
+  align-self: flex-end; max-width: 88%; padding: 4px 9px; border-radius: 9px;
+  background: color-mix(in srgb, var(--app-accent) 14%, transparent);
+}
+.mdp-tx-you-label { font-size: 10.5px; font-weight: 600; color: var(--app-accent); }
+
+/* writing to the AI of a job (JobTalk) */
+.mdp-job-talk { margin-top: 6px; display: flex; flex-direction: column; gap: 5px; }
+.mdp-job-talk-row { display: flex; gap: 6px; align-items: flex-end; }
+.mdp-job-talk-actions { display: flex; gap: 2px; flex-wrap: wrap; }
+.mdp-job-talk-actions:empty { display: none; }
+.mdp-job-await {
+  border: 1px solid color-mix(in srgb, var(--app-warning, #e0a030) 55%, transparent); border-radius: 6px; padding: 5px 8px;
+  background: color-mix(in srgb, var(--app-warning, #e0a030) 9%, transparent);
+}
+.mdp-job-await-head { font-size: 11.5px; font-weight: 600; color: var(--app-warning, #e0a030); }
+.mdp-job-await-text { font-size: 12.5px; max-height: 160px; overflow: auto; }

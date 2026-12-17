@@ -5,6 +5,10 @@ import {
   DEFAULT_SSH_BASTION, PRESET_NAME, type SpeechConnection, type SpeechProfile, type SshBastion, type VoicePreset,
 } from '../tts/ttsService';
 
+// Claude Code's `--effort` levels ('' = its own default)
+export const AI_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type AiEffort = '' | typeof AI_EFFORTS[number];
+
 export interface AppSettings {
   version: 1;                            // schema version, for forward migration
   appTheme: string;                      // AppThemeDef.id (e.g. 'dark' | 'light')
@@ -36,6 +40,25 @@ export interface AppSettings {
   // platform-default guess — so a user whose Claude Desktop config lives elsewhere
   // can just pick it. Absent/empty for a host → use the default guessed path.
   mcpHostConfigPaths: Record<string, string>;
+  // AI jobs run by Claude Code on this computer (`claude -p`, app/aiRunner.cjs) —
+  // off unless the person turns it on (Settings → AI support); desktop only. Off, a
+  // job waits for an AI client (VS Code, Claude Desktop …) to pick it up over MCP.
+  aiRunner: {
+    useClaude: boolean;   // run AI jobs with claude -p
+    exe: string;          // the claude(.exe) to run; '' = found automatically
+    model: string;        // '' = Claude Code's own default; opus | sonnet | haiku | a model id
+    effort: AiEffort;     // '' = Claude Code's own default
+    maxTurns: number;     // a run stops after this many turns (0 = no limit)
+    thinking: boolean;    // ask for thinking summaries (shown in the job's transcript)
+    // where a run works: the workspace folder (its CLAUDE.md / .claude settings apply, its
+    // sessions are kept there), the deck's own folder (a local deck only), or an empty
+    // temporary folder. The AI reaches files only through MDP's tools in every case.
+    workDir: 'workspace' | 'deck' | 'isolated';
+    keepSessions: boolean;   // keep each run's session: continue a job, open it in Claude Code
+    mcpServers: string[];    // the person's own MCP servers (by name) a run may also use
+    knownServers: string[];  // every server Claude Code reported at the last look (the rest are hidden from a run)
+    stripKeys: boolean;   // drop API-key variables from the run, so it stays in the subscription
+  };
   // Rehearsal read-aloud (TTS) preferences — the selected engine and its options.
   // Persisted so the rehearsal dialog remembers the user's voice/engine choice.
   tts: {
@@ -120,6 +143,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mcpEnabled: false,
   mcpAssetWrite: 'confirm',
   mcpHostConfigPaths: {},
+  aiRunner: {
+    useClaude: false, exe: '', model: '', effort: '', maxTurns: 80, thinking: true,
+    workDir: 'workspace', keepSessions: true, mcpServers: [], knownServers: [], stripKeys: true,
+  },
   tts: {
     engine: 'webspeech', rate: 1, pitch: 1, webspeechVoiceURI: '',
     voicevoxUrl: 'http://127.0.0.1:50021', voicevoxSpeaker: 1,
@@ -158,6 +185,24 @@ export function normalizeSettings(raw: unknown): AppSettings {
     mcpHostConfigPaths: (r.mcpHostConfigPaths && typeof r.mcpHostConfigPaths === 'object' && !Array.isArray(r.mcpHostConfigPaths))
       ? Object.fromEntries(Object.entries(r.mcpHostConfigPaths as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && v)) as Record<string, string>
       : {},
+    aiRunner: (() => {
+      const d = DEFAULT_SETTINGS.aiRunner;
+      const a = (r.aiRunner && typeof r.aiRunner === 'object') ? r.aiRunner as Partial<AppSettings['aiRunner']> : {};
+      const names = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()))].slice(0, 40) : []);
+      return {
+        useClaude: a.useClaude === true,
+        exe: typeof a.exe === 'string' ? a.exe.trim() : d.exe,
+        model: typeof a.model === 'string' && /^[A-Za-z0-9._:[\]-]{0,80}$/.test(a.model.trim()) ? a.model.trim() : d.model,
+        effort: (AI_EFFORTS as readonly string[]).includes(a.effort as string) ? a.effort as AiEffort : d.effort,
+        maxTurns: typeof a.maxTurns === 'number' && a.maxTurns >= 0 ? Math.min(500, Math.round(a.maxTurns)) : d.maxTurns,
+        thinking: a.thinking !== false,
+        workDir: a.workDir === 'deck' || a.workDir === 'isolated' ? a.workDir : 'workspace',
+        keepSessions: a.keepSessions !== false,
+        mcpServers: names(a.mcpServers),
+        knownServers: names(a.knownServers),
+        stripKeys: a.stripKeys !== false,
+      };
+    })(),
     tts: (() => {
       const d = DEFAULT_SETTINGS.tts;
       const t = (r.tts && typeof r.tts === 'object') ? r.tts as Omit<Partial<AppSettings['tts']>, 'engine'> & LegacyTts : {};

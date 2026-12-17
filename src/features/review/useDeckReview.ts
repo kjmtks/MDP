@@ -44,6 +44,8 @@ export interface DeckReview {
    *  "AI review" box checks them). */
   audience: { name: string; primary?: boolean; configDir: string }[];
   skills: string[];
+  /** the folder's slide paradigms (a skill moved there is one) — guides of a review too */
+  paradigms: string[];
   addComment: (index: number, c: CommentInput) => Promise<void>;
   update: (id: string, patch: ReviewPatch) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -54,7 +56,7 @@ export interface DeckReview {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
-interface Loaded { deck: string; file: ReviewFile; flowText: string | null; audience: DeckReview['audience']; skills: string[] }
+interface Loaded { deck: string; file: ReviewFile; flowText: string | null; audience: DeckReview['audience']; skills: string[]; paradigms: string[] }
 const NO_DIRS: string[] = [];
 const NO_PERSONAS: DeckReview['audience'] = [];
 
@@ -75,17 +77,20 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
     const deck = pathRef.current;
     if (!deck) return;
     const dirs = scopeRef.current;
-    const [rev, flow, personas, skillList] = await Promise.all([
+    const [rev, flow, personas, skillList, paradigmList] = await Promise.all([
       apiClient.readFileText(reviewPathFor(deck)).then((t: string) => parseReview(t, deck), () => emptyReview(deck)),
       apiClient.readFileText(flowPathFor(deck)).then((t: string) => String(t), () => null),
       apiClient.getAudience(dirs).catch(() => []),
       apiClient.getSkills(dirs).catch(() => []),
+      // a skill moved into a slide paradigm is a guide of the review too
+      apiClient.aiCompute<{ paradigms: { name: string }[] }>({ area: 'paradigms', op: 'list', dirs }).then((r) => r.paradigms, () => [] as { name: string }[]),
     ]);
     if (pathRef.current !== deck) return;   // the deck changed meanwhile
     setLoaded({
       deck, file: rev, flowText: flow,
       audience: personas.map((x) => ({ name: x.name, ...(x.primary ? { primary: true } : {}), configDir: x.configDir })),
       skills: skillList.map((x) => x.name),
+      paradigms: paradigmList.map((x) => x.name),
     });
   }, []);
   const current = loaded && loaded.deck === deckPath ? loaded : null;
@@ -115,7 +120,7 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
     catch { fresh = emptyReview(deck); }
     fn(fresh);
     await apiClient.saveFile(reviewPathFor(deck), serializeReview(fresh));
-    if (pathRef.current === deck) setLoaded((l) => (l && l.deck === deck ? { ...l, file: fresh } : { deck, file: fresh, flowText: null, audience: [], skills: [] }));
+    if (pathRef.current === deck) setLoaded((l) => (l && l.deck === deck ? { ...l, file: fresh } : { deck, file: fresh, flowText: null, audience: [], skills: [], paradigms: [] }));
   }, []);
 
   const addComment = useCallback(async (index: number, c: CommentInput) => {
@@ -172,7 +177,8 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
 
   const audience = current ? current.audience : NO_PERSONAS;
   const skills = current ? current.skills : NO_DIRS;
+  const paradigms = current ? current.paradigms : NO_DIRS;
   return useMemo(() => (deckPath && file ? {
-    deckPath, file, facts, items, flow, audience, skills, addComment, update, remove, takeSnapshot, readSnapshot, reload: () => { void load(); },
-  } : undefined), [deckPath, file, facts, items, flow, audience, skills, addComment, update, remove, takeSnapshot, readSnapshot, load]);
+    deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, reload: () => { void load(); },
+  } : undefined), [deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, load]);
 }

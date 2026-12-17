@@ -42,7 +42,7 @@ export function skillTemplate(name: string, kind: SkillTemplateKind, always?: bo
 // frontmatter and prepended a SECOND one (2026-10-27): the skill lost its `name` and
 // `always`.
 const FRONTMATTER_RE = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(\n|$)/;
-const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title)$/;
+const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title|summary|color|icon|target)$/;
 
 interface FrontmatterParts { src: string; inner: string | null; close: string; head: string; body: string }
 

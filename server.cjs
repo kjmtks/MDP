@@ -189,7 +189,8 @@ const getFileTree = (dir, baseDir = dir) => {
         if (fs.existsSync(path.join(filePath, '.mdpignore'))) node.slideIgnored = true;
         results.push(node);
       } else {
-        const isImage = /\.(png|jpe?g|gif|svg|webp)$/i.test(file);
+        // pictures, and photos the browser cannot show (never opened as text: src/utils/fileUtils.ts BINARY_FILE_RE)
+        const isImage = /\.(png|jpe?g|gif|svg|webp|bmp|ico|heic|heif|avif|tiff?)$/i.test(file);
         results.push({
           name: file,
           path: relativePath,
@@ -791,6 +792,46 @@ app.get('/api/glossaries', async (req, res) => {
 });
 
 // A glossary's terms edited from the app (≡ app/main.cjs 'glossaryEdit').
+// The story graph of a deck (app/storyService.cjs) — the same service as the desktop's
+// IPC storyCompute, with this request's rights (a write needs a writable folder).
+const storyServiceLib = require('./app/storyService.cjs');
+app.post('/api/story', async (req, res) => {
+  try {
+    const svc = storyServiceLib.createStoryService({
+      read: async (rel) => mdplink.vfsReadText(vres(req, rel)),
+      write: async (rel, text) => {
+        assertWritable(req, rel);
+        await mdplink.vfsWrite(vres(req, rel), Buffer.from(text, 'utf-8'));
+        if (MULTI) pokeClients();
+      },
+      key: (rel) => storyServiceLib.targetKey(vres(req, rel)),
+    });
+    res.json(await svc.compute(req.body || {}));
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+
+// Personas, slide paradigms and the deck's plan directives (app/aiService.cjs) — the
+// same service as the desktop's IPC aiCompute, with this request's rights.
+const aiServiceLib = require('./app/aiService.cjs');
+app.post('/api/ai', async (req, res) => {
+  try {
+    const svc = aiServiceLib.createAiService({
+      resolve: (rel, mode) => { if (mode === 'w') assertWritable(req, rel); return vres(req, rel); },
+      vfs: mdplink,
+      changed: () => { if (MULTI) pokeClients(); },
+      // AI jobs: one list per user, the same key as the web MCP endpoint's (mcp-web.cjs);
+      // claude -p never runs on a server. A single-user web MDP has no MCP endpoint, so
+      // nothing could pick a job up — the panel says so (`reachable`).
+      jobs: {
+        key: () => (MULTI ? (webspaces.userOf(SPACES, req) || '') : 'local'),
+        runner: null,
+        reachable: MULTI,
+      },
+    });
+    res.json(await svc.compute(req.body || {}));
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+
 app.post('/api/glossary/edit', async (req, res) => {
   try {
     const a = req.body || {};

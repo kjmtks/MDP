@@ -23,13 +23,20 @@ import {
   FileTab,
 } from './DockPanels';
 import { EmptyState } from '../../../features/editor/components/EmptyState';
-import { ReviewPanel } from './ReviewPanel';
+import { StoryPanel, SlidePlanPanel, ChecksPanel, StrategyPanel, PersonasPanel, ReviewDockPanel, AiFolderPanel, AiJobsPanel } from '../../../features/aiSupport/AiPanels';
 import { useEditor, type EditorSharedProps } from './DockContext';
 import {
-  LAYOUT_KEY, RESET_LAYOUT_EVENT, TOGGLE_PANEL_EVENT, SHOW_PANEL_EVENT, VISIBLE_PANELS_EVENT, REQUEST_VISIBLE_EVENT, STATIC_PANELS,
+  LAYOUT_KEY, LAYOUT_KEY_V3, LAYOUT_KEY_V4, RESET_LAYOUT_EVENT, TOGGLE_PANEL_EVENT, SHOW_PANEL_EVENT, VISIBLE_PANELS_EVENT, REQUEST_VISIBLE_EVENT, STATIC_PANELS,
+  migrateLayoutV4,
 } from './dockShared';
 
-const LEFT_GROUP_IDS = ['explorer', 'thumbnails', 'bookmarks', 'snippets', 'images'];
+// The default layout's side columns. A panel opened again (View → Panels) joins the
+// panels of ITS side — before 2026-12-17 every one went into the left group, so
+// Bookmarks reopened beside the Explorer.
+const LEFT_GROUP_IDS = ['explorer', 'thumbnails'];
+const RIGHT_GROUP_IDS = ['bookmarks', 'images', 'snippets', 'review', 'personas', 'aiFolder', 'aiJobs'];
+// wide AI panels: tabs of the Preview's own group (the Preview stays in front)
+const PREVIEW_GROUP_IDS = ['story', 'slidePlan', 'checks', 'strategy'];
 
 const FILE_PREFIX = 'file:';
 const fileId = (tabId: string) => `${FILE_PREFIX}${tabId}`;
@@ -42,7 +49,14 @@ const components: Record<string, React.FunctionComponent<IDockviewPanelProps>> =
   bookmarks: () => <BookmarksPanel />,
   snippets: () => <SnippetsPanel />,
   images: () => <ImagesPanel />,
-  review: () => <ReviewPanel />,
+  story: (props) => <StoryPanel panelApi={props.api} containerApi={props.containerApi} />,
+  slidePlan: () => <SlidePlanPanel />,
+  checks: (props) => <ChecksPanel panelApi={props.api} containerApi={props.containerApi} />,
+  strategy: (props) => <StrategyPanel panelApi={props.api} containerApi={props.containerApi} />,
+  personas: () => <PersonasPanel />,
+  review: () => <ReviewDockPanel />,
+  aiFolder: () => <AiFolderPanel />,
+  aiJobs: (props) => <AiJobsPanel panelApi={props.api} containerApi={props.containerApi} />,
   preview: () => <PreviewPanel />,
   fileEditor: (props) => <FileEditorPanel {...(props as IDockviewPanelProps<{ tabId: string }>)} />,
 };
@@ -62,19 +76,45 @@ function buildDefaultLayout(api: DockviewApi) {
   // Left column: Thumbnails (top) over Explorer (bottom), ~300px wide.
   api.addPanel({ id: 'thumbnails', component: 'thumbnails', title: 'Thumbnails', position: { referencePanel: 'preview', direction: 'left' }, initialWidth: 300 });
   api.addPanel({ id: 'explorer', component: 'explorer', title: 'Explorer', position: { referencePanel: 'thumbnails', direction: 'below' } });
-  // Right column: Bookmarks / Images / Snippets stacked, ~300px wide.
-  api.addPanel({ id: 'bookmarks', component: 'bookmarks', title: 'Bookmarks', position: { referencePanel: 'preview', direction: 'right' }, initialWidth: 300 });
+  // Right column: Bookmarks / Images / Snippets stacked, ~340px wide.
+  api.addPanel({ id: 'bookmarks', component: 'bookmarks', title: 'Bookmarks', position: { referencePanel: 'preview', direction: 'right' }, initialWidth: 340 });
   api.addPanel({ id: 'images', component: 'images', title: 'Images', position: { referencePanel: 'bookmarks', direction: 'below' } });
   api.addPanel({ id: 'snippets', component: 'snippets', title: 'Snippets', position: { referencePanel: 'images', direction: 'below' } });
-  // Review: a tab beside Bookmarks (findings, changes, the flow of the previewed deck).
-  api.addPanel({ id: 'review', component: 'review', title: 'Review', position: { referencePanel: 'bookmarks', direction: 'within' } });
+  // Working with an AI: Story and Slide Plan are tabs of the Preview's own group (the graph wants the
+  // preview's size — the Preview stays in front, so someone who only presents never
+  // sees it); Review and AI Folder are tabs beside Bookmarks.
+  addAiPanels(api);
+  api.getPanel('preview')?.api.setActive();
   api.getPanel('bookmarks')?.api.setActive();
   api.getPanel('explorer')?.api.setActive();
+  // The right column's top group (Bookmarks / Review / AI Folder) gets most of its
+  // height — the Review needs the room; Images and Snippets share the rest.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const g = api.getPanel('bookmarks')?.group;
+    if (g && api.height > 300) g.api.setSize({ height: Math.round(api.height * 0.58) });
+  }));
+}
+
+/** The AI panels where the default layout has them, each only when it is not there:
+ *  Story in the Preview's group, Review and AI Folder beside Bookmarks. The panel in
+ *  front of each group stays in front. */
+function addAiPanels(api: DockviewApi) {
+  const front = api.panels.filter(p => p.api.isActive || p.group?.activePanel?.id === p.id).map(p => p.id);
+  for (const id of ['story', 'slidePlan', 'checks', 'strategy', 'review', 'personas', 'aiFolder', 'aiJobs']) addStaticPanel(api, id);
+  for (const id of front) api.getPanel(id)?.api.setActive();
 }
 
 function addStaticPanel(api: DockviewApi, id: string) {
   const meta = STATIC_PANELS.find(p => p.id === id);
   if (!meta || api.getPanel(id)) return;
+
+  if (PREVIEW_GROUP_IDS.includes(id)) {
+    // the graph / the table wants room: a tab of the Preview's group (else beside the editor)
+    const fileAnchor = api.panels.find(p => p.id.startsWith(FILE_PREFIX))?.id;
+    const anchor = api.getPanel('preview') ? 'preview' : fileAnchor;
+    api.addPanel({ id, component: id, title: meta.title, ...(anchor ? { position: { referencePanel: anchor, direction: 'within' as const } } : {}) });
+    return;
+  }
 
   if (id === 'preview') {
     const fileAnchor = api.panels.find(p => p.id.startsWith(FILE_PREFIX))?.id;
@@ -88,13 +128,20 @@ function addStaticPanel(api: DockviewApi, id: string) {
     return;
   }
 
-  const groupAnchor = LEFT_GROUP_IDS.filter(pid => pid !== id).find(pid => api.getPanel(pid));
+  const right = RIGHT_GROUP_IDS.includes(id);
+  const side = right ? RIGHT_GROUP_IDS : LEFT_GROUP_IDS;
+  const groupAnchor = side.filter(pid => pid !== id).find(pid => api.getPanel(pid));
+  const position = groupAnchor
+    ? { referencePanel: groupAnchor, direction: 'within' as const }
+    : api.getPanel('preview')
+      ? { referencePanel: 'preview', direction: (right ? 'right' : 'left') as 'right' | 'left' }
+      : undefined;
   api.addPanel({
     id,
     component: id,
     title: meta.title,
-    ...(groupAnchor ? { position: { referencePanel: groupAnchor, direction: 'within' as const } } : {}),
-    ...(id === 'explorer' ? { initialWidth: 280 } : {}),
+    ...(position ? { position } : {}),
+    ...(!groupAnchor ? { initialWidth: right ? 360 : 280 } : {}),
   });
 }
 
@@ -242,7 +289,17 @@ export function EditorDock() {
     apiRef.current = api;
 
     let restored = false;
-    const saved = localStorage.getItem(LAYOUT_KEY);
+    let saved = localStorage.getItem(LAYOUT_KEY);
+    // the dock as arranged before the AI panels were split (v4: one AI Support panel,
+    // read as the Review; v3: its Review panel is the Review again) — the new panels
+    // are added once, where the default layout has them
+    let older = false;
+    if (!saved) {
+      const v4 = localStorage.getItem(LAYOUT_KEY_V4);
+      const v3 = v4 ? null : localStorage.getItem(LAYOUT_KEY_V3);
+      saved = v4 ? migrateLayoutV4(v4) : v3;
+      older = !!saved;
+    }
     if (saved) {
       try {
         api.fromJSON(JSON.parse(saved));
@@ -252,6 +309,7 @@ export function EditorDock() {
       }
     }
     if (!restored) buildDefaultLayout(api);
+    else if (older) addAiPanels(api);
 
     api.onDidActivePanelChange((panel) => {
       if (syncingRef.current || !panel || !panel.id.startsWith(FILE_PREFIX)) return;

@@ -7,12 +7,14 @@ import ReplyIcon from '@mui/icons-material/Reply';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import CameraAltOutlinedIcon from '@mui/icons-material/CameraAltOutlined';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PushPinIcon from '@mui/icons-material/PushPin';
+import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
+import { setReviewPinsShown, useReviewPins } from '../../../features/review/reviewPinsStore';
 import { usePreview } from './DockContext';
 import { splitMarkdownToBlocks } from '../../../features/slide/parser/slideParser';
-import { countItems, deckChanges, flowPathFor, lineDiff, loopCommand, questionOf, readinessChecks, stepOfSlides, type ClaudeReviewKit, type LocatedItem, type ReadinessFix, type ReviewDecision, type SlideChange, type SlideFact } from '../../../features/review/reviewModel';
+import { countItems, deckChanges, lineDiff, loopCommand, readinessChecks, type ClaudeReviewKit, type LocatedItem, type ReadinessFix, type ReviewDecision, type SlideChange, type SlideFact } from '../../../features/review/reviewModel';
 import { apiClient } from '../../../api/apiClient';
-import { REVIEW_FOCUS_EVENT, REVIEW_SHOW_EVENT } from '../../../features/review/useDeckReview';
+import { REVIEW_SHOW_EVENT } from '../../../features/review/useDeckReview';
 import { REVIEW_COLORS, itemColor, slideLabel } from '../../../features/review/reviewPlace';
 import { RichText } from '../../../features/review/RichText';
 
@@ -30,26 +32,25 @@ const DECISION_LABEL: Record<ReviewDecision, string> = { fix: 'you: fix', later:
 const ASPECT: Record<string, string> = { clarity: 'clarity', uptake: 'uptake', accuracy: 'accuracy', effect: 'effect', flow: 'flow', style: 'style', other: 'other' };
 
 /** The Review panel: the previewed deck's findings (the person's comments, an AI
- *  reviewer's, the AI's questions) by slide; what changed since a snapshot, with a
- *  slide put back; the lecture's flow (its understanding design) with the step of
- *  the slide on the preview. */
-export const ReviewPanel: React.FC = () => {
+ *  reviewer's, the AI's questions) by slide, and what changed since a snapshot, with a
+ *  slide put back. (Its Flow tab gave way to the Story panel on 2026-12-17.) `focusId`
+ *  = the item whose pin was clicked on the preview. */
+export const ReviewSection: React.FC<{ focusId: string | null }> = ({ focusId }) => {
   const p = usePreview();
   const r = p.review;
-  const [tab, setTab] = useState<'findings' | 'changes' | 'flow'>(() => {
-    try { const t = localStorage.getItem(TAB_KEY); return t === 'changes' || t === 'flow' ? t : 'findings'; } catch { return 'findings'; }
+  const [tab, setTab] = useState<'findings' | 'changes'>(() => {
+    try { return localStorage.getItem(TAB_KEY) === 'changes' ? 'changes' : 'findings'; } catch { return 'findings'; }
   });
   const pickTab = (t: typeof tab) => { setTab(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* ignore */ } };
-  // A pin clicked on the preview: its item, shown.
-  const [focusId, setFocusId] = useState<string | null>(null);
-  useEffect(() => {
-    const onFocus = (e: Event) => { const id = (e as CustomEvent<{ id: string }>).detail?.id; if (id) { setFocusId(id); setTab('findings'); } };
-    window.addEventListener(REVIEW_FOCUS_EVENT, onFocus);
-    return () => window.removeEventListener(REVIEW_FOCUS_EVENT, onFocus);
-  }, []);
+  // A pin clicked on the preview: its item, shown (adjusted while rendering).
+  const [seenFocus, setSeenFocus] = useState(focusId);
+  if (seenFocus !== focusId) {
+    setSeenFocus(focusId);
+    if (focusId) setTab('findings');
+  }
 
   if (!r) {
-    return <div style={{ padding: 14, ...muted }}>Open a deck to see its review: comments, findings, what changed, its flow.</div>;
+    return <div style={{ padding: 14, ...muted }}>Preview a deck (<code>*.slide.md</code>) to see its review: your comments, an AI reviewer&apos;s findings, what changed since a snapshot.</div>;
   }
   const open = r.items.filter((x) => x.status === 'open').length;
   return (
@@ -57,12 +58,10 @@ export const ReviewPanel: React.FC = () => {
       <Tabs value={tab} onChange={(_, v) => pickTab(v)} variant="fullWidth" sx={{ minHeight: 34, borderBottom: '1px solid var(--app-border)', '& .MuiTab-root': { minHeight: 34, minWidth: 0, px: 1, py: 0.5, textTransform: 'none', fontSize: 13, whiteSpace: 'nowrap' } }}>
         <Tab value="findings" label={`Findings${open ? ` (${open})` : ''}`} />
         <Tab value="changes" label="Changes" />
-        <Tab value="flow" label={r.flow ? 'Flow' : 'Flow —'} />
       </Tabs>
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         {tab === 'findings' && <FindingsTab focusId={focusId} />}
         {tab === 'changes' && <ChangesTab />}
-        {tab === 'flow' && <FlowTab />}
       </div>
     </div>
   );
@@ -93,8 +92,8 @@ const AiReviewBox: React.FC = () => {
   }, []);
   const last = r.file.snapshots[r.file.snapshots.length - 1];
   const { checks, canStart } = useMemo(() => readinessChecks({
-    personas: r.audience, skills: r.skills, flow: r.flow ? r.flow.check : null, facts: r.facts, lastSnapshot: last ? { label: last.label, at: last.at } : null, kit,
-  }), [r.audience, r.skills, r.flow, r.facts, last, kit]);
+    personas: r.audience, skills: [...r.skills, ...r.paradigms], flow: r.flow ? r.flow.check : null, facts: r.facts, lastSnapshot: last ? { label: last.label, at: last.at } : null, kit,
+  }), [r.audience, r.skills, r.paradigms, r.flow, r.facts, last, kit]);
   const todo = checks.filter((c) => !c.ok && c.fix !== 'optional');
   const open = pref ?? todo.length > 0;
   const command = loopCommand(r.deckPath);
@@ -170,12 +169,20 @@ const FindingsTab: React.FC<{ focusId: string | null }> = ({ focusId }) => {
     el?.scrollIntoView({ block: 'nearest' });
   }, [focusId, shown]);
   const counts = countItems(r.file);
+  const pins = useReviewPins();
   return (
     <div ref={rootRef} style={{ padding: '8px 10px' }}>
       <AiReviewBox />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
         <span style={muted}>{counts.open} open{counts.major ? ` · ${counts.major} major` : ''}{counts.questions ? ` · ${counts.questions} question${counts.questions > 1 ? 's' : ''}` : ''}{counts.toDecide ? ` · ${counts.toDecide} to decide` : ''}{counts.later ? ` · ${counts.later} later` : ''}</span>
         <div style={{ flex: 1 }} />
+        <Tooltip title={pins
+          ? 'Pins shown on the slide — where each open finding / comment points (preview only). Click to hide'
+          : 'Pins hidden. Click to show where each open finding / comment points on the slide (preview only)'}>
+          <IconButton size="small" onClick={() => setReviewPinsShown(!pins)} className="mdp-review-pins-toggle" aria-pressed={pins} sx={{ p: 0.4, color: pins ? 'var(--app-accent)' : 'var(--app-text-muted)' }}>
+            {pins ? <PushPinIcon sx={{ fontSize: 17 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 17 }} />}
+          </IconButton>
+        </Tooltip>
         <Button size="small" onClick={() => setAll((v) => !v)} sx={{ textTransform: 'none', minWidth: 0 }}>{all ? 'Open only' : 'Show all'}</Button>
       </div>
       <div className="mdp-review-legend" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 10px', marginBottom: 8, ...muted, fontSize: 11 }}>
@@ -378,67 +385,3 @@ const ChangesTab: React.FC = () => {
   );
 };
 
-// ---- flow ------------------------------------------------------------------------------------
-
-const FIELD_ORDER = ['学生の問い', '問い', '仕掛け', '腹落ち', 'つなぎ', '時間'];
-
-const FlowTab: React.FC = () => {
-  const p = usePreview();
-  const r = p.review!;
-  const flow = r.flow;
-  const stepOf = useMemo(() => (flow ? stepOfSlides(flow.parsed, r.facts) : []), [flow, r.facts]);
-  if (!flow) {
-    return (
-      <div style={{ padding: 12, ...muted, lineHeight: 1.6 }}>
-        No flow yet for this deck. The flow is the lecture's understanding design — per step the slides, the student's question at that point, the device that answers it, the sentence that should land, the link to the next step — kept beside the deck as <code>{flowPathFor(r.deckPath).split('/').pop()}</code>. Ask the AI to write it (get_flow gives the template, write_flow writes it) before it writes the slides; checking 1–2 pages is quicker than 40 slides.
-      </div>
-    );
-  }
-  const current = stepOf[p.currentSlideIndex] || 0;
-  const ck = flow.check;
-  const problems = [
-    ck.missing.length ? `#${ck.missing.join(', #')}: no slide has it` : '',
-    ck.noQuestion.length ? `step ${ck.noQuestion.join(', ')}: no student's question (a flat step?)` : '',
-    ck.noSlides.length ? `step ${ck.noSlides.join(', ')}: names no slide` : '',
-    ck.unnamed.length ? `${ck.unnamed.length} slide(s) with an @id no step names` : '',
-    ck.noId.length ? `${ck.noId.length} slide(s) without an @id` : '',
-  ].filter(Boolean);
-  const idSlide = (id: string) => r.facts.find((f) => f.id === id);
-  return (
-    <div style={{ padding: '8px 10px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-        <div style={{ fontWeight: 700, fontSize: 13, flex: 1 }}>{flow.parsed.title || 'Flow'}</div>
-        <Tooltip title="Open the flow file in the editor">
-          <IconButton size="small" onClick={() => p.reviewEdit?.openFile(flowPathFor(r.deckPath))}><OpenInNewIcon sx={{ fontSize: 16 }} /></IconButton>
-        </Tooltip>
-      </div>
-      {problems.map((t) => <div key={t} style={{ fontSize: 12, color: 'var(--app-warning)', marginBottom: 2 }}>⚠ {t}</div>)}
-      {flow.parsed.steps.map((s) => {
-        const here = s.n === current;
-        const rank = (k: string) => { const i = FIELD_ORDER.indexOf(k); return i < 0 ? 99 : i; };
-        const fields = Object.entries(s.fields).sort((a, b) => rank(a[0]) - rank(b[0]));
-        return (
-          <div key={s.n} className={`mdp-flow-step${here ? ' mdp-flow-here' : ''}`} style={{ border: `1px solid ${here ? 'var(--app-accent)' : 'var(--app-border)'}`, borderRadius: 6, padding: '6px 8px', margin: '6px 0', background: here ? 'var(--app-accent-soft)' : 'var(--app-bg-elevated)' }}>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>{s.n}. <RichText text={s.title} /></div>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', margin: '3px 0' }}>
-              {s.ids.map((id) => {
-                const f = idSlide(id);
-                return (
-                  <button key={id} type="button" disabled={!f} onClick={() => f && p.gotoSlide?.(f.slide - 1)}
-                    style={{ all: 'unset', cursor: f ? 'pointer' : 'default', fontSize: 11.5, padding: '0 6px', borderRadius: 8, border: '1px solid var(--app-border-strong)', color: f ? 'var(--app-text)' : 'var(--app-danger)' }}
-                    title={f ? `${slideLabel(f.slide, f)} — ${f.heading}` : 'No slide has this @id'}>
-                    #{id}{f?.page ? ` p.${f.page}` : ''}
-                  </button>
-                );
-              })}
-            </div>
-            {!questionOf(s) && <div style={{ fontSize: 12, color: 'var(--app-warning)' }}>no student's question</div>}
-            {fields.map(([k, v]) => (
-              <div key={k} style={{ fontSize: 12.5, marginTop: 2 }}><span style={{ color: 'var(--app-text-muted)' }}>{k}:</span> <RichText text={v} /></div>
-            ))}
-          </div>
-        );
-      })}
-    </div>
-  );
-};

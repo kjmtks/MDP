@@ -18,6 +18,12 @@ import { sendFocus, useBusFocus } from '../../features/focus/focusBus';
 import { cleanCue, cueInForce } from '../../features/focus/focusState';
 import { lineCues, presentMarkers, pressEnd, pressesLeft, pressStart, slideScript } from '../../features/autoplay/autoplay';
 import { questionOf, slideFacts, stepOfSlides, type FlowStep } from '../../features/review/reviewModel';
+
+/** A field of a flow step by any of its labels (a Japanese or an English flow file). */
+const stepField = (step: FlowStep, label: RegExp) => {
+  const k = Object.keys(step.fields).find((x) => label.test(x));
+  return k ? step.fields[k] : '';
+};
 import { RichText } from '../../features/review/RichText';
 import { registerParsedModule, clearAllModules } from '../../features/modules/moduleManager';
 import { registerParsedEffect, clearAllEffects } from '../../features/effects/effectManager';
@@ -806,10 +812,13 @@ export default function PresenterPage() {
                         sentence that should land, the link to the next step. */}
                     {flowStep && (
                       <div className="presenter-flow-step" style={{ margin: '0 0 10px', padding: '6px 10px', borderRadius: 6, background: '#262b33', borderLeft: '3px solid #a78bfa', fontSize: '0.85rem', lineHeight: 1.5 }}>
-                        <div style={{ color: '#c4b5fd', fontWeight: 700 }}>{flowStep.n}. <RichText text={flowStep.title} /></div>
+                        <div style={{ color: '#c4b5fd', fontWeight: 700 }}>
+                          {stepField(flowStep, /^(種類|kind|type)$/i) && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1e1e1e', background: '#c4b5fd', borderRadius: 8, padding: '0 6px', marginRight: 6, verticalAlign: 'middle' }}>{stepField(flowStep, /^(種類|kind|type)$/i)}</span>}
+                          {flowStep.num || flowStep.n}. <RichText text={flowStep.title} />
+                        </div>
                         {questionOf(flowStep) && <div><span style={{ color: '#a8a29e' }}>問い:</span> <RichText text={questionOf(flowStep)} /></div>}
-                        {flowStep.fields['腹落ち'] && <div><span style={{ color: '#a8a29e' }}>腹落ち:</span> <RichText text={flowStep.fields['腹落ち']} /></div>}
-                        {flowStep.fields['つなぎ'] && <div><span style={{ color: '#a8a29e' }}>つなぎ:</span> <RichText text={flowStep.fields['つなぎ']} /></div>}
+                        {stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i) && <div><span style={{ color: '#a8a29e' }}>腹落ち:</span> <RichText text={stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i)} /></div>}
+                        {stepField(flowStep, /^(つなぎ|link|transition)$/i) && <div><span style={{ color: '#a8a29e' }}>つなぎ:</span> <RichText text={stepField(flowStep, /^(つなぎ|link|transition)$/i)} /></div>}
                       </div>
                     )}
                     <div style={{ flexShrink: 0, marginBottom: 12 }}>

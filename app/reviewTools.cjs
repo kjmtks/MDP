@@ -32,7 +32,7 @@ function createReviewTools(h) {
   }
   // The open deck's Review panel reads it again (and the tree shows the files).
   const changed = (baseDir, deckPath) => {
-    rly(baseDir, 'reviewChanged', { path: deckPath }, 5000).catch(() => rly(baseDir, 'refreshTree', {}, 5000).catch(() => {}));
+    rly(baseDir, 'reviewChanged', { path: deckPath }, 5000).catch(() => rly(baseDir, 'refreshTree', { paths: [deckPath] }, 5000).catch(() => {}));
   };
   // The deck as it is NOW (the editor's text when open): its slides.
   async function deckOf(baseDir, deckPath, mustExist) {
@@ -223,7 +223,7 @@ function createReviewTools(h) {
           const list = await audience.listAudience(chain, (rel) => vres(baseDir, rel), mdplink);
           cdir = list.length ? list[0].configDir : (chain[chain.length - 1] || '.mdp');
         }
-        const rel = `${cdir}/${audience.DIR}/${name}.md`;
+        const rel = `${cdir}/${audience.NEW_DIR}/${name}.md`;   // audience-persona/ (app/personas.cjs) since 2026-12-17
         return withDeckLock(lockKey(baseDir, 'audience', rel), async () => {
           let exists = false;
           try { await mdplink.vfsReadText(vres(baseDir, rel)); exists = true; } catch { /* new */ }
@@ -231,7 +231,7 @@ function createReviewTools(h) {
           // version is backed up.
           const backups = exists ? await backupFiles(baseDir, [rel]) : [];
           await mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(p.content.replace(/\r\n?/g, '\n'), 'utf-8'));
-          rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+          rly(baseDir, 'refreshTree', { paths: [rel] }, 5000).catch(() => {});
           return {
             path: rel, [exists ? 'updated' : 'created']: true, ...(backups.length ? { backup: backups[0] } : {}),
             ...(fm.data.description ? {} : { warning: 'No frontmatter `description` (one line: who this is) — get_audience lists the personas by it.' }),
@@ -247,7 +247,8 @@ function createReviewTools(h) {
         const res = (rel) => vres(baseDir, rel);
         const [file, flowText, personas, skillList] = await Promise.all([
           readReview(baseDir, deckPath), readFlow(baseDir, deckPath),
-          audience.listAudience(chain, res, mdplink).catch(() => []), skills.listSkills(chain, res, mdplink).catch(() => []),
+          audience.listAudience(chain, res, mdplink).catch(() => []),
+          Promise.all([skills.listSkills(chain, res, mdplink).catch(() => []), skills.listGuides(chain, res, mdplink, { sub: skills.PARADIGM_DIR, file: skills.PARADIGM_FILE }).catch(() => [])]).then(([a, b]) => [...a, ...b]),
         ]);
         const fc = flowText == null ? null : review.checkFlow(review.parseFlow(flowText), facts);
         const kit = kitStatus ? (() => { try { return kitStatus(); } catch { return null; } })() : null;

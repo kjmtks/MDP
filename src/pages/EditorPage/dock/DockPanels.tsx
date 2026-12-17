@@ -71,12 +71,14 @@ import { useSlideCopyMenu } from '../../../features/review/useSlideCopyMenu';
 import type { SlidePick } from '../../../features/review/slideReference';
 import { ReviewPins } from '../../../features/review/ReviewPins';
 import { ReviewCommentDialog } from '../../../features/review/ReviewCommentDialog';
-import { REVIEW_FOCUS_EVENT, REVIEW_SHOW_EVENT } from '../../../features/review/useDeckReview';
+import { REVIEW_SHOW_EVENT } from '../../../features/review/useDeckReview';
 import { slideLabel } from '../../../features/review/reviewPlace';
-import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
-import PushPinIcon from '@mui/icons-material/PushPin';
-import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
-import { SHOW_PANEL_EVENT } from './dockShared';
+import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
+import { showAiPanel } from './dockShared';
+import { AiPanelsMenu } from '../../../features/aiSupport/AiPanelsMenu';
+import { setPersonaShown, useSlideLayer } from '../../../features/review/reviewPinsStore';
+import { SlideRemarks } from '../../../features/aiSupport/checks/RemarkPins';
+import { remarkKind, type SlideRemark } from '../../../features/aiSupport/checks/checkTypes';
 
 const toolbarSx = {
   display: 'flex', alignItems: 'center', gap: 0.5, px: 0.5, py: 0.25,
@@ -570,9 +572,8 @@ export const ImagesPanel: React.FC = () => {
 // the slide outlined and numbered in script order, and what is not found listed.
 // The preview only — never the slideshow or an export.
 const FOCUS_MARKS_KEY = 'mdp.preview.focusTargets';
-// The review's pins on the previewed slide, shown or not (per computer; shown by
-// default). A card clicked in the Review panel still flashes its place.
-const REVIEW_PINS_KEY = 'mdp.preview.reviewPins';
+// The review's pins on the previewed slide are shown or not by the switch in the AI
+// Support panel (reviewPinsStore). A card clicked there still flashes its place.
 const REVIEW_FLASH_MS = 2600;
 // The edit-layout mode's "add ink" menu: the shape the next drawing on the slide makes.
 const INK_TOOLS: [string, string, string][] = [
@@ -606,19 +607,26 @@ export const PreviewPanel: React.FC = () => {
       what: [commentFor.place?.target, commentFor.quote ? `「${commentFor.quote}」` : ''].filter(Boolean).join(' '),
     };
   }, [commentFor, p.review]);
-  const showReview = (id?: string) => {
-    window.dispatchEvent(new CustomEvent(SHOW_PANEL_EVENT, { detail: { id: 'review' } }));
-    // after the panel has mounted
-    if (id) window.setTimeout(() => window.dispatchEvent(new CustomEvent(REVIEW_FOCUS_EVENT, { detail: { id } })), 80);
-  };
   const openReview = p.review ? p.review.items.filter((x) => x.status === 'open') : [];
   // what waits for the person (a finding put off for later does not)
   const attention = openReview.filter((x) => x.decision !== 'later');
-  const [reviewPins, setReviewPins] = useState(() => { try { return localStorage.getItem(REVIEW_PINS_KEY) !== '0'; } catch { return true; } });
-  const toggleReviewPins = () => setReviewPins((on) => {
-    try { localStorage.setItem(REVIEW_PINS_KEY, on ? '0' : '1'); } catch { /* not remembered */ }
-    return !on;
-  });
+  // The Review panel (a pin clicked: at its finding).
+  const showReview = (id?: string) => showAiPanel('review', id ? { focusId: id } : {});
+  // The AI button: a menu of the panels for working with an AI.
+  const [aiMenu, setAiMenu] = useState<null | HTMLElement>(null);
+  // what is pinned on the slide: the person's comments, the AI review, the personas' remarks
+  // (the switches of "On the slide" in the AI menu)
+  const layer = useSlideLayer();
+  // a persona's remark answered: the person's own comment at the same place, quoting it
+  const [replyFor, setReplyFor] = useState<SlideRemark | null>(null);
+  const replyDraft = useMemo(() => {
+    if (!replyFor || !p.review) return null;
+    const f = p.review.facts[replyFor.slide - 1];
+    return {
+      slideLabel: `${slideLabel(replyFor.slide, f)}${f?.heading ? ` — ${f.heading}` : ''}`,
+      what: `${replyFor.title || replyFor.persona} (${remarkKind(replyFor.check, replyFor.kind).label}): ${replyFor.line}${replyFor.quote ? ` › 「${replyFor.quote}」` : ''}`,
+    };
+  }, [replyFor, p.review]);
   // a card clicked in the Review panel: its place flashes for a moment (the panel has
   // moved the preview to its slide)
   const [reviewFlash, setReviewFlash] = useState<string | null>(null);
@@ -637,10 +645,15 @@ export const PreviewPanel: React.FC = () => {
   /** The items whose pins go on slide `index`: its open ones (when the pins are on)
    *  and the one whose card was just clicked (whatever its status). */
   const pinsOf = (index: number) => {
-    const here = reviewPins ? openReview.filter((x) => x.slide === index + 1) : [];
+    const here = openReview.filter((x) => x.slide === index + 1 && (x.by === 'human' ? layer.mine : layer.ai));
     const flashed = reviewFlash && p.review ? p.review.items.find((x) => x.id === reviewFlash && x.slide === index + 1) : undefined;
     return flashed && !here.some((x) => x.id === flashed.id) ? [...here, flashed] : here;
   };
+  // the previewed slide's review pins, one array while they stay the same (the remark pins keep clear of them)
+  const reviewHere = pinsOf(p.currentSlideIndex);
+  const reviewHereKey = reviewHere.map((x) => `${x.id}:${x.status}:${x.at.target ?? ''}:${x.at.quote ?? ''}`).join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by what the pins show
+  const reviewHereStable = useMemo(() => reviewHere, [reviewHereKey]);
   const [focusMarks, setFocusMarks] = useState(() => { try { return localStorage.getItem(FOCUS_MARKS_KEY) === '1'; } catch { return false; } });
   const toggleFocusMarks = () => setFocusMarks((on) => {
     try { localStorage.setItem(FOCUS_MARKS_KEY, on ? '0' : '1'); } catch { /* not remembered */ }
@@ -656,7 +669,8 @@ export const PreviewPanel: React.FC = () => {
 
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <Stack direction="row" sx={toolbarSx} spacing={0.25}>
+      {/* wraps when the preview is narrow (Story beside it): a button cut off could not be pressed */}
+      <Stack direction="row" sx={{ ...toolbarSx, flexWrap: 'wrap', rowGap: 0.25 }} spacing={0.25} useFlexGap>
         { isElectron() ? ( <></> ) : (
           <Tooltip title="Switch to Remote Mode"><IconButton size="small" sx={toolBtnSx} onClick={h.onSwitchToRemote}><SmartphoneIcon fontSize="small" /></IconButton></Tooltip>
         ) }
@@ -722,24 +736,17 @@ export const PreviewPanel: React.FC = () => {
         <Tooltip title="Start Slideshow (F5)"><span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent} onClick={h.onToggleSlideshow}><PlayArrowIcon fontSize="small" /></IconButton></span></Tooltip>
         <Tooltip title="Slide Overview"><span><IconButton size="small" sx={{ ...toolBtnSx, color: h.isSlideOverview ? 'var(--app-text-strong)' : 'var(--app-text-muted)' }} disabled={!h.canPresent} onClick={h.onToggleOverview}><GridViewIcon fontSize="small" /></IconButton></span></Tooltip>
         {p.review && (
-          <Tooltip title={`Review — findings, changes, the flow${attention.length ? ` (${attention.length} open)` : ''}${openReview.length > attention.length ? ` · ${openReview.length - attention.length} put off for later` : ''}`}>
-            <IconButton size="small" sx={{ ...toolBtnSx, position: 'relative' }} onClick={() => showReview()} className="mdp-review-button">
-              <RateReviewOutlinedIcon fontSize="small" />
+          // short and not interactive: the menu opens right under it
+          <Tooltip disableInteractive title={`Working with an AI: Story, Slide Plan, Personas, Review, AI Folder${attention.length ? ` — ${attention.length} open in the review` : ''}${openReview.length > attention.length ? ` · ${openReview.length - attention.length} later` : ''}`}>
+            <IconButton size="small" sx={{ ...toolBtnSx, position: 'relative' }} onClick={(e) => setAiMenu(e.currentTarget)} className="mdp-ai-support-button mdp-review-button">
+              <AutoAwesomeOutlinedIcon fontSize="small" />
               {attention.length > 0 && (
                 <span style={{ position: 'absolute', top: 0, right: 0, minWidth: 14, height: 14, borderRadius: 7, background: attention.some((x) => x.severity === 'major' || x.by === 'human') ? '#e53935' : '#fb8c00', color: '#fff', fontSize: 9.5, lineHeight: '14px', padding: '0 3px', boxSizing: 'border-box' }}>{attention.length}</span>
               )}
             </IconButton>
           </Tooltip>
         )}
-        {p.review && (
-          <Tooltip title={reviewPins
-            ? 'Review pins shown on the slide — where each open finding / comment points (preview only). Click to hide'
-            : 'Review pins hidden. Click to show where each open finding / comment points on the slide (preview only)'}>
-            <IconButton size="small" sx={{ ...toolBtnSx, color: reviewPins ? 'var(--app-accent)' : 'var(--app-text-muted)' }} onClick={toggleReviewPins} className="mdp-review-pins-toggle" aria-pressed={reviewPins}>
-              {reviewPins ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
-            </IconButton>
-          </Tooltip>
-        )}
+        <AiPanelsMenu anchorEl={aiMenu} onClose={() => setAiMenu(null)} />
         <Tooltip title="Export (PDF / PowerPoint / images / narrated video)">
           <span><IconButton size="small" sx={toolBtnSx} disabled={!h.canPresent || h.pptxBusy} onClick={(e) => setExportAnchor(e.currentTarget)}>
             {h.pptxBusy ? <CircularProgress size={16} sx={{ color: 'var(--app-accent)' }} /> : <FileDownloadIcon fontSize="small" />}
@@ -844,6 +851,18 @@ export const PreviewPanel: React.FC = () => {
               void p.review.addComment(pick.index, { ...c, target: pick.place?.target, quote: pick.quote || undefined, box }).then(() => showReview());
             }}
           />
+          <ReviewCommentDialog
+            draft={replyDraft}
+            onCancel={() => setReplyFor(null)}
+            onAdd={(c) => {
+              const r = replyFor;
+              setReplyFor(null);
+              if (!r || !p.review) return;
+              // the remark quoted under the person's words: the AI that revises reads both
+              const quoted = `${c.text}\n\n> ${r.title || r.persona} (${remarkKind(r.check, r.kind).label}): ${r.line}`;
+              void p.review.addComment(r.slide - 1, { ...c, text: quoted, target: r.target, quote: r.quote }).then(() => showReview());
+            }}
+          />
           <SlideScaler width={p.slideSize.width} height={p.slideSize.height}>
             {p.slides.map((slide, index) => (
               index === p.currentSlideIndex && (
@@ -869,6 +888,16 @@ export const PreviewPanel: React.FC = () => {
                   {/* the open findings of this slide, and the one whose card was clicked (not while editing the layout) */}
                   {!p.manipulate.enabled && pinsOf(index).length > 0 && (
                     <ReviewPins items={pinsOf(index)} container={slideBox} onPick={showReview} flashId={reviewFlash} />
+                  )}
+                  {/* what the personas of the newest checks say at a place of this slide */}
+                  {!p.manipulate.enabled && (
+                    <SlideRemarks
+                      deck={p.aiSupport?.deckPath ?? null} slide={index + 1} container={slideBox}
+                      avoid={index === p.currentSlideIndex ? reviewHereStable : undefined}
+                      onReply={p.review ? setReplyFor : undefined}
+                      onOpenChecks={(r) => showAiPanel('checks', { kind: r.check, run: r.run })}
+                      onHidePersona={(r) => setPersonaShown(r.check, r.persona, false)}
+                    />
                   )}
                 </div>
               )

@@ -4,6 +4,7 @@ import type { SlideSkill } from '../features/skills/skillTypes';
 import type { GlossaryFile, GlossaryEditArgs, GlossaryEditResult } from '../features/glossary/glossary';
 import type { AudiencePersona } from '../features/audience/audience';
 import type { ClaudeReviewKit } from '../features/review/reviewModel';
+import type { StoryRequest, StoryResult } from '../features/aiSupport/story/storyTypes';
 declare const __APP_VERSION__: string;
 // Baked in at build time (Vite `define`). Falls back gracefully if undefined.
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
@@ -432,6 +433,37 @@ export const apiClient = {
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.error || `glossary: HTTP ${res.status}`);
     return j;
+  },
+
+  // The story graph of a deck (app/storyService.cjs): the flow file as a graph + the
+  // analysis (view), edited by operations (edit), undo / redo by whole texts (write,
+  // refused over a file changed meanwhile), the person's layout (positions).
+  storyCompute: async (req: StoryRequest): Promise<StoryResult> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (isElectron()) return await (window as any).electronAPI.storyCompute(req);
+    const res = await fetch(`${WEB_BASE}/api/story`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || `story: HTTP ${res.status}`);
+    return j;
+  },
+
+  // Personas, slide paradigms and the deck's plan directives (app/aiService.cjs):
+  // {area: 'personas' | 'paradigms' | 'plan', op, ...} — the renderer never parses them.
+  aiCompute: async <T = unknown>(req: { area: string; op: string; [key: string]: unknown }): Promise<T> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (isElectron()) return await (window as any).electronAPI.aiCompute(req);
+    const res = await fetch(`${WEB_BASE}/api/ai`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || `ai: HTTP ${res.status}`);
+    return j as T;
+  },
+
+  // AI jobs changed (desktop: main's push; the web polls instead) → an unsubscribe.
+  onAiJobsChanged: (cb: () => void): (() => void) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = (window as any).electronAPI;
+    if (isElectron() && api?.onAiJobsChanged) return api.onAiJobsChanged(() => cb());
+    return () => {};
   },
 
   // The audience of the chain (`.mdp/audience/*.md` of its nearest `.mdp` that has any).

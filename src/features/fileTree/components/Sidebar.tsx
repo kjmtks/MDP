@@ -18,12 +18,14 @@ import { MdpLinkDialog } from './MdpLinkDialog';
 import { askSharedMode } from '../../../api/base';
 import { OfflineCacheDialog } from './OfflineCacheDialog';
 import { ConfigureMdpDialog } from './ConfigureMdpDialog';
+import { OPEN_CONFIGURE_MDP_EVENT } from '../../../pages/EditorPage/dock/dockShared';
 import { isMdpFolder, scopeConfigDirs } from '../../workspace/mdpScope';
 import { type MdpContent, parseContent, contentPath, effectiveAuthor } from '../../workspace/mdpContent';
 import TuneIcon from '@mui/icons-material/Tune';
 import { CustomTabPanel } from '../../../components/common/CustomTabPanel';
 import { FileTreeItem } from './FileTreeItem';
 import { SlideThumbnail } from '../../slide/components/SlideThumbnail';
+import { ThumbCheckMark } from '../../aiSupport/checks/ThumbCheckMark';
 import { PdfThumbnails } from '../../pdf/PdfThumbnails';
 import { type FileNode, type FileType } from '../../../types';
 import type { Stroke } from '../../drawing/components/DrawingOverlay';
@@ -60,7 +62,15 @@ interface SidebarProps {
   lastUpdated?: number;
   onSlideSelect: (index: number) => void;
   onFileSelect: (path: string, isBinary?: boolean) => void;
+  /** The explorer's Refresh: everything listed again (in place). */
   onManualRefresh: () => void;
+  /** After an operation here: only the folders these paths are in are listed again
+   *  (useFileManager.refreshTree) — never the whole tree behind an SSH link. */
+  onRefreshPaths?: (paths: string[] | null) => void;
+  /** A listed folder opened again (behind an SSH link: listed again after a while). */
+  onRevalidateDir?: (path: string) => void;
+  /** A link's settings changed: what was listed under it is dropped. */
+  onLinkChanged?: (path: string) => void;
   onLoadLinkChildren?: (path: string) => Promise<void>;
   onNav?: (dir: number) => void;
   handleOpenFolder?: () => void;
@@ -95,7 +105,7 @@ const SECTION_INDEX: Record<'thumbnail' | 'files' | 'bookmarks', number> = {
 export const Sidebar: React.FC<SidebarProps> = ({
   currentFileName, currentFileType, slides, currentSlideIndex, slideSize,
   drawings, fileTree, lastUpdated, onSlideSelect, onFileSelect,
-  onManualRefresh, onLoadLinkChildren, onNav,
+  onManualRefresh, onRefreshPaths, onRevalidateDir, onLinkChanged, onLoadLinkChildren, onNav,
   bookmarks, isBookmarked, onToggleBookmark, onReorderBookmark, onUpdateBookmark,
   onRenameFile, onDeleteFiles,
   onOpenDeck,
@@ -147,6 +157,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     askSharedMode().then((sharedMode) => { if (sharedMode) setLinksAvailable(false); });
   }, []);
   const [configureMdp, setConfigureMdp] = useState<{ open: boolean; configDir: string | null }>({ open: false, configDir: null });
+  // Another screen (the AI Folder panel → Glossaries) opens Configure (.mdp).
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const dir = (e as CustomEvent<{ configDir?: string }>).detail?.configDir;
+      if (dir) setConfigureMdp({ open: true, configDir: dir });
+    };
+    window.addEventListener(OPEN_CONFIGURE_MDP_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CONFIGURE_MDP_EVENT, onOpen);
+  }, []);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -294,7 +313,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (e) e.stopPropagation();
     const newExpanded = new Set(expandedDirs);
     if (newExpanded.has(path)) newExpanded.delete(path);
-    else newExpanded.add(path);
+    else {
+      newExpanded.add(path);
+      // a folder behind an SSH link that was listed before: checked again quietly
+      const node = nodeByPath.get(path);
+      if (node?.remote && !node.lazy) onRevalidateDir?.(path);
+    }
     setExpandedDirs(newExpanded);
   };
 
@@ -353,11 +377,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
-  const withProcessing = async (task: () => Promise<void>) => {
+  // An operation, then ONLY the folders it touched listed again (the task returns
+  // the paths: created, both names of a rename or move, deleted) — the whole tree
+  // reloaded each time was heavy behind an SSH link and made it flicker.
+  const refreshAfter = (paths: string[] | null) => {
+    if (onRefreshPaths) onRefreshPaths(paths);
+    else onManualRefresh();
+  };
+  const withProcessing = async (task: () => Promise<string[] | void>) => {
     setIsProcessing(true);
     try {
-      await task();
-      onManualRefresh();
+      const paths = await task();
+      refreshAfter(paths && paths.length ? paths : null);
     } catch (e) {
       reportError('Operation failed.', { detail: e });
     } finally {
@@ -454,6 +485,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         await apiClient.saveFile(newPath, content);
         expandParentDir(folder);
         onFileSelect(newPath);
+        return [newPath];
       });
       setDialogConfig({ ...dialogConfig, open: false });
       return;
@@ -494,6 +526,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         if (parentPath) expandParentDir(parentPath);
         if (type === 'file') onFileSelect(newPath);
       }
+      return [newPath];
     });
 
     setDialogConfig({ ...dialogConfig, open: false });
@@ -533,6 +566,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return next;
           });
         }
+        return [oldPath, newPath];
       });
     }
     setRenameDialogOpen(false);
@@ -544,6 +578,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     withProcessing(async () => {
       await apiClient.deleteFiles(paths);
       onDeleteFiles?.(paths);
+      return paths;
     });
     setSelectedPaths(new Set());
     setDeleteDialogOpen(false);
@@ -573,6 +608,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (targetDir) expandParentDir(targetDir);
       // Select the freshly pasted items so they're easy to spot.
       if (result?.paths?.length) setSelectedPaths(new Set(result.paths));
+      return result?.paths?.length ? result.paths : [targetDir ? `${targetDir}/*` : '*'];
     });
   };
 
@@ -640,10 +676,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
              await apiClient.moveFile(payload.paths, targetDir);
              // Moved = renamed: the open tabs and the bookmarks follow (each item
              // keeps its name in the folder it is dropped on).
+             const touched: string[] = [];
              for (const p of payload.paths as string[]) {
                const to = targetDir ? `${targetDir}/${p.slice(p.lastIndexOf('/') + 1)}` : p.slice(p.lastIndexOf('/') + 1);
+               touched.push(p, to);
                if (to !== p) onRenameFile?.(p, to);
              }
+             return touched;
            });
            return;
         }
@@ -652,14 +691,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const items = e.dataTransfer.items;
       if (items && items.length > 0) {
         setIsProcessing(true);
+        // the entries first: a DataTransfer's items are gone after the first await
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const entries: any[] = [];
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
           if (item.kind === 'file') {
             const entry = item.webkitGetAsEntry();
-            if (entry) await uploadEntry(entry, targetDir);
+            if (entry) entries.push(entry);
           }
         }
-        onManualRefresh();
+        const placed: string[] = [];
+        for (const entry of entries) {
+          await uploadEntry(entry, targetDir);
+          placed.push(`${targetDir ? `${targetDir}/` : ''}${entry.name}`);
+        }
+        // only the folder the files were put in is listed again
+        refreshAfter(placed.length ? placed : null);
       }
     } catch (err) {
       console.error(err);
@@ -725,8 +773,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div
                   key={index}
                   ref={index === currentSlideIndex ? activeThumbRef : undefined}
-                  style={{ opacity: slide.isHidden ? 0.5 : 1, marginBottom: '20px' }}
+                  style={{ opacity: slide.isHidden ? 0.5 : 1, marginBottom: '20px', position: 'relative' }}
                 >
+                  <ThumbCheckMark deck={currentFileName} slide={index + 1} />
                   <SlideThumbnail
                     htmlContent={slide.html} raw={slide.raw} slideSize={slideSize} className={slide.className}
                     basePath={currentFileName.includes('/') ? currentFileName.slice(0, currentFileName.lastIndexOf('/')) : ''}
@@ -1014,7 +1063,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         parentPath={linkDialog.parentPath}
         editPath={linkDialog.editPath}
         onClose={() => setLinkDialog({ open: false, parentPath: '' })}
-        onCreated={onManualRefresh}
+        onCreated={(path) => { if (onLinkChanged) onLinkChanged(path); else onManualRefresh(); }}
         onRenamed={(from, to) => onRenameFile?.(from, to)}
       />
       <OfflineCacheDialog open={cacheDialogOpen} onClose={() => setCacheDialogOpen(false)} />

@@ -40,8 +40,10 @@ const INSTRUCTIONS = [
   'reviewer, resolve_review for the author; the person\'s own comments come first) —, snapshots to compare',
   'a revision with (snapshot_deck, get_changes), and a lecture FLOW file, its understanding design',
   '(get_flow / write_flow — write it before the slides; a step whose student\'s question you cannot write is a flat one).',
-  'The folder\'s AUDIENCE (get_audience: personas of who its decks are for) is what to write for — and what a reviewer reads a deck as.',
+  'The same file is the deck\'s STORY GRAPH (get_story / patch_story / analyze_story): nodes with their slides, the main line (solid arrows), relations (dashed) and an analysis the person also sees in the Story panel — edit it by operations, not by rewriting the file.',
+  'PERSONAS (list_personas / get_persona): AUDIENCE personas are who a deck is for, PRESENTER personas who gives it; a deck says per slide which ones it is for and the satisfaction / comfort to EXCEED (get_slide_plan / set_slide_plan — `@audience`, `@presenter-persona` directives) — write each slide for its audience and so that its presenter can give it comfortably. SLIDE PARADIGMS (list_paradigms / get_paradigm) are the author\'s ways of making a kind of slide; `@paradigm` names the ones a deck or slide follows (always-applied ones are in the spec) — read them before writing those slides. get_audience gives the folder\'s audience in effect, as a reviewer reads a deck. PERSONA CHECKS (start_persona_check → record_persona_check per persona → get_persona_checks) predict how each audience persona takes each slide and how the presenter gives it, against the plan\'s targets (a slide should EXCEED them); the person usually starts one in MDP as an AI job (get_ai_jobs). GENERATION STRATEGIES (list_strategies / get_strategy; write_strategy to propose one) are the person\'s designed ways of making a deck — steps and branches on the checks\' numbers; a run goes ONE step at a time: start_strategy → do the step → finish_strategy_step → … (MDP decides the branches; get_strategy_run resumes one).',
   'Asked to REVIEW a deck with AI: call review_readiness first — it says what is in place and what is left; in Claude Code the /mdp-review-loop skill runs the reviewer and reviser subagents.',
+  'AI JOBS: the person queues work for an AI in MDP (a story to build, an icon to draw, a persona check …). Told "do MDP\'s pending jobs" / 「MDP の保留中の作業を実行して」: get_ai_jobs, then for each queued job start_ai_job {id} (its procedure comes back), do it, and end with finish_ai_job — the person follows your update_ai_job notes in MDP\'s AI Jobs panel. Work you start on your own may be recorded the same way (start_ai_job {kind, path}).',
 ].join(' ');
 
 function mount(app, deps) {
@@ -85,6 +87,10 @@ function mount(app, deps) {
     refreshTree: () => { pokeClients(); return { ok: true }; },
     contentChanged: () => { pokeClients(); return { ok: true }; },
     glossaryChanged: () => { pokeClients(); return { ok: true }; },
+    // a review / flow written beside a deck: the browsers list their tree again
+    reviewChanged: () => { pokeClients(); return { ok: true }; },
+    // personas, paradigms, a deck's plan written by an AI (app/aiTools.cjs)
+    aiChanged: () => { pokeClients(); return { ok: true }; },
     // The desktop asks the user to review an AI-authored asset before saving it.
     // There is nobody at this screen; the write is already limited to the folders
     // this user may write, and write_asset says so in its result.

@@ -19,10 +19,17 @@
 // folder without personas inherits the nearest parent's. What every audience shares
 // (how the author teaches) belongs in a skill. Shared by app/main.cjs, server.cjs and
 // app/mcp-bridge.cjs.
+//
+// Since 2026-12-17 personas live in `<cdir>/audience-persona/` (app/personas.cjs: they
+// cascade by name and a deck picks them per slide with @audience). This file still
+// gives the AUDIENCE IN EFFECT the old way (the nearest .mdp with any persona, both
+// folders read) for what asks for "the folder's audience": get_audience, the slide
+// spec, the review kit.
 
 const { parseFrontmatter, strayProblem } = require('./skills.cjs');
 
-const DIR = 'audience';
+const DIR = 'audience';              // the older folder (read)
+const NEW_DIR = 'audience-persona';  // where personas are written since 2026-12-17
 const MAX_FILE = 64 * 1024;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,63}$/u;
 
@@ -37,7 +44,7 @@ function parseAudience(text, name) {
   const title = (/^#\s+(.+)$/m.exec(body) || [])[1] || '';
   return {
     name,
-    description: clean(data.description, 300),
+    description: clean(data.summary, 300) || clean(data.description, 300),
     ...(truthy(data.primary) ? { primary: true } : {}),
     ...(title.trim() ? { title: clean(title, 120) } : {}),
     body: String(body || '').trim(),
@@ -45,21 +52,24 @@ function parseAudience(text, name) {
   };
 }
 
-/** The personas of one `.mdp` (`<cdir>/audience/*.md`). */
+/** The personas of one `.mdp`: `<cdir>/audience-persona/*.md` (2026-12-17, app/personas.cjs)
+ *  and the older `<cdir>/audience/*.md` — a file of the same name in the new folder wins. */
 async function personasIn(cdir, resolveTarget, vfs) {
-  let files = [];
-  try { files = (await vfs.vfsList(resolveTarget(`${cdir}/${DIR}`))).filter((e) => !e.isDir && /\.md$/i.test(e.name) && !e.name.startsWith('.')); }
-  catch { return []; }                        // no audience folder in this `.mdp`
-  const out = [];
-  for (const f of files.sort((a, b) => a.name.localeCompare(b.name))) {
-    const name = f.name.replace(/\.md$/i, '');
-    if (!NAME_RE.test(name)) continue;
-    const path = `${cdir}/${DIR}/${f.name}`;
-    let text;
-    try { text = String(await vfs.vfsReadText(resolveTarget(path))); } catch { continue; }
-    out.push({ ...parseAudience(text.slice(0, MAX_FILE), name), path, configDir: cdir, ...(text.length > MAX_FILE ? { truncated: true } : {}) });
+  const byName = new Map();
+  for (const sub of [DIR, NEW_DIR]) {
+    let files = [];
+    try { files = (await vfs.vfsList(resolveTarget(`${cdir}/${sub}`))).filter((e) => !e.isDir && /\.md$/i.test(e.name) && !e.name.startsWith('.')); }
+    catch { continue; }                       // no such folder in this `.mdp`
+    for (const f of files.sort((a, b) => a.name.localeCompare(b.name))) {
+      const name = f.name.replace(/\.md$/i, '');
+      if (!NAME_RE.test(name)) continue;
+      const path = `${cdir}/${sub}/${f.name}`;
+      let text;
+      try { text = String(await vfs.vfsReadText(resolveTarget(path))); } catch { continue; }
+      byName.set(name.toLowerCase(), { ...parseAudience(text.slice(0, MAX_FILE), name), path, configDir: cdir, ...(text.length > MAX_FILE ? { truncated: true } : {}) });
+    }
   }
-  return out;
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The audience in effect for a deck: the personas of the NEAREST `.mdp` of its chain
@@ -129,4 +139,4 @@ function describeAudience(list, cap = 20000) {
   return out;
 }
 
-module.exports = { DIR, NAME_RE, parseAudience, listAudience, findAudience, audienceTemplate, describeAudience };
+module.exports = { DIR, NEW_DIR, NAME_RE, parseAudience, listAudience, findAudience, audienceTemplate, describeAudience };

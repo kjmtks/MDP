@@ -254,6 +254,15 @@ block on a single slide OVERRIDES the global one for that slide; an EMPTY block
 - \`<!-- @time 90s -->\` — this slide's speaking-time budget (overrides the estimate,
   a measured one too). Accepts \`90s\`, \`2m\`, \`1m30s\`, \`1:30\` (mm:ss). Shown live in
   the presenter view (per-slide + whole-deck countdown).
+- The PLAN for the AI checks (invisible; on the META page = the deck's default, on a
+  slide = that slide's own, replacing the default there):
+  \`<!-- @audience 香川太郎: 80, 山田花子: 30 -->\` — the audience personas the slide is
+  for and the satisfaction 0–100 it should EXCEED for each (a name alone = the
+  persona's own target, else 80; \`none\` = no audience check here);
+  \`<!-- @presenter-persona 兒島: 80 -->\` — who presents it and the comfort to exceed
+  (one name); \`<!-- @paradigm craft-math, activity -->\` — the slide paradigms it
+  follows (several; \`none\` = none here). Names are the folder's personas / paradigms
+  (see their sections below); set_slide_plan writes these for you.
 
 ## In-slide builds (step-by-step reveals)
 
@@ -1059,6 +1068,82 @@ function describeSkillsForAI(skills: SkillForAI[], inlineAll = false): string {
   ].join('\n\n');
 }
 
+/** A slide paradigm of the folder (`.mdp/paradigm/<name>/PARADIGM.md`, app/aiService.cjs):
+ *  the author's way of making a KIND of slide — same format as a skill. */
+export interface ParadigmForAI { name: string; description: string; always?: boolean; body?: string }
+
+/** The folder's slide paradigms: an index plus the full text of the `always` ones (MCP:
+ *  get_paradigm reads the others); `inlineAll` (a copied prompt): every one in full. */
+function describeParadigmsForAI(paradigms: ParadigmForAI[], inlineAll = false): string {
+  if (!paradigms.length) return '';
+  const index = paradigms
+    .map((p) => `- \`${p.name}\` — ${p.description || '(no description)'}${!inlineAll && p.always ? ' **(always applied — full text below)**' : ''}`)
+    .join('\n');
+  const full = paradigms.filter((p) => (inlineAll || p.always) && p.body).map((p) => {
+    const body = (p.body || '').length > MAX_INLINE_SKILL
+      ? `${(p.body || '').slice(0, MAX_INLINE_SKILL)}\n\n…(truncated${inlineAll ? '' : ` — get_paradigm("${p.name}") returns the rest`})`
+      : (p.body || '');
+    return `### Paradigm \`${p.name}\`${inlineAll ? '' : ' (always applied)'}\n\n${demoteHeadings(body)}`;
+  });
+  return [
+    '## Slide paradigms for this folder',
+    'The author keeps PARADIGMS — ways of making a kind of slide or deck (a derivation, an exercise, a case, a lecture, a ' +
+    'conference talk, the house style …) — in `.mdp/paradigm/<name>/PARADIGM.md`. `always` ones apply to every slide; the ' +
+    'others apply where the deck names them: `<!-- @paradigm a, b -->` on the meta page (the whole deck) or on a slide ' +
+    '(that slide; it replaces the deck\'s list there). Where a paradigm and the generic rules above disagree, FOLLOW THE PARADIGM.',
+    index,
+    inlineAll
+      ? 'Follow the paradigms the deck and each slide name, and review the result against each one\'s **Checklist**.'
+      : 'Before writing a slide, read every paradigm that applies to it with `get_paradigm(name)` (get_slide_plan lists them per ' +
+        'slide); name the ones a new slide follows with `@paradigm` (set_slide_plan). check_deck hands their checklists back.',
+    ...full,
+  ].join('\n\n');
+}
+
+/** A persona of the folder (app/personas.cjs): who a deck is for, or who presents it. */
+export interface PersonaForAI { name: string; title?: string; summary: string; body: string; target?: number | null; primary?: boolean }
+export interface PersonasForAI {
+  audience: PersonaForAI[];
+  presenter: PersonaForAI[];
+  defaults: { audience: string[]; presenter: string[] };
+}
+
+/** The folder's personas: the deck's DEFAULT audience and presenter in full (what to
+ *  write for, and who must be able to give it), the others as an index — a deck picks
+ *  them per slide with @audience / @presenter-persona. */
+function describePersonasForAI(p: PersonasForAI | undefined, inlineAll = false): string {
+  if (!p || (!p.audience.length && !p.presenter.length)) return '';
+  const lower = (s: string) => s.toLowerCase();
+  const isDefault = (kind: 'audience' | 'presenter', name: string) => p.defaults[kind].some((n) => lower(n) === lower(name));
+  let left = inlineAll ? 30000 : 12000;
+  const block = (kind: 'audience' | 'presenter', x: PersonaForAI) => {
+    const body = x.body.replace(/^#[ \t]+.*\n?/, '').trim();
+    const text = body.length > left ? `${body.slice(0, Math.max(0, left))}…` : body;
+    left -= text.length;
+    return `### ${kind === 'audience' ? 'Audience' : 'Presenter'} persona \`${x.name}\`${x.title && x.title !== x.name ? ` (${x.title})` : ''}${x.summary ? ` — ${x.summary}` : ''}${x.target != null ? ` · target ${x.target}` : ''}\n\n${demoteHeadings(text)}`;
+  };
+  const line = (x: PersonaForAI) => `- \`${x.name}\`${x.title && x.title !== x.name ? ` (${x.title})` : ''} — ${x.summary || '(no summary)'}${x.target != null ? ` · target ${x.target}` : ''}`;
+  const inFull = [
+    ...p.audience.filter((x) => inlineAll || isDefault('audience', x.name)).map((x) => block('audience', x)),
+    ...p.presenter.filter((x) => inlineAll || isDefault('presenter', x.name)).map((x) => block('presenter', x)),
+  ];
+  return [
+    '## Personas for this folder (who the decks are for, who gives them)',
+    'AUDIENCE personas are the people a deck is for; PRESENTER personas the people who give it (`.mdp/audience-persona/`, ' +
+    '`.mdp/presenter-persona/`). A deck says per slide which audience personas it is for and the satisfaction (0–100) it ' +
+    'should EXCEED for each — `<!-- @audience 香川太郎: 80, 山田花子: 30 -->`, `none` = not checked there — and who presents ' +
+    'it, `<!-- @presenter-persona 兒島: 80 -->` (the comfort to exceed); on the meta page = the deck\'s default, on a slide = ' +
+    'that slide\'s own. A low number is deliberate: that persona may be in the room, but the slide does not aim at them. ' +
+    'Write every slide FOR its audience (start from what they know, define what they do not, keep to what they can hold) and ' +
+    'so that its PRESENTER can give it comfortably in their own voice — what they do not know well must be explained in the ' +
+    'notes or the script.',
+    p.audience.length ? `**Audience personas** (the deck's default: ${p.defaults.audience.map((n) => `\`${n}\``).join(', ') || 'none'}):\n${p.audience.map(line).join('\n')}` : '',
+    p.presenter.length ? `**Presenter personas** (the deck's default: ${p.defaults.presenter.map((n) => `\`${n}\``).join(', ') || 'none'}):\n${p.presenter.map(line).join('\n')}` : '',
+    inlineAll ? '' : 'get_slide_plan shows which personas each slide is for; get_persona reads any of them in full; set_slide_plan assigns them.',
+    ...inFull,
+  ].filter(Boolean).join('\n\n');
+}
+
 /** One glossary of the folder (`.mdp/glossary/<name>.md`): how the narrator reads
  *  the field's terms (features/glossary). */
 export interface GlossaryForAI {
@@ -1156,6 +1241,12 @@ export interface SlideSpecExtras {
   // copied prompt (no tools).
   audience?: AudienceForAI[];
   audienceInline?: boolean;
+  // The folder's slide paradigms (`.mdp/paradigm/`) and personas (audience / presenter);
+  // `…Inline` = a copied prompt (no tools: everything in full).
+  paradigms?: ParadigmForAI[];
+  paradigmsInline?: boolean;
+  personas?: PersonasForAI;
+  personasInline?: boolean;
   // Workspace fonts stored in the folder's `.mdp/fonts` chain, and the folder's
   // default-font choices (content.json `fonts`).
   fonts?: { family: string; category: string }[];
@@ -1222,10 +1313,17 @@ export function buildSlideSpecPrompt(modules: ModuleConfig[], extras: SlideSpecE
   // Folder-specific guides, style + instructions come LAST so they override anything above.
   const skillsPart = describeSkillsForAI(extras.skills || [], !!extras.skillsInline);
   if (skillsPart) parts.push(skillsPart);
+  const paradigmsPart = describeParadigmsForAI(extras.paradigms || [], !!extras.paradigmsInline);
+  if (paradigmsPart) parts.push(paradigmsPart);
   const glossaryPart = describeGlossariesForAI(extras.glossaries || [], !!extras.glossariesInline);
   if (glossaryPart) parts.push(glossaryPart);
-  const audiencePart = describeAudienceForAI(extras.audience || [], !!extras.audienceInline);
-  if (audiencePart) parts.push(audiencePart);
+  // The personas supersede the older audience section when the folder has any.
+  const personasPart = describePersonasForAI(extras.personas, !!extras.personasInline);
+  if (personasPart) parts.push(personasPart);
+  else {
+    const audiencePart = describeAudienceForAI(extras.audience || [], !!extras.audienceInline);
+    if (audiencePart) parts.push(audiencePart);
+  }
   if (extras.styleProfile && extras.styleProfile.trim()) {
     parts.push(`## The author's writing style\n\nA style profile distilled from this author's existing decks — WRITE IN THIS VOICE (wording, density, structure). It is current; you do not need to re-read their decks:\n\n${extras.styleProfile.trim()}`);
   }

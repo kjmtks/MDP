@@ -1,0 +1,683 @@
+'use strict';
+// Generation strategies (2026-12-17, the author: 「AIでスライドを生成する場合の戦略を設計
+// できるようにする … MCPにより生成ストラテジの提案もできるようにしたいし，ユーザーによる
+// 設計・調整もしたい．再利用もしたいので， .mdp/strategy のようなところに保管もしたい」).
+//
+// A strategy is a graph of STEPS — what an AI does to make or improve a deck (build the
+// story graph, make the slides, an audience / presenter check, a review round, a deck
+// check, ask the person) — and BRANCHES on numbers ("audience above target, weighted,
+// ≥ 80 % — else back to the story, at most 3 times"). Files: `<cdir>/strategy/<name>.json`,
+// cascading like the other assets (a nearer .mdp's file of the same name replaces a
+// parent's, and a built-in). MDP keeps a run's state (`<deck minus .md>.ai.json` →
+// `strategy.runs`), decides every branch from numbers IT computes (the persona checks'
+// metrics, the story's analysis, the review's counts) and counts the loops; the AI does
+// one step at a time (start_strategy → finish_strategy_step → …). The instructions are
+// procedure only: what makes a story, a slide or a check good comes from the folder's
+// skills, paradigms and personas, which they tell the AI to read.
+//
+// Pure: no files here (app/aiService.cjs reads and writes them).
+
+const STRATEGY_DIR = 'strategy';
+const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,63}$/u;
+const ID_RE = /^[\p{L}\p{N}][\p{L}\p{N}_.?!-]{0,39}$/u;
+const KEEP_RUNS = 10;
+const MAX_STEPS = 60;           // steps in a strategy
+const MAX_HISTORY = 240;        // entries in a run — one that goes on longer has failed
+const MAX_LOOPS = 20;
+const NOTE_MAX = 2000;
+
+// The kinds of step. `check` = the persona check it makes; `work` = the AI does it.
+const TYPES = {
+  story: { label: 'Story graph', work: true, help: 'Build or revise the story graph (the deck\'s flow file), reflecting the checks\' results.' },
+  generate: { label: 'Make the slides', work: true, help: 'Make or revise the slides so that they follow the story graph.' },
+  audienceCheck: { label: 'Audience check', work: true, check: 'audience', help: 'Each audience persona the deck is for predicts how it takes each slide.' },
+  presenterCheck: { label: 'Presenter check', work: true, check: 'presenter', help: 'The presenter persona: can they give each slide comfortably, and what must they learn first.' },
+  review: { label: 'Review round', work: true, help: 'One round of the reviewer and the reviser (the review findings on the slides).' },
+  deckCheck: { label: 'Deck check', work: true, help: 'check_deck, and fix what it reports.' },
+  ask: { label: 'Ask the person', work: true, help: 'A question only the person can answer; the run waits for the answer.' },
+  branch: { label: 'Branch', help: 'Go one way or the other on a number MDP computes; `maxLoops` limits how often it may send the run back.' },
+  done: { label: 'Done', help: 'The end: the AI reports to the person.' },
+};
+const TYPE_BY_LC = Object.fromEntries(Object.keys(TYPES).map((t) => [t.toLowerCase(), t]));
+// what a story / generate step reflects (`use`)
+const USE_KINDS = ['audienceCheck', 'presenterCheck', 'review', 'ask'];
+const DEFAULT_USE = ['audienceCheck', 'presenterCheck', 'ask'];
+
+// The numbers a branch can test. share = 0–1 (a value written as 80 is read as 80 %).
+const METRICS = {
+  'audience.weightedMet': { label: 'Audience: above target, weighted by the targets', unit: 'share', source: 'audience', key: 'weightedMet' },
+  'audience.metShare': { label: 'Audience: slide × persona above target', unit: 'share', source: 'audience', key: 'metShare' },
+  'audience.meanShortfall': { label: 'Audience: mean shortfall (points)', unit: 'points', source: 'audience', key: 'meanShortfall' },
+  'audience.mean': { label: 'Audience: mean predicted satisfaction', unit: 'points', source: 'audience', key: 'mean' },
+  'presenter.metShare': { label: 'Presenter: slides comfortable (≥ target)', unit: 'share', source: 'presenter', key: 'metShare' },
+  'presenter.weightedMet': { label: 'Presenter: comfortable, weighted by the targets', unit: 'share', source: 'presenter', key: 'weightedMet' },
+  'presenter.mastery': { label: 'Presenter: mean mastery', unit: 'points', source: 'presenter', key: 'mastery' },
+  'presenter.lowMastery': { label: 'Presenter: slides below ready (mastery < 60)', unit: 'count', source: 'presenter', key: 'lowMastery' },
+  'story.errors': { label: 'Story graph: errors in its analysis', unit: 'count', source: 'story', key: 'errors' },
+  'story.warnings': { label: 'Story graph: warnings in its analysis', unit: 'count', source: 'story', key: 'warnings' },
+  'review.open': { label: 'Review: open findings', unit: 'count', source: 'review', key: 'open' },
+  'review.major': { label: 'Review: open major findings', unit: 'count', source: 'review', key: 'major' },
+  // what a review loop still has to fix: open major / minor findings and the person's comments,
+  // not questions and not those the person put off ("later") — the skills' stop rule
+  'review.toFix': { label: 'Review: open major or minor findings to fix (not questions, not "later")', unit: 'count', source: 'review', key: 'toFix' },
+};
+const METRIC_ALIASES = {
+  'audience.met': 'audience.metShare', 'audience.weighted': 'audience.weightedMet', 'audience.shortfall': 'audience.meanShortfall',
+  'presenter.met': 'presenter.metShare', 'presenter.comfort': 'presenter.metShare', 'presenter.weighted': 'presenter.weightedMet',
+};
+const OPS = {
+  '>=': (a, b) => a >= b - 1e-9,
+  '>': (a, b) => a > b + 1e-9,
+  '<=': (a, b) => a <= b + 1e-9,
+  '<': (a, b) => a < b - 1e-9,
+  '==': (a, b) => Math.abs(a - b) <= 1e-9,
+  '!=': (a, b) => Math.abs(a - b) > 1e-9,
+};
+
+// The built-in strategies (a folder's file of the same name replaces one). The first is
+// the author's own example of 2026-12-17.
+const BUILTINS = {
+  標準: {
+    version: 1,
+    title: '標準',
+    description: 'ストーリーグラフ → スライド → 聴衆チェック（重み付きで 8 割に届くまで，3 回まで戻る）→ 発表者チェック（8 割に届かなければ，両方のチェックを反映してもう一度直す）→ 完了',
+    steps: [
+      { id: 'story', type: 'story', next: 'gen' },
+      { id: 'gen', type: 'generate', next: 'aud' },
+      { id: 'aud', type: 'audienceCheck', next: 'aud?' },
+      { id: 'aud?', type: 'branch', if: { metric: 'audience.weightedMet', op: '>=', value: 0.8 }, then: 'pres', else: 'story', maxLoops: 3, onLimit: 'pres' },
+      { id: 'pres', type: 'presenterCheck', next: 'pres?' },
+      { id: 'pres?', type: 'branch', if: { metric: 'presenter.metShare', op: '>=', value: 0.8 }, then: 'done', else: 'story2' },
+      { id: 'story2', type: 'story', use: ['presenterCheck', 'audienceCheck'], next: 'gen2' },
+      { id: 'gen2', type: 'generate', next: 'done' },
+      { id: 'done', type: 'done' },
+    ],
+  },
+  チェックだけ: {
+    version: 1,
+    title: 'チェックだけ',
+    description: 'デッキは変えずに，聴衆チェックと発表者チェックだけを行う',
+    steps: [
+      { id: 'aud', type: 'audienceCheck', next: 'pres' },
+      { id: 'pres', type: 'presenterCheck', next: 'done' },
+      { id: 'done', type: 'done' },
+    ],
+  },
+};
+
+const lc = (s) => String(s == null ? '' : s).toLowerCase();
+const str = (v) => (v == null ? '' : String(v)).trim();
+const stamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+const rand = () => Math.random().toString(36).slice(2, 6);
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+function checkName(name) {
+  const n = str(name).replace(/\.json$/i, '');
+  if (!NAME_RE.test(n)) throw new Error(`"${n}" is not a strategy name — letters and digits (any script), then also _ . - ; at most 64 characters, no spaces.`);
+  return n;
+}
+
+const metricOf = (name) => {
+  const n = str(name);
+  return METRICS[n] ? n : METRIC_ALIASES[n] || null;
+};
+const formatValue = (metric, v) => {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const m = METRICS[metric];
+  if (m && m.unit === 'share') return `${Math.round(v * 1000) / 10} %`;
+  return String(Math.round(v * 10) / 10);
+};
+const condText = (c) => (c ? `${c.metric} ${c.op} ${formatValue(c.metric, c.value)}` : '');
+
+// ---- reading a definition -------------------------------------------------------------
+
+/** A definition (an object or its JSON text) made regular, with what is wrong in it:
+ *  {def, problems: [{level: error|warn, step?, text}]}. `def` is null only for a text
+ *  that is not a JSON object. Fields MDP does not know are kept. */
+function normalizeDef(raw, name) {
+  const problems = [];
+  const err = (text, step) => problems.push({ level: 'error', ...(step ? { step } : {}), text });
+  const warn = (text, step) => problems.push({ level: 'warn', ...(step ? { step } : {}), text });
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try { obj = JSON.parse(raw.replace(/^﻿/, '')); } catch (e) { return { def: null, problems: [{ level: 'error', text: `Not JSON: ${e.message}` }] }; }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { def: null, problems: [{ level: 'error', text: 'A strategy is a JSON object with "steps".' }] };
+  const def = { ...obj, version: 1 };
+  if (obj.version != null && Number(obj.version) !== 1) warn(`version ${obj.version} — this MDP reads version 1`);
+  def.title = str(obj.title || obj.name || name) || name;
+  delete def.name;
+  if (obj.description != null) def.description = str(obj.description);
+  if (obj.by != null) def.by = str(obj.by);
+  const rawSteps = Array.isArray(obj.steps) ? obj.steps : [];
+  if (!rawSteps.length) err('No steps.');
+  if (rawSteps.length > MAX_STEPS) err(`${rawSteps.length} steps — at most ${MAX_STEPS}.`);
+  const seen = new Set();
+  def.steps = rawSteps.slice(0, MAX_STEPS).map((s, i) => {
+    const step = s && typeof s === 'object' && !Array.isArray(s) ? { ...s } : {};
+    step.id = str(step.id) || `step${i + 1}`;
+    if (!ID_RE.test(step.id)) err(`"${step.id}" is not a step id — letters and digits, then also _ . ? ! - (at most 40).`, step.id);
+    if (seen.has(lc(step.id))) err(`Two steps are called "${step.id}".`, step.id);
+    seen.add(lc(step.id));
+    const type = TYPE_BY_LC[lc(str(step.type))];
+    if (!type) err(`Unknown type "${str(step.type)}" — one of ${Object.keys(TYPES).join(', ')}.`, step.id);
+    step.type = type || str(step.type);
+    for (const k of ['next', 'then', 'else', 'onLimit', 'label', 'note', 'question']) {
+      if (step[k] == null || str(step[k]) === '') delete step[k];
+      else step[k] = str(step[k]);
+    }
+    if (step.note && step.note.length > NOTE_MAX) { step.note = step.note.slice(0, NOTE_MAX); warn(`The note is longer than ${NOTE_MAX} characters — cut.`, step.id); }
+    if (step.use != null) {
+      const list = (Array.isArray(step.use) ? step.use : String(step.use).split(/[,\s]+/)).map(str).filter(Boolean);
+      const known = list.map((u) => USE_KINDS.find((k) => lc(k) === lc(u)) || null);
+      list.forEach((u, j) => { if (!known[j]) warn(`"use" names "${u}" — one of ${USE_KINDS.join(', ')}.`, step.id); });
+      step.use = [...new Set(known.filter(Boolean))];
+      if (type && type !== 'story' && type !== 'generate') warn('"use" only matters on a story or a generate step.', step.id);
+    }
+    if (step.personas != null) {
+      step.personas = (Array.isArray(step.personas) ? step.personas : String(step.personas).split(/[,、，]+/)).map(str).filter(Boolean);
+      if (!step.personas.length) delete step.personas;
+    }
+    if (step.onlyChanged != null) step.onlyChanged = step.onlyChanged === true || step.onlyChanged === 'true';
+    if (type === 'branch') {
+      const c = step.if && typeof step.if === 'object' ? step.if : {};
+      const metric = metricOf(c.metric);
+      if (!metric) err(`The branch tests "${str(c.metric)}" — one of ${Object.keys(METRICS).join(', ')}.`, step.id);
+      const op = str(c.op || '>=');
+      if (!OPS[op]) err(`Unknown comparison "${op}" — one of ${Object.keys(OPS).join(' ')}.`, step.id);
+      let value = typeof c.value === 'string' ? Number(c.value.replace(/%\s*$/, '')) : Number(c.value);
+      const percent = typeof c.value === 'string' && /%\s*$/.test(c.value);
+      if (!Number.isFinite(value)) { err('The branch needs a number to compare with ("value").', step.id); value = 0; }
+      if (metric && METRICS[metric].unit === 'share' && (percent || value > 1)) value /= 100;
+      step.if = { metric: metric || str(c.metric), op: OPS[op] ? op : '>=', value };
+      if (!step.then) err('The branch needs "then" (where to go when the test holds).', step.id);
+      if (!step.else) err('The branch needs "else".', step.id);
+      if (step.maxLoops != null) {
+        const n = Number(step.maxLoops);
+        if (!Number.isInteger(n) || n < 0 || n > MAX_LOOPS) { err(`"maxLoops" must be a whole number 0–${MAX_LOOPS}.`, step.id); delete step.maxLoops; } else step.maxLoops = n;
+      }
+      delete step.next;
+    } else {
+      for (const k of ['if', 'then', 'else', 'maxLoops', 'onLimit']) if (step[k] != null) { warn(`"${k}" belongs to a branch.`, step.id); delete step[k]; }
+    }
+    if (type === 'ask' && !step.question) err('An "ask" step needs the "question" to ask the person.', step.id);
+    if (type === 'done' && step.next) { warn('A done step goes nowhere — "next" dropped.', step.id); delete step.next; }
+    return step;
+  });
+  problems.push(...validate(def));
+  return { def, problems: dedupe(problems) };
+}
+const dedupe = (list) => { const s = new Set(); return list.filter((p) => { const k = `${p.level}|${p.step || ''}|${p.text}`; if (s.has(k)) return false; s.add(k); return true; }); };
+
+const stepById = (def, id) => (def && def.steps || []).find((s) => s.id === id) || null;
+/** Where a work step goes next: its `next`, else the step written after it. */
+function nextOf(def, step) {
+  if (!step || step.type === 'branch' || step.type === 'done') return null;
+  if (step.next) return step.next;
+  const i = def.steps.indexOf(step);
+  return i >= 0 && i + 1 < def.steps.length ? def.steps[i + 1].id : null;
+}
+/** Every arrow of the graph: next (solid), then / else (a branch's), limit (where a
+ *  branch goes once it has sent the run back maxLoops times). */
+function edgesOf(def) {
+  const out = [];
+  for (const s of (def && def.steps) || []) {
+    if (s.type === 'branch') {
+      if (s.then) out.push({ from: s.id, to: s.then, kind: 'then', label: condText(s.if) });
+      if (s.else) out.push({ from: s.id, to: s.else, kind: 'else', label: s.maxLoops != null ? `else · at most ${s.maxLoops}×` : 'else' });
+      if (s.onLimit && s.maxLoops != null && s.onLimit !== s.then && s.onLimit !== s.else) out.push({ from: s.id, to: s.onLimit, kind: 'limit', label: `after ${s.maxLoops}×` });
+    } else {
+      const n = nextOf(def, s);
+      if (n) out.push({ from: s.id, to: n, kind: 'next', ...(s.next ? {} : { implicit: true }) });
+    }
+  }
+  return out;
+}
+
+/** What is wrong with a regular definition (normalizeDef's): arrows to nowhere, a step
+ *  that is never reached, no way to the end, a loop with no limit, a branch with no
+ *  numbers before it. */
+function validate(def) {
+  const problems = [];
+  const steps = (def && def.steps) || [];
+  if (!steps.length) return [{ level: 'error', text: 'No steps.' }];
+  const ids = new Set(steps.map((s) => s.id));
+  const edges = edgesOf(def);
+  for (const e of edges) if (!ids.has(e.to)) problems.push({ level: 'error', step: e.from, text: `"${e.from}" goes to "${e.to}", which is no step.` });
+  for (const s of steps) {
+    if (s.type !== 'branch' && s.type !== 'done' && !nextOf(def, s)) problems.push({ level: 'error', step: s.id, text: `"${s.id}" is the last step but not a done step — say where it goes ("next").` });
+    if (s.type === 'branch' && s.onLimit && !ids.has(s.onLimit)) problems.push({ level: 'error', step: s.id, text: `"${s.id}" goes to "${s.onLimit}" after its loops, which is no step.` });
+  }
+  const out = new Map(steps.map((s) => [s.id, []]));
+  const inn = new Map(steps.map((s) => [s.id, []]));
+  for (const e of edges) if (ids.has(e.to)) { out.get(e.from).push(e.to); inn.get(e.to).push(e.from); }
+  // reached from the start
+  const start = steps[0].id;
+  const reached = new Set([start]);
+  const queue = [start];
+  while (queue.length) { const id = queue.shift(); for (const t of out.get(id) || []) if (!reached.has(t)) { reached.add(t); queue.push(t); } }
+  for (const s of steps) if (!reached.has(s.id)) problems.push({ level: 'warn', step: s.id, text: `"${s.id}" is never reached from the start ("${start}").` });
+  if (!steps.some((s) => s.type === 'done' && reached.has(s.id))) problems.push({ level: 'error', text: 'There is no done step reached from the start.' });
+  if (steps[0].type === 'branch') problems.push({ level: 'warn', step: start, text: 'The first step is a branch — it has no numbers yet (it takes "else").' });
+  // a loop must go through a branch with a limit (Tarjan's strongly connected parts)
+  let index = 0;
+  const idx = new Map();
+  const low = new Map();
+  const onStack = new Set();
+  const stack = [];
+  const sccs = [];
+  const strong = (v) => {
+    idx.set(v, index); low.set(v, index); index++;
+    stack.push(v); onStack.add(v);
+    for (const w of out.get(v) || []) {
+      if (!idx.has(w)) { strong(w); low.set(v, Math.min(low.get(v), low.get(w))); } else if (onStack.has(w)) low.set(v, Math.min(low.get(v), idx.get(w)));
+    }
+    if (low.get(v) === idx.get(v)) {
+      const comp = [];
+      let w;
+      do { w = stack.pop(); onStack.delete(w); comp.push(w); } while (w !== v);
+      sccs.push(comp);
+    }
+  };
+  for (const s of steps) if (!idx.has(s.id)) strong(s.id);
+  for (const comp of sccs) {
+    const loop = comp.length > 1 || (out.get(comp[0]) || []).includes(comp[0]);
+    if (!loop) continue;
+    const limited = comp.some((id) => { const s = stepById(def, id); return s && s.type === 'branch' && s.maxLoops != null; });
+    if (!limited) {
+      const order = steps.map((s) => s.id).filter((id) => comp.includes(id));
+      // pointed at the branch that sends the run back (where maxLoops goes)
+      const branchId = order.find((id) => { const st = stepById(def, id); return st && st.type === 'branch'; });
+      problems.push({ level: 'error', step: branchId || order[0], text: `Steps ${order.join(' → ')} go round with no limit — give the branch that sends the run back "maxLoops".` });
+    }
+  }
+  // a branch on a check's numbers needs that check before it
+  for (const s of steps.filter((x) => x.type === 'branch' && METRICS[x.if && x.if.metric])) {
+    const src = METRICS[s.if.metric].source;
+    if (src !== 'audience' && src !== 'presenter') continue;
+    const want = src === 'audience' ? 'audienceCheck' : 'presenterCheck';
+    const before = new Set();
+    const q = [...(inn.get(s.id) || [])];
+    while (q.length) { const id = q.shift(); if (before.has(id)) continue; before.add(id); q.push(...(inn.get(id) || [])); }
+    if (![...before].some((id) => (stepById(def, id) || {}).type === want)) problems.push({ level: 'warn', step: s.id, text: `No ${TYPES[want].label.toLowerCase()} comes before "${s.id}" — it will have no numbers and take "else".` });
+  }
+  return problems;
+}
+
+const errorsOf = (problems) => problems.filter((p) => p.level === 'error');
+
+/** The built-ins as regular definitions. */
+function builtins() {
+  return Object.entries(BUILTINS).map(([name, raw]) => {
+    const { def, problems } = normalizeDef(clone(raw), name);
+    return { name, builtin: true, def, problems };
+  });
+}
+
+/** A file's text for a definition: 2-space JSON, the fields in a readable order. */
+function serialize(def) {
+  const head = { version: 1, title: def.title, ...(def.description ? { description: def.description } : {}), ...(def.by ? { by: def.by } : {}) };
+  const rest = Object.fromEntries(Object.entries(def).filter(([k]) => !['version', 'title', 'description', 'by', 'steps', 'name'].includes(k)));
+  const order = ['id', 'type', 'label', 'if', 'then', 'else', 'maxLoops', 'onLimit', 'next', 'question', 'use', 'personas', 'onlyChanged', 'note'];
+  const steps = def.steps.map((s) => {
+    const o = {};
+    for (const k of order) if (s[k] != null) o[k] = s[k];
+    for (const [k, v] of Object.entries(s)) if (!(k in o)) o[k] = v;
+    return o;
+  });
+  return `${JSON.stringify({ ...head, ...rest, steps }, null, 2)}\n`;
+}
+
+// ---- a run ------------------------------------------------------------------------------
+
+/** The numbers a branch tests, from the run itself (the newest check of each kind this run
+ *  made) and from `live` (the story's analysis, the review's counts — read by the caller
+ *  just before). Returns {value, from} or null when there is none. */
+function metricValue(metric, run, live = {}) {
+  const m = METRICS[metric];
+  if (!m) return null;
+  if (m.source === 'audience' || m.source === 'presenter') {
+    const h = [...(run.history || [])].reverse().find((x) => x.kind === 'step' && x.check && x.check.kind === m.source);
+    if (!h) return null;
+    const raw = h.check.metrics ? h.check.metrics[m.key] : null;
+    const value = Array.isArray(raw) ? raw.length : raw;
+    return Number.isFinite(value) ? { value, from: `${m.source} check ${h.check.id}` } : null;
+  }
+  const src = live[m.source];
+  if (!src || !Number.isFinite(src[m.key])) return null;
+  return { value: src[m.key], from: m.source === 'story' ? 'the story graph now' : 'the review now' };
+}
+
+function newRun(def, { name, from, deck, by, job, lang, brief, now = new Date() }) {
+  const errors = errorsOf(validate(def));
+  if (errors.length) throw new Error(`The strategy "${name}" cannot run: ${errors.map((e) => e.text).join(' ')}`);
+  return {
+    id: `st-${stamp(now)}-${rand()}`,
+    strategy: name, title: def.title || name, from: from || 'built-in',
+    def: clone(def), deck, by: by || 'ai', ...(job ? { job: String(job) } : {}),
+    lang: lang === 'en' ? 'en' : 'ja', ...(brief ? { brief: String(brief).slice(0, 4000) } : {}),
+    status: 'running', startedAt: now.toISOString(),
+    current: null, stepStartedAt: null, round: 1,
+    history: [], visits: {}, backs: {},
+  };
+}
+
+/** Enter step `id`: branches are decided at once (their decisions logged), a done step
+ *  ends the run. Returns the decisions made. */
+function enter(run, id, live, now = new Date()) {
+  const decisions = [];
+  let target = id;
+  for (let guard = 0; guard < 64; guard++) {
+    const step = stepById(run.def, target);
+    if (!step) throw new Error(`The strategy has no step "${target}".`);
+    if (step.type !== 'branch') {
+      const back = (run.visits[step.id] || 0) > 0;
+      run.visits[step.id] = (run.visits[step.id] || 0) + 1;
+      run.current = step.id;
+      run.stepStartedAt = now.toISOString();
+      if (step.type === 'done') {
+        run.status = 'done';
+        run.endedAt = now.toISOString();
+        run.history.push({ kind: 'end', step: step.id, at: run.endedAt, round: run.round });
+      }
+      return { decisions, back };
+    }
+    run.visits[step.id] = (run.visits[step.id] || 0) + 1;
+    const mv = metricValue(step.if.metric, run, live);
+    const result = mv ? OPS[step.if.op](mv.value, step.if.value) : null;
+    let took = result ? 'then' : 'else';
+    let to = result ? step.then : step.else;
+    const goesBack = (run.visits[to] || 0) > 0;
+    if (goesBack && step.maxLoops != null && (run.backs[step.id] || 0) >= step.maxLoops) {
+      took = 'limit';
+      to = step.onLimit || (result ? step.else : step.then);
+    }
+    const back = (run.visits[to] || 0) > 0;
+    if (back) {
+      run.backs[step.id] = (run.backs[step.id] || 0) + (took === 'limit' ? 0 : 1);
+      run.round += 1;
+    }
+    const d = {
+      kind: 'branch', step: step.id, at: now.toISOString(), round: run.round - (back ? 1 : 0),
+      metric: step.if.metric, op: step.if.op, target: step.if.value,
+      value: mv ? mv.value : null, ...(mv ? { from: mv.from } : { note: 'no numbers yet' }),
+      result, took, to, ...(back ? { back: true, loops: run.backs[step.id] || 0, ...(step.maxLoops != null ? { maxLoops: step.maxLoops } : {}) } : {}),
+    };
+    run.history.push(d);
+    decisions.push(d);
+    target = to;
+  }
+  throw new Error('The strategy\'s branches go round without a step in between.');
+}
+
+/** Start: enter the first step. */
+function start(run, live, now = new Date()) {
+  if (run.current) throw new Error('This run has started already.');
+  return enter(run, run.def.steps[0].id, live, now);
+}
+
+/** The AI finished the current step. `input` = {summary, answer?, check? (the check run's
+ *  {id, kind, status, metrics} — the caller finds it)}. Records it and goes on; returns
+ *  the decisions of the branches passed. */
+function finish(run, input, live, now = new Date()) {
+  if (run.status !== 'running') throw Object.assign(new Error(`This run is ${run.status} — start a new one.`), { status: 409 });
+  const step = stepById(run.def, run.current);
+  if (!step) throw new Error('This run is at no step.');
+  if (input.step && str(input.step) !== step.id) throw Object.assign(new Error(`The run is at step "${step.id}" (${TYPES[step.type].label}), not "${input.step}" — get_strategy_run says what it asks.`), { status: 409 });
+  const summary = str(input.summary);
+  const t = TYPES[step.type];
+  if (t.check) {
+    if (!input.check) throw new Error(`Step "${step.id}" is ${t.label.toLowerCase()}: run it first (start_persona_check kind "${t.check}", every persona recorded), then finish the step.`);
+  } else if (step.type === 'ask') {
+    if (!str(input.answer)) throw new Error(`Step "${step.id}" asks the person: "${step.question}" — give their \`answer\`.`);
+  } else if (step.type !== 'done' && !summary) {
+    throw new Error(`Give \`summary\`: what you did in step "${step.id}" (1–4 lines; the person reads it in MDP).`);
+  }
+  run.history.push({
+    kind: 'step', step: step.id, type: step.type, round: run.round,
+    startedAt: run.stepStartedAt, endedAt: now.toISOString(),
+    ...(summary ? { summary: summary.slice(0, 2000) } : {}),
+    ...(input.answer ? { answer: str(input.answer).slice(0, 2000) } : {}),
+    ...(input.check ? { check: { id: input.check.id, kind: input.check.kind, status: input.check.status, metrics: input.check.metrics } } : {}),
+    ...(input.by ? { by: input.by } : {}),
+  });
+  if (run.history.length > MAX_HISTORY) {
+    run.status = 'failed';
+    run.endedAt = now.toISOString();
+    run.error = `More than ${MAX_HISTORY} steps — the strategy did not end.`;
+    return { decisions: [] };
+  }
+  const next = nextOf(run.def, step);
+  if (!next) {
+    run.status = 'done';
+    run.endedAt = now.toISOString();
+    return { decisions: [] };
+  }
+  run.updatedAt = now.toISOString();
+  return enter(run, next, live, now);
+}
+
+function stop(run, reason, by, now = new Date()) {
+  if (run.status !== 'running') return false;
+  run.status = 'stopped';
+  run.endedAt = now.toISOString();
+  run.history.push({ kind: 'stopped', at: run.endedAt, round: run.round, ...(reason ? { reason: str(reason).slice(0, 500) } : {}), ...(by ? { by } : {}) });
+  return true;
+}
+
+/** The numbers of a run, round by round (for the monitor): every check it made and every
+ *  branch it decided. */
+function trendOf(run) {
+  const checks = [];
+  const branches = [];
+  for (const h of run.history || []) {
+    if (h.kind === 'step' && h.check) checks.push({ round: h.round, kind: h.check.kind, id: h.check.id, metrics: h.check.metrics || {} });
+    if (h.kind === 'branch') branches.push({ round: h.round, step: h.step, metric: h.metric, value: h.value, target: h.target, op: h.op, took: h.took, to: h.to, ...(h.back ? { back: true } : {}) });
+  }
+  return { checks, branches };
+}
+
+/** One line per step for the person (and the AI's final report). */
+function runLines(run) {
+  const lines = [];
+  for (const h of run.history || []) {
+    if (h.kind === 'step') {
+      const t = TYPES[h.type] ? TYPES[h.type].label : h.type;
+      if (h.check) {
+        const m = h.check.metrics || {};
+        lines.push(h.check.kind === 'audience'
+          ? `round ${h.round} · ${t}: ${m.cells ? `${m.met} of ${m.cells} above target, weighted ${formatValue('audience.weightedMet', m.weightedMet)}` : 'nothing recorded'}`
+          : `round ${h.round} · ${t}: ${m.cells ? `comfortable ${m.met} of ${m.cells}` : 'nothing recorded'}${m.mastery != null ? `, mastery ${m.mastery}` : ''}`);
+      } else lines.push(`round ${h.round} · ${t}${h.answer ? ` — answer: ${h.answer}` : h.summary ? ` — ${h.summary.split('\n')[0]}` : ''}`);
+    } else if (h.kind === 'branch') {
+      lines.push(`round ${h.round} · ${h.step}: ${h.metric} = ${formatValue(h.metric, h.value)} ${h.result == null ? '(no numbers)' : h.result ? `${h.op} ${formatValue(h.metric, h.target)}` : `not ${h.op} ${formatValue(h.metric, h.target)}`} → ${h.to}${h.back ? ` (back, ${h.loops}${h.maxLoops != null ? ` of ${h.maxLoops}` : ''})` : ''}${h.took === 'limit' ? ' (the loop limit)' : ''}`);
+    } else if (h.kind === 'stopped') lines.push(`stopped${h.reason ? `: ${h.reason}` : ''}`);
+    else if (h.kind === 'end') lines.push(`done (round ${h.round})`);
+  }
+  return lines;
+}
+
+/** A run for the panel and the MCP answers. */
+function runView(run) {
+  const step = stepById(run.def, run.current);
+  return {
+    ...run,
+    edges: edgesOf(run.def),
+    ...(step ? { currentStep: { id: step.id, type: step.type, label: step.label || TYPES[step.type].label } } : {}),
+    trend: trendOf(run),
+    lines: runLines(run),
+  };
+}
+function runSummary(run) {
+  const step = stepById(run.def, run.current);
+  const last = [...(run.history || [])].reverse().find((h) => h.kind === 'step');
+  return {
+    id: run.id, strategy: run.strategy, title: run.title, status: run.status, round: run.round,
+    startedAt: run.startedAt, ...(run.endedAt ? { endedAt: run.endedAt } : {}), by: run.by, ...(run.job ? { job: run.job } : {}),
+    ...(step && run.status === 'running' ? { current: { id: step.id, type: step.type, label: step.label || TYPES[step.type].label } } : {}),
+    steps: (run.history || []).filter((h) => h.kind === 'step').length,
+    ...(last && last.check ? { lastCheck: { kind: last.check.kind, metrics: last.check.metrics } } : {}),
+    ...(run.error ? { error: run.error } : {}),
+  };
+}
+
+// The runs kept in a deck's .ai.json: {strategy: {runs: [newest first]}}.
+function runsOf(ai) { const s = ai && ai.strategy; return Array.isArray(s && s.runs) ? s.runs : []; }
+function putRun(ai, run) {
+  const runs = runsOf(ai).filter((r) => r.id !== run.id);
+  runs.unshift(run);
+  ai.strategy = { ...(ai.strategy || {}), runs: runs.slice(0, KEEP_RUNS) };
+}
+function findRun(ai, id) { return runsOf(ai).find((r) => r.id === id) || null; }
+
+// ---- what the AI is told ----------------------------------------------------------------
+
+const cut = (s, n) => { const t = str(s).replace(/\s+/g, ' '); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+/** The results a story / generate step reflects, as Markdown. `audience` / `presenter` =
+ *  check views (personaChecks.view — slide numbers placed in the deck as it is now);
+ *  `review` = open findings [{slide, severity, aspect, text}]; `answers` = [{question,
+ *  answer}]. */
+function feedbackOf({ audience, presenter, review, answers } = {}) {
+  const parts = [];
+  const nowOf = (v, n) => { const l = (v.located || []).find((x) => x.slide === n); return l ? l.now : n; };
+  const headOf = (v, n) => { const t = (v.targets || []).find((x) => x.slide === n); return t && t.heading ? ` 「${cut(t.heading, 40)}」` : ''; };
+  const rec = (v, name, n) => { const p = v.personas && v.personas[name]; return p ? (p.slides || []).find((s) => s.slide === n) : null; };
+  if (audience && audience.metrics) {
+    const m = audience.metrics;
+    const lines = [`### Audience check ${audience.id}: ${m.cells ? `${m.met} of ${m.cells} slide × persona above target (${formatValue('audience.metShare', m.metShare)}), weighted ${formatValue('audience.weightedMet', m.weightedMet)}, mean shortfall ${m.meanShortfall}` : 'nothing recorded'}${audience.stale ? ' — the deck changed since; the numbers below are where those slides are NOW' : ''}`];
+    const short = (m.perSlide || []).filter((s) => s.short.length).sort((a, b) => b.short[0].shortfall - a.short[0].shortfall);
+    if (short.length) lines.push('Slides below their target (slide numbers as the deck is now):');
+    for (const s of short.slice(0, 14)) {
+      const now = nowOf(audience, s.slide);
+      const who = s.short.map((x) => {
+        const r = rec(audience, x.name, s.slide);
+        return `${x.name} ${x.value} / ${x.target}${r && r.line ? ` 「${cut(r.line, 60)}」` : ''}${r && r.suggestion ? ` — suggestion: ${cut(r.suggestion, 140)}` : ''}`;
+      });
+      lines.push(`- slide ${now == null ? `${s.slide} (gone now)` : now}${headOf(audience, s.slide)}: ${who.join('; ')}`);
+    }
+    if (short.length > 14) lines.push(`- … ${short.length - 14} more (get_persona_checks {path, run: "${audience.id}"})`);
+    const overall = Object.entries(audience.personas || {}).filter(([, p]) => p.overall).map(([n, p]) => `${n} ${p.overall.predicted ?? ''} 「${cut(p.overall.line, 60)}」`);
+    if (overall.length) lines.push(`Overall: ${overall.join('; ')}`);
+    lines.push(`(Every opinion in full: get_persona_checks {path, run: "${audience.id}"}.)`);
+    parts.push(lines.join('\n'));
+  }
+  if (presenter && presenter.metrics) {
+    const m = presenter.metrics;
+    const lines = [`### Presenter check ${presenter.id}: ${m.cells ? `comfortable on ${m.met} of ${m.cells} slides (${formatValue('presenter.metShare', m.metShare)})` : 'nothing recorded'}${m.mastery != null ? `, mean mastery ${m.mastery}` : ''}${m.prepMinutes != null ? `, preparation ≈ ${m.prepMinutes} min` : ''}`];
+    const names = Object.keys(presenter.personas || {});
+    const rows = [];
+    for (const t of presenter.targets || []) {
+      for (const n of names) {
+        const r = rec(presenter, n, t.slide);
+        if (!r) continue;
+        const target = t.presenter ? t.presenter.target : 80;
+        if (r.comfort >= target && r.mastery >= 60) continue;
+        const now = nowOf(presenter, t.slide);
+        const extra = [
+          r.toLearn && r.toLearn.length ? `to learn: ${r.toLearn.map((x) => cut(x.topic, 40)).join(', ')}` : '',
+          r.scriptFit && r.scriptFit.length ? `hard to say: ${r.scriptFit.map((x) => `「${cut(x.line, 30)}」${x.rewrite ? ` → 「${cut(x.rewrite, 30)}」` : ''}`).join(', ')}` : '',
+        ].filter(Boolean).join('; ');
+        rows.push(`- slide ${now == null ? `${t.slide} (gone now)` : now}${t.heading ? ` 「${cut(t.heading, 40)}」` : ''}: ${n} comfort ${r.comfort} / ${target}, mastery ${r.mastery}${r.line ? ` 「${cut(r.line, 60)}」` : ''}${extra ? `; ${extra}` : ''}`);
+      }
+    }
+    if (rows.length) lines.push('Slides the presenter is not ready for:', ...rows.slice(0, 14));
+    parts.push(lines.join('\n'));
+  }
+  if (review && review.length) {
+    const sev = { major: 0, minor: 1, nit: 2 };
+    const items = [...review].sort((a, b) => (sev[a.severity] ?? 3) - (sev[b.severity] ?? 3));
+    parts.push(['### Open review findings', ...items.slice(0, 10).map((x) => `- slide ${x.slide ?? '?'} [${x.severity || ''}${x.aspect ? `, ${x.aspect}` : ''}]: ${cut(x.text, 200)}`), ...(items.length > 10 ? [`- … ${items.length - 10} more (get_review)`] : [])].join('\n'));
+  }
+  if (answers && answers.length) parts.push(['### The person\'s answers', ...answers.map((a) => `- ${cut(a.question, 160)} — ${cut(a.answer, 400)}`)].join('\n'));
+  return parts.join('\n\n');
+}
+
+const BEFORE = 'What is GOOD is not in these steps: the folder\'s slide skills and paradigms say it (bootstrap lists them; get_skill / get_paradigm), and the deck\'s plan says whom each page is for (get_slide_plan; get_persona tells who they are). Read the ones that fit before you write.';
+
+/** The instructions for one step of a run (procedure only). `ctx` = {deck, job, feedback}. */
+function stepInstructions(run, step, ctx = {}) {
+  const deck = ctx.deck || run.deck;
+  const fin = (extra) => `finish_strategy_step {path: "${deck}", run: "${run.id}", step: "${step.id}"${extra}}`;
+  const brief = run.brief ? `The person's request for this deck: ${run.brief}` : '';
+  const head = `Strategy "${run.title}", round ${run.round} — step "${step.id}": ${step.label || TYPES[step.type].label}.`;
+  const note = step.note ? `The strategy says for this step: ${step.note}` : '';
+  const fb = ctx.feedback ? `Reflect these results (the person's strategy asks this step to use them):\n\n${ctx.feedback}` : '';
+  let body;
+  switch (step.type) {
+    case 'story':
+      body = [
+        `1. get_story {deck: "${deck}"} — the graph as it is (no flow file yet → you write the story first; read_deck shows the slides there are).`,
+        `2. ${BEFORE}`,
+        `3. ${ctx.feedback ? 'Change the STORY so that it answers the results below: what each persona lacked where it fell short (a question before an abstraction, an example, a reminder at the point of use, a split, an order that builds up), and what the presenter cannot yet give. The slides change in the next step — here the graph.' : 'Build or improve the story: each node a claim, question, example or definition with its slides (#id), the main line (next) and the relations (dashed, labelled).'}`,
+        '4. Write it with patch_story (keep the author\'s numbers and the story sheet\'s text); analyze_story and fix its errors.',
+        `5. ${fin(', summary: "what you changed in the story, 1–4 lines"')}.`,
+      ];
+      break;
+    case 'generate':
+      body = [
+        `1. snapshot_deck {path: "${deck}"} first — the person compares with it (Review → Changes).`,
+        `2. get_story {deck: "${deck}"}: follow its main line; each node's slides (#ids) — a node without slides needs them.`,
+        `3. ${BEFORE}`,
+        `4. Make or revise the slides (write_deck for a new deck; replace_slide / patch_deck / edit_slides / append_slide for an existing one): every content slide with an @id and listed in its node (patch_story setNode slides); keep the plan's directives (@audience, @presenter-persona, @paradigm); write the scripts when the deck has scripts.${ctx.feedback ? ' Where a result below names a slide, change THAT slide for the persona it names.' : ''}`,
+        '5. check_deck and fix its errors; save_deck.',
+        `6. ${fin(', summary: "what you made or changed, 1–4 lines"')}.`,
+      ];
+      break;
+    case 'audienceCheck':
+    case 'presenterCheck': {
+      const kind = TYPES[step.type].check;
+      const args = [`path: "${deck}"`, `kind: "${kind}"`, ...(ctx.job ? [`job: "${ctx.job}"`] : []), ...(step.personas ? [`personas: ${JSON.stringify(step.personas)}`] : []), ...(step.onlyChanged ? ['onlyChanged: true'] : [])].join(', ');
+      body = [
+        `1. start_persona_check {${args}} and follow what it returns: each persona reads on its own (the subagent ${kind === 'audience' ? 'mdp-audience-persona' : 'mdp-presenter-coach'} when you have it) and records with record_persona_check. Do not change the deck in this step.`,
+        `2. When every persona is done: ${fin(', check: "<the check\'s run id>"')} — MDP reads the numbers from the check and decides the next step.`,
+      ];
+      break;
+    }
+    case 'review':
+      body = [
+        '1. One review round: a reviewer reads the deck as its audience and records findings (add_review); then a reviser resolves them (patch_deck, replace_slide …, resolve_review) — the subagents mdp-lecture-reviewer and mdp-lecture-reviser when you have them. The folder\'s review instructions (a skill\'s review.md) say what to look for and how to fix; the person\'s own comments (get_review, by "human") come first.',
+        '2. save_deck.',
+        `3. ${fin(', summary: "findings raised, fixed, left"')}.`,
+      ];
+      break;
+    case 'deckCheck':
+      body = [
+        `1. check_deck {path: "${deck}"} and fix what it reports (errors first; warnings where they matter). Keep the content as it is otherwise.`,
+        '2. save_deck.',
+        `3. ${fin(', summary: "what you fixed and what is left"')}.`,
+      ];
+      break;
+    case 'ask':
+      body = [
+        `1. Ask the person, in one short message: ${step.question} — then wait for the answer (in MDP's own runner: end your turn without finish_ai_job; MDP shows your question and sends the answer back. In a chat: ask there).`,
+        `2. ${fin(', answer: "their answer"')}.`,
+      ];
+      break;
+    case 'done':
+      body = [
+        `The strategy has ended (round ${run.round}). Report to the person: what was made, how the numbers went (the lines below; get_strategy_run {path: "${deck}", run: "${run.id}"} has everything) and what is left for them. save_deck if the deck has unsaved changes.`,
+      ];
+      break;
+    default:
+      body = [`(Unknown step type "${step.type}".)`];
+  }
+  return [head, brief, note, body.join('\n'), fb].filter(Boolean).join('\n\n');
+}
+
+/** Which results a story / generate step reflects: its `use`, else the default. */
+function usesOf(step) {
+  if (step.type !== 'story' && step.type !== 'generate') return [];
+  return Array.isArray(step.use) && step.use.length ? step.use : DEFAULT_USE;
+}
+/** The newest check of `kind` this run made (its history entry), or null. */
+function lastCheckOf(run, kind) {
+  return [...(run.history || [])].reverse().find((h) => h.kind === 'step' && h.check && h.check.kind === kind) || null;
+}
+
+module.exports = {
+  STRATEGY_DIR, NAME_RE, ID_RE, KEEP_RUNS, MAX_STEPS, MAX_LOOPS, TYPES, USE_KINDS, DEFAULT_USE, METRICS, METRIC_ALIASES, OPS, BUILTINS,
+  checkName, metricOf, formatValue, condText, normalizeDef, validate, errorsOf, nextOf, edgesOf, stepById, builtins, serialize,
+  metricValue, newRun, start, finish, stop, enter, trendOf, runLines, runView, runSummary, runsOf, putRun, findRun,
+  feedbackOf, stepInstructions, usesOf, lastCheckOf,
+};

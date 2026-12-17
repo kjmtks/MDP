@@ -176,6 +176,12 @@ app.whenReady().then(async () => {
   // SSH jump host for the TTS-server relay: pinned host keys and secrets encrypted with
   // the OS keystore, machine-local (see sshTunnel.cjs).
   sshTunnel.init({ file: path.join(app.getPath('userData'), 'mdp-ssh.json'), safeStorage: require('electron').safeStorage });
+  // AI jobs (app/aiJobs.cjs): kept on this computer across restarts; each one's
+  // transcript and pictures in userData/ai-jobs.
+  aiJobsLib.configure({ file: path.join(app.getPath('userData'), 'mdp-ai-jobs.json'), transcriptDir: path.join(app.getPath('userData'), 'ai-jobs') });
+  aiJobsLib.sharedStore().events.on('change', (e) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai-jobs-changed', { id: e.id, what: e.what });
+  });
 
   protocol.handle('mdp-file', async (request) => {
     try {
@@ -637,6 +643,9 @@ app.on('before-quit', () => {
     try { fsSync.rmSync(w.tmp, { force: true }); } catch { /* ignore */ }
   }
   streamWrites.clear();
+  // a claude -p run is stopped with MDP (its job is marked failed on the next start)
+  try { if (aiRunnerInst) aiRunnerInst.stopAll(); } catch { /* ignore */ }
+  try { aiJobsLib.sharedStore().flush(); } catch { /* ignore */ }
   try { require('./mcp-bridge.cjs').stop(); } catch { /* ignore */ }
   if (captureWin && !captureWin.isDestroyed()) captureWin.destroy();
 });
@@ -720,7 +729,12 @@ mcpBridge.init({
     catch { return 320; }
   },
 });
-ipcMain.handle('setMcpEnabled', async (event, enabled) => (enabled ? await mcpBridge.start() : mcpBridge.stop()));
+ipcMain.handle('setMcpEnabled', async (event, enabled) => {
+  mcpWanted = !!enabled;
+  // a claude -p run needs the bridge: it is stopped when the run ends instead
+  if (!enabled && aiRunnerInst && aiRunnerInst.busy()) return { running: true, keptFor: 'claude -p' };
+  return enabled ? await mcpBridge.start() : mcpBridge.stop();
+});
 ipcMain.handle('getMcpInfo', async () => {
   // Path of the stdio server for the Claude Desktop config snippet. In a packaged
   // app the file is shipped asar-UNPACKED so plain Node can execute it.
@@ -1179,7 +1193,7 @@ async function buildFileTree(dir, basePath = '') {
         name: entry.name,
         path: nodePath,
         type: isDir ? 'directory' : 'file',
-        isBinary: !isDir && /\.(png|jpe?g|gif|svg|webp|bmp|ico)$/i.test(entry.name)
+        isBinary: !isDir && /\.(png|jpe?g|gif|svg|webp|bmp|ico|heic|heif|avif|tiff?)$/i.test(entry.name)
       };
       if (isDir) {
         // SEALED: a `.git` or `.mdpignore` directory is shown but NEVER walked — its
@@ -1345,6 +1359,84 @@ ipcMain.handle('glossaryEdit', async (event, args) => {
   const r = glossaryLib.editGlossaryText(text, { ...a, name: parts.name });
   await mdplink.vfsWrite(vresolve(a.path), Buffer.from(r.text, 'utf-8'));
   return { path: a.path, updated: r.updated, added: r.added, removed: r.removed, missing: r.missing, created: r.created, glossary: { ...glossaryLib.parseGlossary(r.text, parts.name), path: a.path, configDir: parts.cdir } };
+});
+
+// The story graph of a deck (app/storyService.cjs): its flow file read as a graph,
+// edited by operations (the Story view's every action), undo / redo by whole texts
+// (never over an edit made meanwhile), the person's layout in `<deck>.ai.json`. The
+// renderer never parses or edits a flow itself — one implementation (app/story.cjs).
+const storyServiceLib = require('./storyService.cjs');
+const storyService = storyServiceLib.createStoryService({
+  read: (rel) => mdplink.vfsReadText(vresolve(rel)),
+  write: (rel, text) => mdplink.vfsWrite(vresolve(rel), Buffer.from(text, 'utf-8')),
+  key: (rel) => storyServiceLib.targetKey(vresolve(rel)),
+});
+ipcMain.handle('storyCompute', async (event, req) => {
+  if (!currentBaseDir) throw new Error('No workspace is open.');
+  return storyService.compute(req);
+});
+
+// Personas, slide paradigms and the deck's plan directives (app/aiService.cjs) — the
+// same service as the web's POST /api/ai and the MCP tools.
+const aiServiceLib = require('./aiService.cjs');
+// AI jobs: the store is configured in whenReady (userData); claude -p (app/aiRunner.cjs)
+// runs one when the person asks for it — Settings → AI support turns that on in the
+// renderer, which passes those settings with each run.
+const aiJobsLib = require('./aiJobs.cjs');
+const aiRunnerLib = require('./aiRunner.cjs');
+let mcpWanted = false;   // the person's MCP setting (setMcpEnabled)
+let aiRunnerInst = null;
+const aiRunnerOf = () => {
+  if (!aiRunnerInst) {
+    aiRunnerInst = aiRunnerLib.createRunner({
+      store: aiJobsLib.sharedStore(),
+      mcpServer: () => mdpServerSpec(false),
+      // claude -p reaches MDP through the bridge: started for the run when it is off,
+      // stopped again afterwards unless the person turned MCP on meanwhile
+      ensureBridge: async () => {
+        if (mcpBridge.isRunning()) return null;
+        await mcpBridge.start();
+        return () => { if (!mcpWanted) mcpBridge.stop(); };
+      },
+      agentDefs: (job, own) => require('./aiJobKinds.cjs').agentsFor(job, own),
+      log: (m) => console.warn(m),
+      // where a run works (Settings → AI support → Working folder): the workspace (the
+      // default — sessions collect in one place and can be continued there), the deck's
+      // own folder (a deck behind an SSH link has none here: the workspace then), or an
+      // empty temporary folder. The AI touches files only through MDP's tools either way.
+      workDirFor: async (job, s) => {
+        const mode = s.workDir || 'workspace';
+        if (mode === 'isolated') return { kind: 'isolated' };
+        const root = currentBaseDir;
+        if (mode === 'deck' && job.deck) {
+          try {
+            const t = vresolve(path.posix.dirname(String(job.deck)));
+            if (t && t.kind === 'local' && fsSync.existsSync(t.abs)) return { kind: 'deck', dir: t.abs };
+            if (root) return { kind: 'workspace', dir: root, note: 'The deck is behind an SSH link — the run works in the workspace folder.' };
+          } catch { /* fall back */ }
+        }
+        return root ? { kind: 'workspace', dir: root } : { kind: 'isolated', note: 'No workspace folder is open — an empty temporary folder is used.' };
+      },
+      // a session opened in Claude Code itself gets MDP's server under the same name
+      terminalMcpFile: (name = 'mdp') => {
+        const f = path.join(app.getPath('userData'), 'ai-jobs', `${name}-mcp.json`);
+        try {
+          fsSync.mkdirSync(path.dirname(f), { recursive: true });
+          fsSync.writeFileSync(f, JSON.stringify({ mcpServers: { [name]: mdpServerSpec(false) } }, null, 1));
+        } catch { return null; }
+        return f;
+      },
+    });
+  }
+  return aiRunnerInst;
+};
+const aiService = aiServiceLib.createAiService({
+  resolve: (rel) => vresolve(rel), vfs: mdplink,
+  jobs: { key: () => currentBaseDir || '', get runner() { return aiRunnerOf(); }, workDir: () => currentBaseDir || null },
+});
+ipcMain.handle('aiCompute', async (event, req) => {
+  if (!currentBaseDir) throw new Error('No workspace is open.');
+  return aiService.compute(req);
 });
 
 // The audience of a chain: the personas of its nearest `.mdp` that has any (app/audience.cjs).

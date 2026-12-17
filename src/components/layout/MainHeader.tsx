@@ -119,8 +119,16 @@ export const MainHeader: React.FC<MainHeaderProps> = ({
         </Tooltip>
         <Menu anchorEl={viewMenuAnchor} open={Boolean(viewMenuAnchor)} onClose={() => setViewMenuAnchor(null)} slotProps={darkMenuSlotProps}>
           <MenuItem disabled sx={{ opacity: 1, fontWeight: 'bold', fontSize: '0.8rem' }}>Panels</MenuItem>
-          {STATIC_PANELS.map(panel => (
+          {STATIC_PANELS.filter(panel => !panel.group).map(panel => (
             <MenuItem key={panel.id} onClick={() => togglePanel(panel.id)} dense>
+              <Checkbox edge="start" size="small" checked={visiblePanels.has(panel.id)} tabIndex={-1} disableRipple sx={{ py: 0 }} />
+              <ListItemText primary={panel.title} />
+            </MenuItem>
+          ))}
+          {/* the panels for working with an AI, apart: the presentation never needs them */}
+          <MenuItem disabled sx={{ opacity: 1, fontWeight: 'bold', fontSize: '0.8rem', mt: 0.5 }}>AI</MenuItem>
+          {STATIC_PANELS.filter(panel => panel.group === 'ai').map(panel => (
+            <MenuItem key={panel.id} onClick={() => togglePanel(panel.id)} dense data-panel-id={panel.id}>
               <Checkbox edge="start" size="small" checked={visiblePanels.has(panel.id)} tabIndex={-1} disableRipple sx={{ py: 0 }} />
               <ListItemText primary={panel.title} />
             </MenuItem>

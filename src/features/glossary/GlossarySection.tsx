@@ -5,6 +5,7 @@ import { apiClient } from '../../api/apiClient';
 import { notify, reportError } from '../../components/error/errorReporter';
 import type { GlossaryFile } from './glossary';
 import { GlossaryTermsEditor } from './GlossaryTermsEditor';
+import { refreshTreeFor } from '../fileTree/treeEvents';
 
 // "Glossaries (this folder)" in the Configure (.mdp) dialog: how the narrator reads a
 // field's terms (`glossary/<name>.md`, a table of 用語 | 読み) — every deck beneath
@@ -71,8 +72,8 @@ export const GlossarySection: React.FC<Props> = ({ configDir, chain, onOpenFile 
     return () => { cancelled = true; };
   }, [chainKey, epoch]);
   const reload = useCallback(() => setEpoch((e) => e + 1), []);
-  const changed = () => {
-    window.dispatchEvent(new CustomEvent('mdp-refresh-tree'));
+  const changed = (path?: string) => {
+    refreshTreeFor(path ? [path] : undefined);
     window.dispatchEvent(new CustomEvent('mdp-glossary-changed'));
   };
 
@@ -104,7 +105,7 @@ export const GlossarySection: React.FC<Props> = ({ configDir, chain, onOpenFile 
       notify(`Created the glossary "${name}" — add its terms below.`);
       setDraft(null);
       reload();
-      changed();
+      changed(path);
       setEditing(path);
     } catch (e) {
       reportError('Could not create the glossary — this .mdp may be read-only.', { detail: e });
@@ -118,7 +119,7 @@ export const GlossarySection: React.FC<Props> = ({ configDir, chain, onOpenFile 
     try {
       await apiClient.deleteFiles([f.path]);
       reload();
-      changed();
+      changed(f.path);
     } catch (e) {
       reportError('Could not delete the glossary — this .mdp may be read-only.', { detail: e });
     } finally { setBusy(false); }

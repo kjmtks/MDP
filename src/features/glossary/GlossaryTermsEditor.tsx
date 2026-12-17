@@ -8,6 +8,7 @@ import { apiClient } from '../../api/apiClient';
 import { notify, reportError } from '../../components/error/errorReporter';
 import type { GlossaryFile } from './glossary';
 import { speakPlain } from './glossarySpeak';
+import { refreshTreeFor } from '../fileTree/treeEvents';
 
 // A glossary's terms as a table (the Configure dialog): edit a term, its reading and
 // its note, add one, delete one, listen to the term as the narrator reads it written
@@ -80,7 +81,7 @@ export const GlossaryTermsEditor: React.FC<{ file: GlossaryFile; editable: boole
       });
       notify(`Saved "${file.name}": ${res.added} added, ${res.updated} changed, ${res.removed} removed.`);
       window.dispatchEvent(new CustomEvent('mdp-glossary-changed'));
-      window.dispatchEvent(new CustomEvent('mdp-refresh-tree'));
+      refreshTreeFor([file.path]);
       onSaved(res.glossary);
     } catch (e) {
       reportError(`Could not save the glossary "${file.name}".`, { detail: e });

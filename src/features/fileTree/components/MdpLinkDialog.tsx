@@ -11,7 +11,7 @@ interface Props {
   // Edit mode: the existing `.mdplink` path (its config is loaded and saved back).
   editPath?: string;
   onClose: () => void;
-  onCreated: () => void;   // refresh the tree
+  onCreated: (path: string) => void;   // refresh the tree (the link's path)
   // Edit mode, the name changed: the link is saved under the new name and the old
   // file dropped — the open tabs and the bookmarks inside it follow.
   onRenamed?: (oldPath: string, newPath: string) => void;
@@ -154,7 +154,7 @@ export const MdpLinkDialog: React.FC<Props> = ({ open, parentPath = '', editPath
         // …a rename for whatever was open or bookmarked inside the link.
         onRenamed?.(editPath!, newPath);
       }
-      onCreated();
+      onCreated(newPath);
       onClose();
     } catch (e) {
       reportError(`Failed to ${isEdit ? 'update' : 'create'} the link.`, { detail: e });

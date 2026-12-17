@@ -100,22 +100,27 @@ export const useAppActions = ({
     }
   }, [currentFileName, markdown, insertPage, setMarkdown, markdownRef, editorRef]);
 
-  const handleSaveDrawingsToMarkdown = useCallback(async () => {
-    if (!currentFileName || !markdown) return;
+  // → whether the file was written
+  const handleSaveDrawingsToMarkdown = useCallback(async (): Promise<boolean> => {
+    if (!currentFileName || !markdown) return false;
+    // Only a deck carries drawings. This write ran for WHATEVER file was open — a HEIC
+    // photo opened as text was written back as text and destroyed (2026-12-17).
+    if (!/\.(md|markdown)$/i.test(currentFileName)) return false;
 
     // Guard against clobbering external edits. This is an AUTOMATIC write-back of
     // the in-memory markdown, so only proceed when the on-disk TEXT (ignoring
     // drawing data) still equals the editor's text. If they differ — the file was
     // changed externally, or the editor has unsaved text edits — skip, so we never
     // overwrite an external change with stale in-memory data.
+    let diskNow: string;
     try {
-      const diskNow = await apiClient.readFileText(currentFileName);
+      diskNow = await apiClient.readFileText(currentFileName);
       if (stripDrawingData(diskNow) !== stripDrawingData(markdown)) {
         console.warn('[MDP] Drawing auto-save skipped: file changed on disk (external edit or unsaved text) — not overwriting.');
-        return;
+        return false;
       }
     } catch {
-      return; // can't read disk → don't risk an overwrite
+      return false; // can't read disk → don't risk an overwrite
     }
 
     let isTextModified = false;
@@ -184,9 +189,13 @@ export const useAppActions = ({
             return base64 ? '<' + '!-- @draw: ' + base64 + ' --' + '>' : m;
         });
 
+        // nothing changed (no drawing, none removed): the file is left alone
+        if (textToSave === diskNow) return false;
         await apiClient.saveFile(currentFileName, textToSave);
+        return true;
     } catch (e) {
         console.error("Auto-save failed", e);
+        return false;
     }
 
   }, [currentFileName, markdown, drawings, setMarkdown, markdownRef, editorRef]);

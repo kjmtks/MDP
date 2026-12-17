@@ -542,7 +542,7 @@ async function buildTree(baseDir, relPath = '', depth = 0) {
       const sub = depth < 12 ? await buildTree(baseDir, nodePath, depth + 1) : { nodes: [] };
       return { name: e.name, path: nodePath, type: 'directory', children: sub.nodes };
     }
-    return { name: e.name, path: nodePath, type: 'file', isBinary: /\.(png|jpe?g|gif|svg|webp|bmp|ico)$/i.test(e.name), ...(remote ? { remote: true } : {}) };
+    return { name: e.name, path: nodePath, type: 'file', isBinary: /\.(png|jpe?g|gif|svg|webp|bmp|ico|heic|heif|avif|tiff?)$/i.test(e.name), ...(remote ? { remote: true } : {}) };
   });
 
   const nodes = (await Promise.all(tasks)).filter(Boolean);

@@ -127,6 +127,32 @@ export function lazyScopeDirs(tree: FileNode[], deckPath: string | null): string
   return out;
 }
 
+// What the scope's `.mdp` folders hold in these subfolders, as far as the tree has
+// listed them — the key for loaders that read those folders (the theme list, the
+// fonts, the image library). It changes when one of THEM changes, not when anything
+// else in the tree does: keyed on the whole tree, every change anywhere made each of
+// them read its folders again — over SFTP for a deck behind an SSH link (2026-12-17).
+// A folder not listed yet counts as unknown (`?`); what changes there comes with
+// useFileManager's `mdpEpoch` (a change MDP made that names a `.mdp` path).
+export function scopeSubtreeKey(tree: FileNode[], configDirs: string[], subdirs: string[]): string {
+  const out: string[] = [];
+  const walk = (n: FileNode) => {
+    for (const c of n.children || []) {
+      out.push(c.path);
+      if (c.type === 'directory' && !c.lazy) walk(c);
+    }
+  };
+  for (const cdir of configDirs) {
+    for (const sub of subdirs) {
+      const node = dirNodeAt(tree, `${cdir}/${sub}`);
+      if (!node) out.push(`${cdir}/${sub}:-`);
+      else if (node.lazy) out.push(`${cdir}/${sub}:?`);
+      else walk(node);
+    }
+  }
+  return out.join('\n');
+}
+
 // Collect asset file paths of one kind (subdir e.g. 'modules', ext '.mdpmod.xml')
 // from each `.mdp` config dir in the chain, merged so the NEAREST `.mdp` wins on
 // basename. `configDirs` is root→nearest. Returns the chosen file paths (unsorted).

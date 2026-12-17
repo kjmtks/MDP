@@ -7,7 +7,7 @@ import { type SnippetsCategory, type ThemeOption, type FileType, getCustomItemSt
 
 import { MainHeader } from '../../components/layout/MainHeader';
 import { MODULES_DIR, EFFECTS_DIR, IMAGES_DIR, SNIPPETS_DIR, TEMPLATES_DIR, THEMES_DIR, FONTS_DIR } from '../../features/workspace/specialFolders';
-import { scopeConfigDirs, collectScopedAssetPaths, lazyScopeDirs } from '../../features/workspace/mdpScope';
+import { scopeConfigDirs, collectScopedAssetPaths, lazyScopeDirs, scopeSubtreeKey } from '../../features/workspace/mdpScope';
 import { useEditLock } from '../../features/editor/hooks/useEditLock';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -34,6 +34,7 @@ import { estimateDeckSeconds, formatClock, scriptKey, slideSeconds, slideTimeBas
 import { setOpenDeck } from '../../features/slide/openDeckRuntime';
 import { SuggestModuleDialog } from '../../features/modules/components/SuggestModuleDialog';
 import { AddToGlossaryDialog } from '../../features/glossary/AddToGlossaryDialog';
+import { RunAiJobDialog } from '../../features/aiSupport/jobs/RunAiJobDialog';
 import { AutoPlayView } from '../../features/autoplay/AutoPlayView';
 import { usePresentingSession } from '../../features/slide/hooks/usePresentingSession';
 import { getDeckGlossary, mergeGlossaries, setDeckGlossary, type GlossaryFile } from '../../features/glossary/glossary';
@@ -79,6 +80,7 @@ import { moduleSyncBus } from '../../features/modules/moduleSyncBus';
 import { markedPng } from '../../features/review/slideReference';
 import type { SlideCopySource } from '../../features/review/useSlideCopyMenu';
 import { useDeckReview, type ReviewEdit } from '../../features/review/useDeckReview';
+import { useCheckMarksLoader } from '../../features/aiSupport/checks/checkMarks';
 import type { FocusBox } from '../../features/focus/focusTargets';
 import { resolveImages, setLibraryImages, parseInFileImageDefs, type ImageEntry } from '../../features/images/imageRegistry';
 import { addFileImageDef, editFileImageDef, deleteFileImageDef } from '../../features/images/imageDocEdits';
@@ -97,7 +99,7 @@ import { useSlideRasterizer } from '../../features/remote/capture/useSlideRaster
 import { useImageExport } from '../../features/export/useImageExport';
 import { usePptxExport } from '../../features/export/usePptxExport';
 import { DockProvider } from './dock/DockProvider';
-import type { SidebarSharedProps, PreviewSharedProps, SnippetsShared, ImagesShared, HeaderActions, EditorSharedProps } from './dock/DockContext';
+import type { SidebarSharedProps, PreviewSharedProps, SnippetsShared, ImagesShared, HeaderActions, EditorSharedProps, AiSupportShared } from './dock/DockContext';
 import { EditorDock } from './dock/EditorDock';
 import { RESET_LAYOUT_EVENT, SHOW_PANEL_EVENT } from './dock/dockShared';
 import { BASE_HEIGHT } from '../../constants';
@@ -109,6 +111,7 @@ import { lineCues } from '../../features/autoplay/autoplay';
 import { mdpBus } from '../../features/bus/mdpBus';
 import { EDITOR_CHIP_EVENT, setChipFocus, type ChipFocus, type EditorChipDetail } from '../../features/editor/extensions/ScriptChipsPlugin';
 import { reportError, notify, confirmDialog, choiceDialog } from '../../components/error/errorReporter';
+import { REFRESH_TREE_EVENT, SYNC_TABS_EVENT } from '../../features/fileTree/treeEvents';
 
 import '../../App.css';
 import './EditorPage.css';
@@ -162,7 +165,7 @@ export default function EditorPage() {
 
   const {
     markdown, setMarkdown, debouncedMarkdown,
-    fileTree, fetchFileTree, handleManualRefresh, loadLinkChildren, reloadSlides,
+    fileTree, fetchFileTree, refreshTree, handleManualRefresh, revalidateDir, forgetDir, loadLinkChildren, reloadSlides, mdpEpoch,
     lastUpdated, currentFileName, currentFileType,
     setTemplateContent, markdownRef, isLoadingFile,
     loadFile, handleSave, reloadFileFromDisk, syncTabsWithDisk, rebaseTab, handleOpenFolder, isModified,
@@ -231,7 +234,9 @@ export default function EditorPage() {
     closeTab(targetIndex);
   };
 
-  useCatalogSync(fileTree, handleManualRefresh);
+  // after the official assets were synced: the tree and the slides (themes, modules)
+  const refreshAfterCatalog = useCallback(() => refreshTree(null, { slides: true }), [refreshTree]);
+  useCatalogSync(fileTree, refreshAfterCatalog);
   // Build / maintain the workspace deck search index (title/subtitle/tags + body).
   useDeckIndexBuilder(fileTree);
 
@@ -244,25 +249,37 @@ export default function EditorPage() {
       // A sync may rewrite existing module/effect files in place (same paths), so
       // force a full re-registration in addition to refreshing the file tree.
       setAssetsEpoch((e) => e + 1);
-      handleManualRefresh();
+      refreshTree(null, { slides: true });
     };
 
+    const pathsOf = (e: Event): string[] | null => {
+      const p = (e as CustomEvent).detail?.paths;
+      return Array.isArray(p) && p.length ? p.map(String) : null;
+    };
     // The Configure (.mdp) dialog added or removed a workspace font (which re-reads
-    // the font list, and so the @font-face CSS) or a skill: refresh the tree.
-    const handleFontsChanged = () => handleManualRefresh();
+    // the font list, and so the @font-face CSS): the tree and the slides.
+    const handleFontsChanged = (e: Event) => refreshTree(pathsOf(e), { slides: true });
+    // A screen wrote files (a skill, a persona, a glossary — refreshTreeFor): only the
+    // folders they are in are listed again (never the whole tree behind an SSH link).
+    const handleRefreshTree = (e: Event) => refreshTree(pathsOf(e));
+    // A module or effect file was written in place (MCP write_asset): register the
+    // scope's modules and effects again.
+    const handleAssetsChanged = () => setAssetsEpoch((e) => e + 1);
 
     window.addEventListener('mdp-sync-start', handleSyncStart);
     window.addEventListener('mdp-sync-end', handleSyncEnd);
     window.addEventListener('mdp-fonts-changed', handleFontsChanged);
-    window.addEventListener('mdp-refresh-tree', handleFontsChanged);
+    window.addEventListener(REFRESH_TREE_EVENT, handleRefreshTree);
+    window.addEventListener('mdp-assets-changed', handleAssetsChanged);
 
     return () => {
       window.removeEventListener('mdp-sync-start', handleSyncStart);
       window.removeEventListener('mdp-sync-end', handleSyncEnd);
       window.removeEventListener('mdp-fonts-changed', handleFontsChanged);
-      window.removeEventListener('mdp-refresh-tree', handleFontsChanged);
+      window.removeEventListener(REFRESH_TREE_EVENT, handleRefreshTree);
+      window.removeEventListener('mdp-assets-changed', handleAssetsChanged);
     };
-  }, [handleManualRefresh]);
+  }, [refreshTree]);
 
   const handleManualSync = useCallback(async () => {
     const wantsToSync = await confirmDialog(
@@ -273,11 +290,11 @@ export default function EditorPage() {
     try {
       await syncOfficialCatalog();
       notify('MDP official assets updated successfully.');
-      handleManualRefresh();
+      refreshTree(null, { slides: true });
     } catch (err) {
       reportError('Sync failed. Please check your network connection.', { detail: err });
     }
-  }, [handleManualRefresh]);
+  }, [refreshTree]);
 
   useEffect(() => {
     if (isElectron()) {
@@ -338,13 +355,10 @@ export default function EditorPage() {
   // chain; keeping the previous array reference then prevents every scope-keyed
   // effect (snippets, content.json, image registries, themes) from re-fetching and
   // — worse — bumping moduleEpoch, which re-parses the whole deck for nothing.
-  const scopeDirsPrevRef = useRef<string[]>([]);
-  const scopeDirs = useMemo(() => {
-    const next = scopeConfigDirs(fileTree, currentFileName);
-    if (next.join('\n') === scopeDirsPrevRef.current.join('\n')) return scopeDirsPrevRef.current;
-    scopeDirsPrevRef.current = next;
-    return next;
-  }, [fileTree, currentFileName]);
+  // (keyed by the chain's text, not kept in a ref: a ref read while rendering made the
+  // React compiler distrust every value derived from the chain)
+  const scopeDirsKey = useMemo(() => scopeConfigDirs(fileTree, currentFileName).join('\n'), [fileTree, currentFileName]);
+  const scopeDirs = useMemo(() => (scopeDirsKey ? scopeDirsKey.split('\n') : []), [scopeDirsKey]);
   // A deck behind an SSH `.mdplink` lives in a subtree that is listed only as it
   // is expanded — and a tab restored at startup expands nothing. Load exactly the
   // deferred directories its `.mdp` scope needs (see lazyScopeDirs) so the chain
@@ -549,8 +563,11 @@ export default function EditorPage() {
   // Workspace fonts (`.mdp/fonts` along the scope chain) + the folder's default
   // fonts → @font-face rules and variables, applied to this document and shared
   // with the capture / presenter / output windows (features/fonts).
+  // read again when the scope's `fonts` folders change or a change named a `.mdp`
+  // path — not on every change of the tree (SFTP listings behind an SSH link)
+  const fontsKey = useMemo(() => `${scopeSubtreeKey(fileTree, scopeDirs, ['fonts'])}\n${mdpEpoch}`, [fileTree, scopeDirs, mdpEpoch]);
   const { fonts: scopeFonts, fontSignature, requirements: fontRequirements, requirementsScope } =
-    useWorkspaceFonts(scopeDirs, fileTree, scopeFontDefaults);
+    useWorkspaceFonts(scopeDirs, fontsKey, scopeFontDefaults);
   // Fonts the folder declares (`.mdp/fonts/requirements.json`) but this computer
   // lacks: say so once, and offer to download the ones that can be.
   useFontRequirementNotice(fontRequirements, requirementsScope, scopeDirs);
@@ -725,9 +742,19 @@ export default function EditorPage() {
     };
     const onVisible = () => { if (!document.hidden) void check(); };
     const onFocus = () => { void check(); };
+    // a screen wrote these files (the Story view its flow): an open, unedited tab follows
+    const onSync = (e: Event) => {
+      const paths = (e as CustomEvent<{ paths?: string[] }>).detail?.paths;
+      if (Array.isArray(paths) && paths.length) void syncTabsWithDisk(paths).catch(() => []);
+    };
     window.addEventListener('focus', onFocus);
+    window.addEventListener(SYNC_TABS_EVENT, onSync);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVisible); };
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener(SYNC_TABS_EVENT, onSync);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [syncTabsWithDisk]);
 
   const handleOpenFolderWithFlag = useCallback(async () => {
@@ -950,12 +977,15 @@ export default function EditorPage() {
 
   useAppInit(fetchFileTree, loadFile, setTemplateContent, setSnipets, setThemes);
 
-  // Re-fetch the theme list whenever the file tree changes OR the active deck's
-  // `.mdp` scope changes — themes cascade like modules (root→nearest, nearest wins),
-  // so newly added/scoped themes show up in the @theme selector and resolve.
+  // Re-fetch the theme list when the active deck's `.mdp` scope changes, or what its
+  // `themes` folders hold (scopeSubtreeKey), or a change named a `.mdp` path (mdpEpoch)
+  // — themes cascade like modules (root→nearest, nearest wins), so newly added/scoped
+  // themes show up in the @theme selector and resolve. Not on every change of the
+  // tree: that listed the themes folders again over SFTP behind an SSH link.
+  const themesKey = useMemo(() => scopeSubtreeKey(fileTree, scopeDirs, ['themes']), [fileTree, scopeDirs]);
   useEffect(() => {
     apiClient.getThemes(scopeDirs).then(setThemes).catch(err => console.error('Failed to load themes', err));
-  }, [fileTree, scopeDirs]);
+  }, [themesKey, scopeDirs, mdpEpoch]);
 
   // Load the image-alias library — CASCADING across the active deck's `.mdp` chain
   // (root→nearest): each `<dir>/.mdp/images/registry.json` is merged, NEAREST alias
@@ -967,6 +997,8 @@ export default function EditorPage() {
   const imageOriginRef = useRef<Record<string, string>>({});
   const imageMergePrevRef = useRef<string>('');
   const [imagesEpoch, setImagesEpoch] = useState(0);
+  // read again when the scope's `images` folders change, not on every tree change
+  const imagesKey = useMemo(() => scopeSubtreeKey(fileTree, scopeDirs, ['images']), [fileTree, scopeDirs]);
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -1005,7 +1037,7 @@ export default function EditorPage() {
       setModuleEpoch((e) => e + 1);
     })();
     return () => { cancelled = true; };
-  }, [fileTree, scopeDirs, imagesEpoch]);
+  }, [imagesKey, scopeDirs, imagesEpoch, mdpEpoch]);
 
   // Where library WRITES for `alias` go: the `.mdp` that already defines it, else
   // the active deck's NEAREST `.mdp`. Returns the merged-view value for a set.
@@ -1068,11 +1100,11 @@ export default function EditorPage() {
 
   useEffect(() => {
     let refreshTimer: number | null = null;
-    const scheduleRefresh = () => {
+    const scheduleRefresh = (path: string) => {
       if (isSyncingRef.current) return;
       if (refreshTimer) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
-        fetchFileTree();
+        refreshTree([path]);
       }, 500);
     };
 
@@ -1134,7 +1166,7 @@ export default function EditorPage() {
         // `.mdp/images/` — a same-named file there, or nothing.
         setImagesEpoch((e) => e + 1);
       } else if (path.includes(`${SNIPPETS_DIR}/`) || path.includes(`${TEMPLATES_DIR}/`) || path.includes(`${THEMES_DIR}/`) || path.includes(`${FONTS_DIR}/`)) {
-        scheduleRefresh();
+        scheduleRefresh(path);
       } else if (/(^|\/)\.mdp\/tts-servers\/[^/]+\.json$/.test(path)) {
         setTtsServersEpoch((e) => e + 1);
       } else if (/(^|\/)\.mdp\/glossary\/[^/]+\.md$/.test(path)) {
@@ -1147,7 +1179,7 @@ export default function EditorPage() {
       window.removeEventListener('mdp-file-saved', handleFileSaved);
       if (refreshTimer) window.clearTimeout(refreshTimer);
     };
-  }, [fetchFileTree, setSnipets]);
+  }, [refreshTree, setSnipets]);
 
   useEffect(() => {
     if (isInitialMount.current) {
@@ -1158,8 +1190,7 @@ export default function EditorPage() {
       window.clearTimeout(autoSaveTimerRef.current);
     }
     autoSaveTimerRef.current = window.setTimeout(() => {
-      handleSaveDrawingsToMarkdown();
-      console.log("Drawings auto-saved!");
+      void handleSaveDrawingsToMarkdown().then((saved) => { if (saved) console.log('Drawings auto-saved!'); });
     }, 2000);
     return () => {
       if (autoSaveTimerRef.current) {
@@ -1264,11 +1295,11 @@ export default function EditorPage() {
     return n.replace(/\.slide\.md$/i, '').replace(/\.md$/i, '') || 'MDP_Presentation';
   }, [currentFileName]);
   const { exportPptx, exporting: pptxExporting } = usePptxExport({
-    slides, slideSize, basePath, themeCssUrl, title: pptxTitle, rasterize, onSaved: () => fetchFileTree(),
+    slides, slideSize, basePath, themeCssUrl, title: pptxTitle, rasterize, onSaved: () => refreshTree(currentFileName ? [currentFileName] : null),
   });
 
   const { exportImages, exporting: imageExporting } = useImageExport({
-    slides, slideSize, basePath, themeCssUrl, deckPath: currentFileName, rasterize, onSaved: () => fetchFileTree(),
+    slides, slideSize, basePath, themeCssUrl, deckPath: currentFileName, rasterize, onSaved: () => refreshTree(currentFileName ? [currentFileName] : null),
   });
 
   // Narrated video export: a queued job holds a SNAPSHOT of the open deck (slides,
@@ -1327,11 +1358,11 @@ export default function EditorPage() {
   useEffect(() => {
     onVideoJobFinished((job) => {
       if (job.status !== 'done') return;
-      fetchFileTree();
+      refreshTree([job.deckPath]);   // written beside the deck
       if (job.result?.measure) void saveNarrationRef.current?.(job.deckPath, job.result.measure);
     });
     return () => onVideoJobFinished(null);
-  }, [fetchFileTree]);
+  }, [refreshTree]);
 
   const [remoteActive, setRemoteActive] = useState(false);
   const [remotePort, setRemotePort] = useState<number | null>(null);
@@ -1474,11 +1505,11 @@ export default function EditorPage() {
   useEffect(() => { if (recState.error) reportError(recState.error, { title: 'Recording' }); }, [recState.error]);
   useEffect(() => {
     onRecordingSaved((path) => {
-      fetchFileTree();
+      refreshTree([path]);
       notify(`Saved beside the deck: ${path.split('/').pop()}`, { title: 'Recording' });
     });
     return () => onRecordingSaved(null);
-  }, [fetchFileTree]);
+  }, [refreshTree]);
 
   const handleUpdateStrokes = useCallback((pageIndex: number, indices: number[], dx: number, dy: number) => {
     if (updateStrokes) updateStrokes(pageIndex, indices, dx, dy);
@@ -1525,7 +1556,7 @@ export default function EditorPage() {
       // Decks that inline this SVG re-fetch it (the inline cache is keyed by
       // workspace path), so the preview shows the edited diagram at once.
       invalidateSvg(directDrawio.path);
-      handleManualRefresh();
+      refreshTree([directDrawio.path], { slides: true });
       // Refresh an image-preview tab of the file when one is open; a diagram
       // edited straight from the file tree does not get a tab forced open.
       if (tabs.some((t) => t.path === directDrawio.path)) loadFile(directDrawio.path, true);
@@ -2141,13 +2172,14 @@ export default function EditorPage() {
   const sidebarSlice = useMemo<SidebarSharedProps>(() => ({
     currentFileName, currentFileType: previewFileType, slides, currentSlideIndex, slideSize,
     drawings, fileTree, lastUpdated, onSlideSelect: setCurrentSlideIndex, onFileSelect: handleFileSelect,
-    onManualRefresh: handleManualRefresh, onLoadLinkChildren: loadLinkChildren, onNav: moveSlide, handleOpenFolder,
+    onManualRefresh: handleManualRefresh, onRefreshPaths: refreshTree, onRevalidateDir: revalidateDir, onLinkChanged: forgetDir,
+    onLoadLinkChildren: loadLinkChildren, onNav: moveSlide, handleOpenFolder,
     bookmarks, isBookmarked, onToggleBookmark: toggleBookmark,
     onReorderBookmark: reorderBookmarks, onUpdateBookmark: updateBookmark,
     onRenameFile: onPathRenamed, onDeleteFiles: onPathsDeleted,
     onOpenDeck: handleOpenDeck,
   }), [currentFileName, previewFileType, slides, currentSlideIndex, slideSize, drawings, fileTree, lastUpdated,
-    setCurrentSlideIndex, handleFileSelect, handleManualRefresh, loadLinkChildren, moveSlide, handleOpenFolder,
+    setCurrentSlideIndex, handleFileSelect, handleManualRefresh, refreshTree, revalidateDir, forgetDir, loadLinkChildren, moveSlide, handleOpenFolder,
     bookmarks, isBookmarked, toggleBookmark, reorderBookmarks, updateBookmark, onPathRenamed, onPathsDeleted,
     handleOpenDeck]);
 
@@ -2239,6 +2271,28 @@ export default function EditorPage() {
     },
     openFile: (path) => handleFileSelect(path),
   }), [previewFileName, currentFileName, editorRef, handleFileSelect]);
+  // One change of the previewed deck in the editor (the Slide Plan's cells): one undo
+  // step, only while the text is still what the change was computed from.
+  const applyDeckEdit = useCallback((expect: string, change: { from: number; to: number; insert: string }): boolean => {
+    const view = editorRef.current?.view;
+    if (!view || !previewFileName || previewFileName !== currentFileName) return false;
+    if (view.state.doc.toString() !== expect || change.to > view.state.doc.length) return false;
+    view.dispatch({ changes: change, userEvent: 'input' });
+    return true;
+  }, [editorRef, previewFileName, currentFileName]);
+  // The AI panels (Story, Review, AI Folder): the previewed deck and its `.mdp` chain.
+  const aiSupport = useMemo<AiSupportShared>(() => ({
+    deckPath: previewFileType === 'markdown' && previewFileName && /\.slide\.md$/i.test(previewFileName) ? previewFileName : null,
+    scopeDirs: reviewScope,
+    fileTree,
+    openFile: (path: string) => handleFileSelect(path),
+    deckText: () => reviewEdit.deckText(),
+    applyDeckEdit,
+  }), [previewFileType, previewFileName, reviewScope, fileTree, handleFileSelect, reviewEdit, applyDeckEdit]);
+  // the thumbnails' marks: slides below an audience persona's target (newest check)
+  const marksDeck = previewFileType === 'markdown' && previewFileName && /\.slide\.md$/i.test(previewFileName) ? previewFileName : null;
+  const marksText = useCallback(() => reviewEdit.deckText(), [reviewEdit]);
+  useCheckMarksLoader(marksDeck, marksText, slides, reviewScope);
   const previewSlice = useMemo<PreviewSharedProps>(() => ({
     effectiveFileType: previewFileType, slides, currentSlideIndex, slideSize, basePath, drawings,
     focus: showFocus,
@@ -2268,6 +2322,7 @@ export default function EditorPage() {
     onReloadSlides: reloadSlides,
     copySlide,
     review, reviewEdit, gotoSlide: setCurrentSlideIndex,
+    aiSupport,
   }), [previewFileType, slides, currentSlideIndex, slideSize, basePath, drawings, mode, setMode,
     showControls, moveSlide, handleAddBlankSlide, clear, send, channelId, toolType, setToolType,
     penColor, setPenColor, penWidth, setPenWidth, canUndo, canRedo, undo, redo, stylusOnly,
@@ -2275,7 +2330,7 @@ export default function EditorPage() {
     manipulate, editLayout, canEditLayout, snapOn, livePreview, previewStale,
     currentFileName, effectiveFileType, markdownRef, reloadSlides,
     docHtml, previewFileName, lastUpdated, showFocus,
-    navLink, navBack, navForward, navCanBack, navCanForward, copySlide, review, reviewEdit, setCurrentSlideIndex]);
+    navLink, navBack, navForward, navCanBack, navCanForward, copySlide, review, reviewEdit, setCurrentSlideIndex, aiSupport]);
 
   const snippetsSlice = useMemo<SnippetsShared>(() => ({
     snippets: snipets, onInsertText: handleInsertText,
@@ -2591,6 +2646,8 @@ export default function EditorPage() {
 
       {/* the editor's "Add to glossary…" (Ctrl+Alt+Y): a term of the script into a glossary of the deck's folders */}
       <AddToGlossaryDialog chain={scopeDirs} onReplace={replaceInEditor} />
+      {/* the one confirmation before an AI job (claude -p or an AI client) */}
+      <RunAiJobDialog />
 
       {videoDialogOpen && currentFileName && (
         <VideoExportDialog open onClose={() => setVideoDialogOpen(false)} deckPath={currentFileName}
@@ -2728,7 +2785,7 @@ export default function EditorPage() {
           modulesReady: assetsReady,
           loadFile, handleInsertText, tabs, updateTabContent,
           saveActiveFile: handleSave, reloadFileFromDisk,
-          onRefreshTree: handleManualRefresh,
+          onRefreshTree: refreshTree,
           // Narrated video export (export_video): the same queue as the Export menu.
           queueVideo, ttsEngine: appSettings.tts.engine, readingCpm: appSettings.readingCharsPerMin || 320,
           // export_pdf / export_pptx: the Export menu's PDF and PowerPoint, saved into

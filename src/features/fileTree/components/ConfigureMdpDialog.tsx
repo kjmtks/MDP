@@ -1,23 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Typography, Box, CircularProgress, Stack, TextField } from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
+import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import { apiClient } from '../../../api/apiClient';
 import { reportError, notify } from '../../../components/error/errorReporter';
 import { loadedModules } from '../../modules/moduleManager';
-import { type MdpContent, parseContent, contentPath, effectiveDisabledModules, effectiveAiNotes, effectiveStyleProfile, effectiveFonts } from '../../workspace/mdpContent';
+import { type MdpContent, parseContent, contentPath } from '../../workspace/mdpContent';
+import { patchContentFile } from '../../workspace/contentFile';
 import { FontsSection } from '../../fonts/FontsSection';
-import { SkillsSection } from '../../skills/SkillsSection';
 import { GlossarySection } from '../../glossary/GlossarySection';
-import { AudienceSection } from '../../audience/AudienceSection';
-import { mergeRequirements, requirementStatuses } from '../../fonts/fontRequirements';
-import { isFontInstalledLocally } from '../../fonts/fontRuntime';
-import { resolveMdpConfigDirs, collectScopedAssetPaths } from '../../workspace/mdpScope';
-import { buildSlideSpecPrompt } from '../../ai/slideSpecPrompt';
-import { loadTaxonomy } from '../../ai/loadTaxonomy';
-import { parseMdmodXml, type ModuleConfig } from '../../../utils/moduleParser';
-import { parseMdpfxXml, type EffectConfig } from '../../../utils/effectParser';
+import { resolveMdpConfigDirs } from '../../workspace/mdpScope';
 import { syncOfficialCatalog } from '../../catalog/syncService';
+import { showAiPanel } from '../../../pages/EditorPage/dock/dockShared';
 import type { FileNode } from '../../../types';
 
 interface Props {
@@ -43,15 +37,18 @@ const authorFieldSx = {
   '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--app-border-subtle)' },
 };
 
-// Configure a single `.mdp`'s content profile (currently: which modules are enabled
-// for the decks beneath it). Choices are written to `<configDir>/content.json` and
-// cascade (nearest `.mdp` wins). Read-only-aware: a save that fails (e.g. a NAS share
-// you don't own) is reported and the dialog stays open.
+// Configure a single `.mdp` for the PRESENTATION tool: which modules are enabled for
+// the decks beneath it, the author profile, fonts, glossaries (the narrator's
+// readings), the official assets. The folder's AI settings (slide skills, personas,
+// AI instructions, writing style, the copied AI prompt) are in the AI Folder panel
+// (2026-12-17). Choices are written to `<configDir>/content.json` and cascade
+// (nearest `.mdp` wins) — only this dialog's own fields: the file is read again and
+// the AI's fields kept (patchContentFile). Read-only-aware: a save that fails (e.g. a
+// NAS share you don't own) is reported and the dialog stays open.
 export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree, onClose, onOpenFile }) => {
   const [content, setContent] = useState<MdpContent>({});
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [promptBusy, setPromptBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
 
   // Folder that OWNS this `.mdp` ('' = workspace root) and its full cascade chain.
@@ -60,67 +57,6 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
     () => (configDir ? resolveMdpConfigDirs(fileTree, `${ownerDir ? ownerDir + '/' : ''}_probe`) : []),
     [configDir, fileTree, ownerDir],
   );
-
-  // Build the AI authoring prompt for THIS folder's scope: built-in assets plus the
-  // chain's custom modules/effects (nearest wins), minus modules disabled here.
-  const copyScopedPrompt = async () => {
-    if (!configDir || promptBusy) return;
-    setPromptBusy(true);
-    try {
-      const [allMods, allFx, themes, fonts, reqFiles, skills, glossaries, audience] = await Promise.all([
-        apiClient.getModules(), apiClient.getEffects(), apiClient.getThemes(chain),
-        apiClient.getFonts(chain).catch(() => []),
-        apiClient.getFontRequirements(chain).catch(() => []),
-        apiClient.getSkills(chain).catch(() => []),
-        apiClient.getGlossaries(chain).catch(() => []),
-        apiClient.getAudience(chain).catch(() => []),
-      ]);
-      const fontRequirements = requirementStatuses(mergeRequirements(reqFiles).fonts, fonts, (f) => isFontInstalledLocally(f));
-      const modByName = new Map<string, ModuleConfig>();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await Promise.all(allMods.filter((m: any) => !m.isCustom).map(async (m: any) => {
-        try { const d = parseMdmodXml(await apiClient.getModuleContent(m.path)); if (d) modByName.set(d.config.name, d.config); } catch { /* skip */ }
-      }));
-      for (const p of collectScopedAssetPaths(fileTree, chain, 'modules', '.mdpmod.xml')) {
-        try { const d = parseMdmodXml(await apiClient.readFileText(p)); if (d) modByName.set(d.config.name, d.config); } catch { /* skip */ }
-      }
-      const contents: MdpContent[] = [];
-      for (const cdir of chain) {
-        try { contents.push(parseContent(await apiClient.readFileText(contentPath(cdir)))); } catch { contents.push({}); }
-      }
-      const disabled = new Set(effectiveDisabledModules(contents));
-      const fxByName = new Map<string, EffectConfig>();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await Promise.all(allFx.filter((f: any) => !f.isCustom).map(async (f: any) => {
-        try { const d = parseMdpfxXml(await apiClient.getEffectContent(f.path)); if (d) fxByName.set(d.config.name, d.config); } catch { /* skip */ }
-      }));
-      for (const p of collectScopedAssetPaths(fileTree, chain, 'effects', '.mdpfx.xml')) {
-        try { const d = parseMdpfxXml(await apiClient.readFileText(p)); if (d) fxByName.set(d.config.name, d.config); } catch { /* skip */ }
-      }
-      const taxonomy = await loadTaxonomy(chain).catch(() => undefined);
-      const prompt = buildSlideSpecPrompt(
-        [...modByName.values()].filter((c) => !disabled.has(c.name)),
-        // Ancestors' saved notes/style + THIS dialog's live (possibly unsaved) values.
-        {
-          effects: [...fxByName.values()], themes, taxonomy,
-          fonts, fontDefaults: effectiveFonts([...contents.slice(0, -1), content]), fontRequirements,
-          // A copied prompt has no get_skill tool — the skills go in full (and the
-          // glossaries' terms, as many as fit).
-          skills, skillsInline: true,
-          glossaries, glossariesInline: true,
-          audience, audienceInline: true,
-          aiNotes: effectiveAiNotes([...contents.slice(0, -1), content]),
-          styleProfile: effectiveStyleProfile([...contents.slice(0, -1), content]).text,
-        },
-      );
-      await navigator.clipboard.writeText(prompt);
-      notify('Copied the AI prompt for this folder.');
-    } catch (e) {
-      reportError('Could not build the AI prompt.', { detail: e });
-    } finally {
-      setPromptBusy(false);
-    }
-  };
 
   // Download the official assets INTO this `.mdp` (internet required). The sync
   // events refresh the editor's tree/modules/themes automatically.
@@ -176,21 +112,14 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
     try {
       const mods = content.modules || {};
       const author = Object.fromEntries(Object.entries(content.author || {}).filter(([, v]) => String(v || '').trim()));
-      const aiNotes = (content.aiNotes || '').trim();
-      const styleText = (content.styleProfile?.text || '').trim();
       // Keep '' (= "theme's own font") — only absent keys mean "inherit".
       const fonts = Object.fromEntries(Object.entries(content.fonts || {}).filter(([, v]) => typeof v === 'string'));
-      const payload: MdpContent = {
-        version: 1,
-        modules: Object.fromEntries(Object.entries(mods).filter(([, v]) => v === false)),
-        ...(Object.keys(author).length ? { author } : {}),
-        ...(Object.keys(fonts).length ? { fonts } : {}),
-        ...(aiNotes ? { aiNotes } : {}),
-        // Preserve existing freshness metadata; a hand-edit just updates the text.
-        ...(styleText ? { styleProfile: { ...content.styleProfile, text: styleText } } : {}),
-      };
-      await apiClient.saveFile(contentPath(configDir), JSON.stringify(payload, null, 2));
-      window.dispatchEvent(new CustomEvent('mdp-content-changed'));
+      // Only this dialog's fields; the rest of the file (the AI's) stays as it is on disk.
+      await patchContentFile(configDir, (c) => {
+        c.modules = Object.fromEntries(Object.entries(mods).filter(([, v]) => v === false));
+        if (Object.keys(author).length) c.author = author; else delete c.author;
+        if (Object.keys(fonts).length) c.fonts = fonts; else delete c.fonts;
+      });
       notify('Saved .mdp configuration.');
       onClose();
     } catch (e) {
@@ -245,14 +174,6 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
         )}
 
         {configDir && !loading && (
-          <SkillsSection
-            configDir={configDir}
-            chain={chain.length ? chain : [configDir]}
-            onOpenFile={onOpenFile}
-          />
-        )}
-
-        {configDir && !loading && (
           <GlossarySection
             configDir={configDir}
             chain={chain.length ? chain : [configDir]}
@@ -260,53 +181,16 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
           />
         )}
 
-        {configDir && !loading && (
-          <AudienceSection
-            configDir={configDir}
-            chain={chain.length ? chain : [configDir]}
-            onOpenFile={onOpenFile}
-          />
-        )}
-
-        <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>AI instructions (this folder)</Typography>
-        <Typography sx={{ fontSize: '0.72rem', color: 'var(--app-text-disabled)', mb: 1 }}>
-          House style for AIs authoring decks under this folder — appended to the slide spec (the “Copy AI prompt” button below and the MCP integration both include it). Accumulates with the parent <code>.mdp</code>'s instructions. E.g. “Use the lab template, keep to 12 slides, cite sources on each data slide.” Longer guides belong in a slide skill (above).
-        </Typography>
-        <TextField
-          multiline minRows={3} maxRows={10} fullWidth size="small"
-          placeholder="e.g. Formal Japanese (です・ます). One idea per slide. Prefer @callout for takeaways."
-          value={content.aiNotes || ''}
-          onChange={(e) => setContent((prev) => ({ ...prev, aiNotes: e.target.value }))}
-          sx={authorFieldSx}
-        />
-
-        <Typography sx={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--app-text-strong)', mt: 2, mb: 0.5 }}>
-          Writing-style profile (this folder)
-        </Typography>
-        <Typography sx={{ fontSize: '0.72rem', color: 'var(--app-text-disabled)', mb: 1 }}>
-          A cached description of how you write, injected into the AI prompt so authoring matches your voice
-          without re-reading decks. Fill it yourself, or ask an AI (via MCP) to “learn my style” — it distills
-          one from your decks with <code>get_style_samples</code> and saves it here.
-          {content.styleProfile?.analyzedAt && (
-            <span> Last analyzed {content.styleProfile.analyzedAt}
-              {content.styleProfile.basedOn?.length ? ` from ${content.styleProfile.basedOn.length} deck(s)` : ''}.</span>
-          )}
-        </Typography>
-        <TextField
-          multiline minRows={3} maxRows={12} fullWidth size="small"
-          placeholder="e.g. Concise, evidence-first; ≤5 bullets; one takeaway per slide in a @callout; figures over prose; です・ます調."
-          value={content.styleProfile?.text || ''}
-          onChange={(e) => setContent((prev) => ({ ...prev, styleProfile: { ...(prev.styleProfile || {}), text: e.target.value } }))}
-          sx={authorFieldSx}
-        />
+        <Box sx={{ mt: 2, p: 1.25, border: '1px dashed var(--app-border-strong)', borderRadius: 1.5, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          <AutoAwesomeOutlinedIcon fontSize="small" sx={{ color: 'var(--app-text-muted)' }} />
+          <Typography sx={{ fontSize: '0.75rem', color: 'var(--app-text-disabled)', flex: 1 }}>
+            Working with an AI? This folder&apos;s slide skills and paradigms, AI instructions, writing style and the copied AI prompt are in the <b>AI Folder</b> panel, its personas in the <b>Personas</b> panel (the preview toolbar&apos;s ✦ button, or View → Panels).
+          </Typography>
+          <Button size="small" onClick={() => { onClose(); showAiPanel('aiFolder', { configDir }); }} sx={{ textTransform: 'none', flexShrink: 0 }}>Open</Button>
+        </Box>
       </DialogContent>
       <DialogContent sx={{ pt: 0 }}>
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
-          <Button size="small" variant="outlined" startIcon={promptBusy ? <CircularProgress size={14} sx={{ color: 'var(--app-accent)' }} /> : <ContentCopyIcon fontSize="small" />}
-            onClick={copyScopedPrompt} disabled={promptBusy}
-            sx={{ textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
-            Copy AI prompt (this folder)
-          </Button>
           <Button size="small" variant="outlined" startIcon={syncBusy ? <CircularProgress size={14} sx={{ color: 'var(--app-accent)' }} /> : <CloudDownloadIcon fontSize="small" />}
             onClick={syncHere} disabled={syncBusy}
             sx={{ textTransform: 'none', color: 'var(--app-text-secondary)', borderColor: 'var(--app-border-strong)' }}>
@@ -314,7 +198,6 @@ export const ConfigureMdpDialog: React.FC<Props> = ({ open, configDir, fileTree,
           </Button>
         </Stack>
         <Typography sx={{ fontSize: '0.72rem', color: 'var(--app-text-disabled)', mt: 1 }}>
-          The prompt covers exactly what decks under this folder can use (its cascade: {chain.join(' → ') || '—'}).
           The download writes modules/themes/fonts/templates/snippets into this <code>.mdp</code> (internet required).
         </Typography>
       </DialogContent>

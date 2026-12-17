@@ -80,7 +80,7 @@ export function slideFacts(blocks: string[]): SlideFact[] {
   let page = 0;
   return blocks.slice(1).map((raw, i) => {
     const hidden = /<!--\s+@hide\s+-->/.test(raw);
-    const cover = /<!--\s*@cover\b/.test(raw);
+    const cover = /<!--\s*@cover\s*-->/i.test(raw);
     if (!hidden && !cover) page++;
     return { slide: i + 1, id: (ID_RE.exec(raw) || [])[1] || '', heading: headingOf(raw), hidden, cover, page: hidden || cover ? null : page, text: raw };
   });
@@ -315,7 +315,8 @@ export function deckChanges(beforeBlocks: string[], afterBlocks: string[]): Slid
 
 // ---- the flow ----------------------------------------------------------------------------
 
-export interface FlowStep { n: number; title: string; line: number; fields: Record<string, string>; ids: string[]; body: string }
+/** `n` = its place in the file; `num` = the number the author wrote (`3`, `2b`), '' when none. */
+export interface FlowStep { n: number; num: string; title: string; line: number; fields: Record<string, string>; ids: string[]; body: string }
 export interface Flow { title: string; steps: FlowStep[] }
 
 const FIELD_RE = /^\s*[-*]\s*([^:：\n]{1,24})[:：]\s*(.*)$/;
@@ -333,7 +334,14 @@ export function parseFlow(text: string): Flow {
   let cur: (typeof steps)[number] | null = null;
   lines.forEach((l, i) => {
     const h = head.exec(l);
-    if (h) { cur = { n: steps.length + 1, title: h[1].trim().replace(/^\d+\s*[.．)）]\s*/, ''), line: i + 1, fields: {}, ids: [], body: [] }; steps.push(cur); return; }
+    // "### 2b. Claim {id}" → "Claim" (≡ app/review.cjs parseFlow)
+    if (h) {
+      const t0 = h[1].trim().replace(/\s*\{[\p{L}\p{N}_.-]+\}$/u, '');
+      const nm = /^(\d+[a-z]?)\s*[.．)）]\s*/.exec(t0);
+      cur = { n: steps.length + 1, num: nm ? nm[1] : '', title: nm ? t0.slice(nm[0].length) : t0, line: i + 1, fields: {}, ids: [], body: [] };
+      steps.push(cur);
+      return;
+    }
     if (higher.test(l)) { cur = null; return; }
     if (!cur) return;
     const c = cur as (typeof steps)[number];
@@ -419,7 +427,7 @@ export function readinessChecks({ personas = [], skills = [], flow = null, facts
       : { item: 'audience', ok: false, fix: 'loop + you', note: 'No persona for this folder: the loop drafts one from the course\'s skill and decks, and the person confirms it (write_audience).' },
     skills.length
       ? { item: 'skills', ok: true, note: skills.join(', ') }
-      : { item: 'skills', ok: false, fix: 'optional', note: 'No slide skill in this folder\'s chain: the reviewer judges by the generic spec only.' },
+      : { item: 'skills', ok: false, fix: 'optional', note: 'No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.' },
     flow == null
       ? { item: 'flow', ok: false, fix: 'loop', note: 'No flow file: the loop has the reviser write one from the deck first (write_flow).' }
       : flowProblems.length || !flow.steps

@@ -17,7 +17,7 @@ const num = (description) => ({ type: 'number', description });
 const TOOLS = [
   {
     name: 'get_slide_spec',
-    description: 'The complete MDP slide-authoring specification: file format, directives, authoring rules, plus every theme AVAILABLE FOR THE CURRENT DECK\'S FOLDER, COMPACT INDEXES of the available modules and animation effects (one line each, grouped), and the folder\'s SLIDE SKILLS — the author\'s own guides for making slides there (always-applied ones in full) — and its GLOSSARIES\' terms (how the narrator reads them; a script needs no ruby for them). Call this FIRST before writing or editing any .slide.md content. To keep it small, modules, effects and most skills appear only as indexes — read the skills that fit the task with get_skill, and call get_module_spec / get_effect_spec for the full parameters/examples of what you pick (or suggest_modules / suggest_effects to pick by content/mood).',
+    description: 'The complete MDP slide-authoring specification: file format, directives, authoring rules, plus every theme AVAILABLE FOR THE CURRENT DECK\'S FOLDER, COMPACT INDEXES of the available modules and animation effects (one line each, grouped), and the folder\'s SLIDE SKILLS — the author\'s own guides for making slides there (always-applied ones in full) — its SLIDE PARADIGMS (always-applied ones in full, the others as an index), its PERSONAS (the deck\'s default audience and presenter), and its GLOSSARIES\' terms (how the narrator reads them; a script needs no ruby for them). Call this FIRST before writing or editing any .slide.md content. To keep it small, modules, effects and most skills appear only as indexes — read the skills that fit the task with get_skill, and call get_module_spec / get_effect_spec for the full parameters/examples of what you pick (or suggest_modules / suggest_effects to pick by content/mood).',
     inputSchema: S({}),
   },
   {
@@ -474,14 +474,198 @@ const TOOLS = [
     inputSchema: S({ path: str('Deck path (the flow goes beside it)'), content: str('The whole flow file (Markdown)'), edits: { type: 'array', description: 'Exact-text replacements instead of `content`, applied atomically in order', items: { type: 'object', properties: { old_str: str('Exact existing text'), new_str: str('Replacement text'), all: { type: 'boolean', description: 'Replace every occurrence' } }, required: ['old_str', 'new_str'] } } }, ['path']),
   },
   {
+    name: 'get_story',
+    description: 'The deck\'s STORY GRAPH — its flow file (`<deck>.flow.md`) read as a graph: NODES (`###` steps: a claim, a question, an example, a definition, a conclusion, an aside… with the slides each covers, by @id, and their fields — 学生の問い, 仕掛け, 腹落ち, つなぎ, 時間), the MAIN line of the argument (solid arrows, `- 次:`; a file without any reads in written order), RELATIONS (dashed arrows with a label, `- 関連: id（前提）`), the slides no node names, and the ANALYSIS (one main line from start to end? branches, merges, loops; slides in no node; the main line going back in the deck; nodes over 4 slides; three nodes in a row with no question or example; questions never answered; foreshadowings never reached). The person sees the same graph and findings in the Story panel. No flow yet → how to start one with patch_story.',
+    inputSchema: S({ path: str('Deck path (default: the active deck)') }),
+  },
+  {
+    name: 'patch_story',
+    description: 'Edit the story graph by OPERATIONS (applied in order, all or nothing; the flow file is made from the template when there is none; the previous version backed up to .mdp/mcp-backups): addNode {title, kind? (question|claim|explanation|example|definition|conclusion|aside), slides?:[slide @ids], fields?:{学生の問い: …}, after?: node id (spliced into the main line after it), next?, related?:[{to,label}], from?:[{id, type?, label?}] (arrows into it — a main one makes it a branch), id?}; removeNode {id, bridge? (default true: its predecessors go on to its successors)}; setNode {id, title?, kind?, slides?, fields? ("" removes one)}; addEdge / removeEdge {from, to, type: main|related, label?}; setEdge {from, to, type, label?, newType?}; moveNode {id, after: id|null (first), relink? (default: on an explicit main line it moves there too)}; setTitle {title}. Only the lines an operation changes are written — the story sheet, the ledger and every other line stay as they are; a step\'s number is its name (never renumbered; one put in later gets 11b after 11). Titles and fields: one line, Markdown, formulas in TeX \\(…\\). Returns the nodes, the arrows, `created` ids and the analysis\'s errors and warnings.',
+    inputSchema: S({ path: str('Deck path (the flow goes beside it)'), ops: { type: 'array', description: 'Edit operations, e.g. [{"op":"addNode","title":"…","kind":"example","after":"s3","slides":["ex1"]}, {"op":"addEdge","from":"s6","to":"s2","type":"related","label":"回収"}]', items: { type: 'object' } }, title: str('Title of a new flow file (default: the deck\'s @title)') }, ['path', 'ops']),
+  },
+  {
+    name: 'analyze_story',
+    description: 'Only the analysis of the story graph (get_story has it too): `summary` (nodes, arrows, starts, ends, branches, merges, loops, whether it is one line, slides covered), `findings` (level error / warn / info, the nodes and slides each is about), the main line in order, and the slides no node names. Use it after patch_story or a revision of the slides, and tell the person what it says in their words.',
+    inputSchema: S({ path: str('Deck path (default: the active deck)') }),
+  },
+  {
     name: 'get_audience',
-    description: 'WHO a folder\'s decks are for — the personas the author keeps in a folder\'s `.mdp` (`audience/<name>.md`): who they are, what they already know, where they stumble, how much they can hold in mind, how they reacted before, what reaches them. The audience is that of the NEAREST .mdp that has personas (not added up over the folders above). Read it BEFORE writing a lecture or a talk and write every slide and script for them; a REVIEWER reads the deck as each persona would (primary first) and names it in add_review\'s `by` ("reviewer:<name>"). No persona → the template (ask the person, or draft one from the course\'s skill and show it to them). `name` → one persona.',
+    description: 'WHO a folder\'s decks are for — the audience personas the author keeps in a folder\'s `.mdp` (`audience-persona/<name>.md`; older ones in `audience/`): who they are, what they already know, where they stumble, how much they can hold in mind, how they reacted before, what reaches them. The audience is that of the NEAREST .mdp that has personas (not added up over the folders above). Read it BEFORE writing a lecture or a talk and write every slide and script for them; a REVIEWER reads the deck as each persona would (primary first) and names it in add_review\'s `by` ("reviewer:<name>"). No persona → the template (ask the person, or draft one from the course\'s skill and show it to them). `name` → one persona.',
     inputSchema: S({ deck: str('Deck whose folder\'s audience to read (default: the active deck)'), name: str('One persona') }),
   },
   {
     name: 'write_audience',
-    description: 'Write (create or replace) a persona: `.mdp/audience/<name>.md`, Markdown with a frontmatter `description` (who, in one line) and optional `primary: true`, then the sections of get_audience\'s template — who, what they already know, where they stumble, how much they can hold, interests, past reactions (add to them after each class), what reaches them. Default place: where the folder\'s audience already lives, else the deck\'s nearest .mdp; `dir` = the folder whose .mdp gets it ("" = workspace root). NOTE: personas in a folder\'s .mdp make that folder\'s audience its own — the ones above stop applying beneath it. Written at once, without asking the person; a replaced file is backed up to .mdp/mcp-backups.',
+    description: 'Write (create or replace) an audience persona: `.mdp/audience-persona/<name>.md` (write_persona does the same with fields, and presenter personas too), Markdown with a frontmatter `description` (who, in one line) and optional `primary: true`, then the sections of get_audience\'s template — who, what they already know, where they stumble, how much they can hold, interests, past reactions (add to them after each class), what reaches them. Default place: where the folder\'s audience already lives, else the deck\'s nearest .mdp; `dir` = the folder whose .mdp gets it ("" = workspace root). NOTE: personas in a folder\'s .mdp make that folder\'s audience its own — the ones above stop applying beneath it. Written at once, without asking the person; a replaced file is backed up to .mdp/mcp-backups.',
     inputSchema: S({ name: str('Persona name (the file name): letters, digits, - _ .'), content: str('The whole file (Markdown with frontmatter)'), deck: str('Deck whose folder it is for (default: the active deck)'), dir: str('The folder whose .mdp gets it ("" = workspace root)') }, ['name', 'content']),
+  },
+  {
+    name: 'list_personas',
+    description: 'The PERSONAS of a deck\'s folder: AUDIENCE personas (who the decks are for — "香川太郎: 香川大学創造工学部情報コース 2 年前期・まじめ") and PRESENTER personas (who gives them — "兒島: 大学教員・学部の授業担当．やさしめ，おもしろめ"), each a Markdown file in a `.mdp` (`audience-persona/<name>.md`, `presenter-persona/<name>.md`) with a one-line `summary`, a `color` and optional `icon`, a `target` (the satisfaction / comfort a deck aims to EXCEED for them by default, 0–100) and `primary` (in a deck\'s default). They cascade root→nearest .mdp, a nearer file of the same name replacing a parent\'s. `defaults` = what a deck without plan directives gets. Which personas each SLIDE is for: get_slide_plan.',
+    inputSchema: S({ deck: str('Deck whose folder\'s personas to list (default: the active deck)'), kind: str('"audience" or "presenter" (default: both)') }),
+  },
+  {
+    name: 'get_persona',
+    description: 'One persona in full: its frontmatter fields and its text (audience: who they are, what they know, where they stumble, what surprises them, how much they can hold, interests, past reactions, what reaches them; presenter: who, how they speak, what they know well, what they do NOT know well and must prepare, what they value, what they avoid, the time they have to prepare). Write the slides FOR an audience persona and so that the presenter persona can give them comfortably in their own voice.',
+    inputSchema: S({ name: str('Persona name (its file name)'), kind: str('"audience" (default) or "presenter"'), deck: str('Deck whose folder it is for (default: the active deck)'), file: str('Or the persona\'s own file (<folder>/.mdp/audience-persona/<name>.md) — then name / kind / deck are not needed') }),
+  },
+  {
+    name: 'write_persona',
+    description: 'Create or replace a persona. `content` = the whole file (Markdown with frontmatter: summary, color, icon, target, primary; then the sections of the template); without `content` a NEW persona gets the template with the fields given (title = the shown name, summary, color #rrggbb, target 0–100, primary) and an existing one only those fields. Default place: where it already lives, else where personas of its kind live in the deck\'s chain, else the deck\'s nearest .mdp; `dir` = the folder whose .mdp gets it ("" = workspace root). A nearer .mdp\'s persona of the same name replaces a parent\'s for the decks beneath. Written at once without asking the person; a replaced file is backed up to .mdp/mcp-backups. Draw its icon with set_persona_icon.',
+    inputSchema: S({ name: str('Persona name = file name (letters and digits in any script, then _ . -; no spaces) — e.g. 香川太郎'), kind: str('"audience" (default) or "presenter"'), content: str('The whole file (optional)'), title: str('Shown name (default: the file name)'), summary: str('One line: who this is'), color: str('#rrggbb (the default avatar\'s colour)'), target: num('0–100: what a deck should exceed for this persona by default (80 when not set)'), primary: { type: 'boolean', description: 'In a deck\'s default audience / the default presenter' }, deck: str('Deck whose folder it is for (default: the active deck)'), dir: str('The folder whose .mdp gets it ("" = workspace root)') }, ['name']),
+  },
+  {
+    name: 'patch_persona',
+    description: 'Small changes to a persona without rewriting it: exact-text `edits` [{old_str, new_str, all?}], `append` [{section, text}] (lines added at the end of a section — e.g. a reaction seen in class under これまでの反応; a missing section is created), and the fields title / summary / color / target / primary (null or "" removes one). The file\'s BOM and line ends are kept; the previous version is backed up.',
+    inputSchema: S({ name: str('Persona name'), kind: str('"audience" (default) or "presenter"'), edits: { type: 'array', items: { type: 'object' }, description: '[{old_str, new_str, all?}]' }, append: { type: 'array', items: { type: 'object' }, description: '[{section: heading, text}]' }, title: str('Shown name'), summary: str('One line'), color: str('#rrggbb'), target: num('0–100'), primary: { type: 'boolean', description: 'In the default' }, deck: str('Deck whose folder it is for (default: the active deck)'), file: str('Or the persona\'s own file — then name / kind / deck are not needed') }),
+  },
+  {
+    name: 'delete_persona',
+    description: 'Delete a persona (and its icon file). Both are backed up to .mdp/mcp-backups first; a parent .mdp\'s persona of the same name applies again.',
+    inputSchema: S({ name: str('Persona name'), kind: str('"audience" (default) or "presenter"'), deck: str('Deck whose folder it is for (default: the active deck)') }, ['name']),
+  },
+  {
+    name: 'set_persona_icon',
+    description: 'Give a persona its icon (shown round, small — a face or a bust on a plain background reads best): `svg` = an SVG you DRAW (a plain drawing: no script, no event handler, no external reference — refused otherwise; viewBox square), `base64` = an image (PNG, JPEG, GIF, WebP), `from` = an image already in the workspace; or only `color` (#rrggbb) for the default silhouette; `clear` = back to the silhouette. The file is written beside the persona as `<name>.icon.<ext>` and named in its `icon:` field.',
+    inputSchema: S({ name: str('Persona name'), kind: str('"audience" (default) or "presenter"'), svg: str('An SVG document'), base64: str('An image as base64 (a data: URL is fine)'), from: str('A workspace image path'), color: str('#rrggbb'), clear: { type: 'boolean', description: 'Remove the icon' }, deck: str('Deck whose folder it is for (default: the active deck)'), file: str('Or the persona\'s own file — then name / kind / deck are not needed') }),
+  },
+  {
+    name: 'migrate_audience',
+    description: 'Copy the personas of the old `.mdp/audience/` folders of a deck\'s chain (or of `dir`\'s .mdp) into `.mdp/audience-persona/`, adding a `summary` (from the old `description`) and a `color`. The old files are KEPT (an older MDP still reads them); the new copies win in this MDP. A persona already in audience-persona/ is skipped.',
+    inputSchema: S({ deck: str('Deck whose chain to migrate (default: the active deck)'), dir: str('Only this folder\'s .mdp ("" = workspace root)') }),
+  },
+  {
+    name: 'get_slide_plan',
+    description: 'Which personas and paradigms each SLIDE of a deck is for — written in the deck as directives: `<!-- @audience 香川太郎: 80, 山田花子: 30 -->` (the audience personas and the satisfaction 0–100 each slide should EXCEED for them; `none` = no audience check there), `<!-- @presenter-persona 兒島: 80 -->` (who presents it and the comfort to exceed), `<!-- @paradigm a, b -->` (the slide paradigms it follows). On the meta page = the deck\'s default; on a slide = that slide\'s own, replacing the default. Returns the deck\'s default, each slide\'s plan in effect (and where it comes from: slide / deck / default / none), the folder\'s personas and paradigms, and problems (unknown names, numbers out of range).',
+    inputSchema: S({ path: str('Deck path (default: the active deck)') }),
+  },
+  {
+    name: 'set_slide_plan',
+    description: 'Change the plan directives of a deck: `slide` 0 = the deck\'s default (the meta page), 1… = a slide (as the other tools number them). `audience` = {name: value, …} or [{name, value?}] or "a: 80, b" (a value left out = the persona\'s target), "none" (no audience check here), or null (remove the slide\'s own — it inherits the default); `presenter` = {name, value?} / "name: 80" / "none" / null; `paradigms` = [names] / "none" / null. Several pages at once: `edits` [{slide, audience?, presenter?, paradigms?}]. A directive already there is replaced in place; a new one goes at the end of the page. An open deck is changed in the editor (unsaved — save_deck writes it).',
+    inputSchema: S({ path: str('Deck path'), slide: num('0 = the deck\'s default (meta page); 1… = a slide'), audience: { description: 'The audience: {name: value} | [{name, value?}] | "a: 80, b" | "none" | null' }, presenter: { description: 'The presenter: {name, value?} | "name: 80" | "none" | null' }, paradigms: { description: 'Paradigms: [names] | "none" | null' }, edits: { type: 'array', items: { type: 'object' }, description: '[{slide, audience?, presenter?, paradigms?}] — several pages in one write' } }, ['path']),
+  },
+  {
+    name: 'list_paradigms',
+    description: 'The SLIDE PARADIGMS of a deck\'s folder — the author\'s ways of making a KIND of slide or deck (a derivation, an exercise, a case, a lecture, a conference talk, the house style …), each `.mdp/paradigm/<name>/PARADIGM.md` (+ reference files), in the format of a slide skill. `always: true` ones apply to every slide (their text is in the slide spec); the others where a deck names them with `<!-- @paradigm … -->` (meta page = the whole deck; a slide = that slide; several allowed). They cascade root→nearest .mdp by name. A slide skill of the same name is hidden (it was moved into the paradigm).',
+    inputSchema: S({ deck: str('Deck whose folder\'s paradigms to list (default: the active deck)') }),
+  },
+  {
+    name: 'get_paradigm',
+    description: 'Read a slide paradigm in full (its guide, checklist and reference files), or with `file` one reference file. Read every paradigm that applies to the slides you write (get_slide_plan says which) BEFORE writing them; where it disagrees with the generic spec, it wins.',
+    inputSchema: S({ name: str('Paradigm name'), file: str('A reference file inside it'), deck: str('Deck whose folder it is for (default: the active deck)') }, ['name']),
+  },
+  {
+    name: 'write_paradigm',
+    description: 'Create or replace a slide paradigm (PARADIGM.md: `description` = which slides it is for and when to read it; `content` = the guide, ending with a "## Checklist" of yes/no items; `always: true` = every slide of the decks beneath), or with `file` one of its reference files. Where: `dir` = the folder whose .mdp gets it ("" = workspace root); default = where it already lives, else the deck\'s nearest .mdp. Written at once; a replaced file is backed up.',
+    inputSchema: S({ name: str('Paradigm name (letters, digits, - _ .)'), content: str('The guide (or a whole PARADIGM.md with frontmatter)'), description: str('One line: which slides it is for, when to read it'), always: { type: 'boolean', description: 'Applies to every slide' }, file: str('A reference file inside it instead of PARADIGM.md'), deck: str('Deck whose folder it is for'), dir: str('The folder whose .mdp gets it ("" = workspace root)') }, ['name', 'content']),
+  },
+  {
+    name: 'patch_paradigm',
+    description: 'Small changes to a paradigm: exact `edits` [{old_str, new_str, all?}], `append` [{section, text}] (a rule added under a heading; a missing section is created before the Checklist), `description`, `always`; `file` = a reference file instead of PARADIGM.md. The file\'s BOM / line ends are kept; the previous version is backed up.',
+    inputSchema: S({ name: str('Paradigm name'), edits: { type: 'array', items: { type: 'object' }, description: '[{old_str, new_str, all?}]' }, append: { type: 'array', items: { type: 'object' }, description: '[{section, text}]' }, description: str('New one-line description'), always: { type: 'boolean', description: 'Applies to every slide' }, file: str('A reference file'), deck: str('Deck whose folder it is for'), dir: str('The folder whose .mdp holds it') }, ['name']),
+  },
+  {
+    name: 'delete_paradigm',
+    description: 'Delete a slide paradigm (its folder) or, with `file`, one reference file — backed up to .mdp/mcp-backups first.',
+    inputSchema: S({ name: str('Paradigm name'), file: str('Only this reference file'), deck: str('Deck whose folder it is for'), dir: str('The folder whose .mdp holds it') }, ['name']),
+  },
+  {
+    name: 'start_persona_check',
+    description: 'Start a PERSONA CHECK of a deck: `kind: "audience"` predicts how each AUDIENCE persona the deck\'s plan names (get_slide_plan) takes each slide — satisfaction 0–100 against the target the plan sets, which a slide should EXCEED (a low target = the slide is not for them) —, `kind: "presenter"` how its PRESENTER persona would give each slide (comfort and mastery 0–100) and what they must prepare. Creates the run (kept beside the deck, the person sees it arrive in MDP\'s Checks panel) and returns its id, each persona with its file and its slides (with their targets), the reading procedure and the scale. Then each persona reads the deck on its own — a subagent per persona (mdp-audience-persona / mdp-presenter-coach) when you have them — and records with record_persona_check. Hidden slides and `@audience none` are never read. `onlyChanged`: slides whose text has not changed since the last check of this kind keep its results; only the others are read.',
+    inputSchema: S({
+      path: str('Deck path (default: the active deck)'),
+      kind: { type: 'string', enum: ['audience', 'presenter'], description: 'audience (default) or presenter' },
+      personas: { type: 'array', items: { type: 'string' }, description: 'Only these personas (default: every persona the plan names)' },
+      slides: { description: 'Only these slides: "3-7, 10" or [3, 4] (default: all)' },
+      onlyChanged: { type: 'boolean', description: 'Read only the slides changed since the last check of this kind' },
+      job: str('The AI job this check belongs to (its id), when it is one'),
+    }),
+  },
+  {
+    name: 'record_persona_check',
+    description: 'Record ONE persona\'s results in a persona check (start_persona_check): `slides` = [{slide, …}] with the slide numbers as the tools number the deck now. Audience: {slide, predicted 0–100, line (what the persona says, in their voice — ONE short sentence, about 40 full-width characters), opinion (in full, Markdown; formulas as \\(…\\)), tags [words], suggestion, remarks}. Presenter: {slide, comfort 0–100, mastery 0–100, line, toLearn [{topic, explain, source}], questions [{q, a}], scriptFit [{line, why, rewrite}], remarks}. `remarks` (optional, at most 3 a slide) = what the persona says AT a place of the slide, pinned there on the person\'s preview: [{kind, target, quote, line, detail}] — kind for the audience question | stuck | comment | praise, for the presenter question (one the audience may ask that they cannot answer yet) | hard | unsure | comment; target = where, as get_focus_targets names it (a #name first, else 「the words as shown」, item:…, cell:…, math:N, fig:…); quote = the words there; line = one short sentence in their voice; detail = more (Markdown; formulas as \\(…\\)). A slide recorded again replaces the earlier record. Record every few slides; end with `overall` (audience {predicted, line, retelling}; presenter {comfort, mastery, line, prepMinutes, summary}) and `done: true`. Returns what is still missing.',
+    inputSchema: S({
+      path: str('Deck path'),
+      run: str('The check\'s run id'),
+      persona: str('The persona\'s name'),
+      slides: { type: 'array', items: { type: 'object' }, description: 'One entry per slide (see the description)' },
+      overall: { type: 'object', description: 'The persona\'s overall result (see the description)' },
+      done: { type: 'boolean', description: 'This persona has finished' },
+    }, ['path', 'run', 'persona']),
+  },
+  {
+    name: 'get_persona_checks',
+    description: 'A deck\'s persona checks: without `run`, the runs (newest first) and the newest of each kind in numbers — met share (predicted ≥ target), weighted by the targets, mean shortfall, the slides that fall short and for whom, each persona\'s overall line, and whether the deck changed since (stale); with `run`, every record of that run; with `run` + `persona`, that persona\'s part (its slides, the procedure, what it recorded) — what a subagent reads first.',
+    inputSchema: S({
+      path: str('Deck path (default: the active deck)'),
+      run: str('One run (its id)'),
+      persona: str('With run: only this persona\'s part'),
+      kind: { type: 'string', enum: ['audience', 'presenter'], description: 'Without run: only this kind' },
+    }),
+  },
+  {
+    name: 'list_strategies',
+    description: 'GENERATION STRATEGIES a deck\'s folder sees: how an AI makes or improves a deck, as steps (build the story graph, make the slides, an audience / presenter check, a review round, ask the person …) and branches on numbers MDP computes ("audience above target, weighted, ≥ 80 % — else back to the story, at most 3 times"). Files `.mdp/strategy/<name>.json` (a nearer folder\'s replaces a parent\'s and a built-in of the same name); built-ins: 標準 (the author\'s), チェックだけ. Each with its title, description, steps, problems and by ("ai" = an AI\'s proposal not yet saved by the person).',
+    inputSchema: S({ path: str('A deck in the folder (default: the active deck)') }),
+  },
+  {
+    name: 'get_strategy',
+    description: 'One strategy: its steps (the definition MDP reads), the arrows, its problems, and the VOCABULARY to write one (step types, the metrics a branch can test, comparisons). Read it before you propose or change a strategy.',
+    inputSchema: S({ name: str('Strategy name'), path: str('A deck in the folder (default: the active deck)'), file: str('Or the strategy file itself') }),
+  },
+  {
+    name: 'write_strategy',
+    description: 'Write (create or replace) a strategy — your PROPOSAL of how to make or improve decks: {title, description, steps: [{id, type, next?, note?, …}]} (get_strategy has the vocabulary). Branches: {id, type: "branch", if: {metric, op, value}, then, else, maxLoops?, onLimit?} — every loop must go through a branch with maxLoops. story / generate steps take use: [audienceCheck, presenterCheck, review, ask] (the results they reflect); checks take personas / onlyChanged; ask takes question. Written where that strategy already lives in the folder\'s chain, else the deck\'s nearest .mdp (`dir` = another folder); by "ai" (MDP marks it as your proposal until the person saves it); the previous file backed up. Returns its problems: a strategy with errors is kept but cannot run.',
+    inputSchema: S({ name: str('File name (letters and digits in any script, _ . -)'), strategy: { type: 'object', description: 'The definition' }, content: str('Or its JSON text'), path: str('A deck in the folder'), dir: str('The folder whose .mdp gets it'), by: str('Who wrote it (default "ai")') }, ['name']),
+  },
+  {
+    name: 'delete_strategy',
+    description: 'Delete a strategy file (backed up to .mdp/mcp-backups). A built-in cannot be deleted; deleting a folder\'s copy brings back what it replaced.',
+    inputSchema: S({ name: str('Strategy name'), path: str('A deck in the folder'), dir: str('The folder whose .mdp holds it') }, ['name']),
+  },
+  {
+    name: 'start_strategy',
+    description: 'RUN a strategy on a deck: MDP keeps the run\'s state and gives you ONE step at a time — `instructions` (the procedure: which tools, what to record) and, for a story / generate step, `feedback` inside them (the checks\' results to reflect). Do the step, then finish_strategy_step. MDP decides every branch itself from numbers it computes (the persona checks, the story\'s analysis, the review) and counts the loops. One run at a time per deck (replace: true stops the one in progress). The person usually starts it in MDP as an AI job (then pass its `job` id).',
+    inputSchema: S({ path: str('Deck path (default: the active deck)'), strategy: str('Its name (list_strategies)'), brief: str('What the person wants made or improved (for a new deck: the topic, audience, length)'), job: str('The AI job this run belongs to'), replace: { type: 'boolean', description: 'Stop a run in progress and start anew' }, lang: str('ja | en') }, ['strategy']),
+  },
+  {
+    name: 'finish_strategy_step',
+    description: 'Finish the step a strategy run is at and get the NEXT one (its instructions; the branches MDP decided on the way, with the numbers; or that the run is done — then report to the person). A story / generate / review / deck-check step needs `summary` (what you did, 1–4 lines — the person reads it); a check step the persona check\'s run id as `check` (MDP reads its numbers; every persona must be done, or force: true); an ask step the person\'s `answer`.',
+    inputSchema: S({ path: str('Deck path'), run: str('The run id'), step: str('The step you finished (a guard: refused when the run is elsewhere)'), summary: str('What you did'), check: str('A check step: the persona check\'s run id'), answer: str('An ask step: the person\'s answer'), force: { type: 'boolean', description: 'Go on with a check that is not finished' } }, ['path', 'run']),
+  },
+  {
+    name: 'get_strategy_run',
+    description: 'A deck\'s strategy runs (newest first) and one run in full — the step it is at with its instructions again (to CONTINUE a run after a break), the history (each step\'s summary, each check\'s numbers, each branch decided), the trend of the numbers by round, and the strategy\'s steps. `orphaned` = its AI job ended while the run was still going.',
+    inputSchema: S({ path: str('Deck path (default: the active deck)'), run: str('One run (default: the one in progress, else the newest)') }),
+  },
+  {
+    name: 'stop_strategy',
+    description: 'Stop a strategy run (the person can stop one in MDP\'s Strategy panel too). The work done so far stays.',
+    inputSchema: S({ path: str('Deck path'), run: str('The run id'), reason: str('Why') }, ['path', 'run']),
+  },
+  {
+    name: 'get_ai_jobs',
+    description: 'AI JOBS: the work the person queued in MDP for an AI (a persona check, a story to build, an icon to draw …) and the jobs already run. CALL IT when the person says "do MDP\'s pending jobs" / "MDP の保留中の作業を実行して": each queued job is done by start_ai_job {id} (its procedure comes back) → the work → finish_ai_job. `id` = one job with its whole log.',
+    inputSchema: S({ status: str('queued | running | done | failed | cancelled (default: all)'), deck: str('Only the jobs of this deck'), id: str('One job, with its log'), limit: { type: 'number', description: 'At most this many (default 30)' } }),
+  },
+  {
+    name: 'start_ai_job',
+    description: 'Start an AI job and get its PROCEDURE (`instructions` — follow them; what is good comes from the folder\'s skills and paradigms they point to). `id` = a queued job from get_ai_jobs (the person asked for it in MDP); or `kind` + `path` = record work you start on your own, so the person sees it in MDP\'s Jobs panel (kinds: storyBuild, storyReorganize, storySuggest, personaIcon, audienceCheck, presenterCheck, strategyRun, custom — custom takes params.prompt, strategyRun params.strategy). Then update_ai_job as you go, finish_ai_job at the end.',
+    inputSchema: S({ id: str('A queued job'), kind: str('A new job\'s kind'), path: str('The deck (a kind that needs one)'), params: { type: 'object', description: 'The kind\'s parameters (personaIcon: {name, kind}; strategyRun: {strategy, brief?}; custom: {prompt})' }, title: str('A short title for the Jobs panel'), lang: str('ja | en: the language of what you write for the person (default ja)') }),
+  },
+  {
+    name: 'update_ai_job',
+    description: 'Say what you are doing in a running AI job (a short note; the person follows it in MDP\'s Jobs panel) and/or its progress {done, total, label}. `thought` = the reasoning behind a step or a finding, in Markdown with formulas in TeX — the person reads it in the job\'s transcript (keep it to what they would want to know). An error "cancelled" means the person stopped it: stop working on it.',
+    inputSchema: S({ id: str('The job'), note: str('One line for the person'), thought: str('The reasoning behind a step (Markdown, TeX), for the transcript'), progress: { type: 'object', description: '{done, total, label?}' } }, ['id']),
+  },
+  {
+    name: 'finish_ai_job',
+    description: 'End a running AI job: `summary` for the person (2–8 lines: what you did, what you found, what is left for them — in the job\'s language), or status "failed" with the reason.',
+    inputSchema: S({ id: str('The job'), summary: str('For the person'), status: str('done (default) | failed'), reason: str('Why it failed'), result: { type: 'object', description: 'Structured results a kind asks for' } }, ['id']),
+  },
+  {
+    name: 'cancel_ai_job',
+    description: 'Cancel a queued or running AI job (e.g. one you started by mistake). The person can cancel one in MDP\'s Jobs panel too.',
+    inputSchema: S({ id: str('The job') }, ['id']),
   },
   {
     name: 'review_readiness',

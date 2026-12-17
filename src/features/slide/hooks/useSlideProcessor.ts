@@ -18,7 +18,8 @@ function numberSlides(rawSlides: SlideData[], blocks: RawBlock[]) {
   const numbered = rawSlides.map((slide, index) => {
     const rawContent = blocks[index + offset]?.rawContent || "";
     const isHidden = /<!--\s+@hide\s+-->/.test(rawContent);
-    const isCover = /<!--\s+@cover\s+-->/i.test(rawContent);
+    // one test for a cover everywhere (slideParser, the review, the bridge)
+    const isCover = /<!--\s*@cover\s*-->/i.test(rawContent);
     let pageNumber = null;
     if (!isHidden && !isCover) { logicalPageCount++; pageNumber = logicalPageCount; }
 

@@ -14,6 +14,13 @@ const mdplink = require('./mdplink.cjs');
 const skillsLib = require('./skills.cjs');
 const glossaryLib = require('./glossary.cjs');
 const { createReviewTools } = require('./reviewTools.cjs');
+const { createStoryTools } = require('./storyTools.cjs');
+const { createAiTools } = require('./aiTools.cjs');
+const { createJobTools } = require('./jobTools.cjs');
+const { createStrategyTools } = require('./strategyTools.cjs');
+// advanceComment / splitBlocks (the deck's `---` blocks, fence- and comment-aware)
+// live in app/deckBlocks.cjs — the story graph's endpoints split decks the same way.
+const { advanceComment, splitBlocks } = require('./deckBlocks.cjs');
 const { createFileTools } = require('./fileTools.cjs');
 
 let ctx = null;         // { getBaseDir, getWindow, getAssetPath }
@@ -40,7 +47,9 @@ let server = null;
 let token = null;
 let port = 0;
 
-const handshakeFile = () => path.join(os.homedir(), '.mdp', 'mcp-bridge.json');
+// MDP_MCP_BRIDGE moves it (as app/mcp-server.cjs reads it): a test's own bridge never
+// takes the place of the person's running MDP.
+const handshakeFile = () => process.env.MDP_MCP_BRIDGE || path.join(os.homedir(), '.mdp', 'mcp-bridge.json');
 
 // ---- asset authoring: how to write each kind + how to find existing ones -----
 const ASSET_KINDS = {
@@ -147,20 +156,27 @@ const readerOf = (baseDir) => (rel) => vres(baseDir, rel);
 async function skillsForChain(baseDir, chain) {
   try { return await skillsLib.listSkills(chain, readerOf(baseDir), mdplink); } catch { return []; }
 }
+// The chain's SLIDE PARADIGMS (.mdp/paradigm/<name>/PARADIGM.md) — the skills moved there
+// (2026-12-17) are read as these, so they count wherever a skill counts.
+async function paradigmsForChain(baseDir, chain) {
+  try { return await skillsLib.listGuides(chain, readerOf(baseDir), mdplink, { sub: skillsLib.PARADIGM_DIR, file: skillsLib.PARADIGM_FILE }); } catch { return []; }
+}
+const guideLine = (s, kind) => ({ name: s.name, ...(kind ? { kind } : {}), description: s.description, ...(s.always ? { always: true } : {}) });
 
 // After a write: name the skills of the deck's folder the AI has not read — at most
 // every SKILL_REMIND_EVERY per folder, so it stays a nudge, not noise.
 async function skillNudge(baseDir, deckPath) {
   const chain = await mdpChainDirs(baseDir, deckPath).catch(() => null);
   if (!chain) return null;
-  const unread = (await skillsForChain(baseDir, chain)).filter((s) => !skillWasRead(baseDir, s));
+  const [skills, pars] = await Promise.all([skillsForChain(baseDir, chain), paradigmsForChain(baseDir, chain)]);
+  const unread = [...skills.map((s) => [s, '']), ...pars.map((s) => [s, 'paradigm'])].filter(([s]) => !skillWasRead(baseDir, s));
   if (!unread.length) return null;
   const key = `${wsKeyOf(baseDir)}\0${chain.join('|')}`;
   if (Date.now() - (skillReminded.get(key) || 0) < SKILL_REMIND_EVERY) return null;
   skillReminded.set(key, Date.now());
   return {
-    unread: unread.map((s) => ({ name: s.name, description: s.description })),
-    note: 'This deck\'s folder has slide skills (the author\'s guides) you have not read in this session. Read the ones that fit with get_skill(name) and revise what you wrote to follow them.',
+    unread: unread.map(([s, kind]) => ({ name: s.name, ...(kind ? { kind } : {}), description: s.description })),
+    note: 'This deck\'s folder has slide skills / slide paradigms (the author\'s guides) you have not read in this session. Read the ones that fit with get_skill(name) (a paradigm: get_paradigm(name) too) and revise what you wrote to follow them.',
   };
 }
 
@@ -187,12 +203,13 @@ const SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // workspace root), else the skill's current home in the deck's chain — edited in
 // place, which may be a PARENT folder's .mdp — else, for a new skill, the deck's
 // nearest .mdp.
-async function skillTarget(baseDir, p) {
+async function skillTarget(baseDir, p, { withShadowed = false } = {}) {
   const name = String(p.name ?? '').trim();
   if (!SKILL_NAME_RE.test(name)) throw new Error('"name" must be the skill\'s folder name: letters, digits, - and _.');
   const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => '');
   const chain = await mdpChainDirs(baseDir, deckPath);
-  const found = skillsLib.findSkill(await skillsForChain(baseDir, chain), name);
+  const list = withShadowed ? await skillsLib.listSkills(chain, readerOf(baseDir), mdplink, { withShadowed: true }).catch(() => []) : await skillsForChain(baseDir, chain);
+  const found = skillsLib.findSkill(list, name);
   let configDir;
   if (typeof p.dir === 'string') {
     const d = p.dir.trim().replace(/^[./\\]+$/, '').replace(/\/+$/, '');
@@ -206,10 +223,34 @@ async function skillTarget(baseDir, p) {
   // for lectures/.mdp's lecture-exemplar was refused — "does not exist … write its SKILL.md
   // first" — although its SKILL.md had just been written there with the same `dir`).
   if (!current && typeof p.dir === 'string' && !chain.includes(configDir)) {
-    current = skillsLib.findSkill(await skillsForChain(baseDir, [configDir]), name) || null;
+    current = skillsLib.findSkill(withShadowed ? await skillsLib.listSkills([configDir], readerOf(baseDir), mdplink, { withShadowed: true }).catch(() => []) : await skillsForChain(baseDir, [configDir]), name) || null;
   }
   const folder = current ? current.name : name;
   return { name: folder, dir: `${configDir}/skills/${folder}`, configDir, chain, current, other: found && !current ? found : null };
+}
+
+// A skill that became a SLIDE PARADIGM of the same name (2026-12-17) is written where it
+// is read: the paradigm. Its old copy stays for older MDPs and no newer one reads it — a
+// patch there would change nothing, and write_skill would make a second, unread skill.
+// `dir` given: that folder's .mdp (a nearer paradigm of the name); else where the paradigm is.
+async function paradigmOfSkill(baseDir, p) {
+  const name = String(p.name ?? '').trim();
+  if (!SKILL_NAME_RE.test(name)) return null;
+  const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => '');
+  const chain = [...await mdpChainDirs(baseDir, deckPath)];
+  if (typeof p.dir === 'string') {
+    const d = p.dir.trim().replace(/^[./\\]+$/, '').replace(/\/+$/, '');
+    const c = d ? `${requireDeckPath(d)}/.mdp` : '.mdp';
+    if (!chain.includes(c)) chain.push(c);
+  }
+  const pars = await skillsLib.listGuides(chain, readerOf(baseDir), mdplink, { sub: skillsLib.PARADIGM_DIR, file: skillsLib.PARADIGM_FILE }).catch(() => []);
+  return skillsLib.findSkill(pars, name) || null;
+}
+async function skillViaParadigm(baseDir, method, p, par) {
+  const q = { ...p, dir: typeof p.dir === 'string' ? p.dir : (par.configDir === '.mdp' ? '' : par.configDir.replace(/\/\.mdp$/, '')) };
+  if (method === 'patch_paradigm' && !(Array.isArray(p.edits) && p.edits.length) && p.old_str != null) q.edits = [{ old_str: p.old_str, new_str: p.new_str, all: p.all }];
+  const r = await aiTools.handle(method, q, baseDir);
+  return { ...r, paradigm: par.name, note: `"${par.name}" is a SLIDE PARADIGM now (moved from the skills: ${par.path}) — so it was written there, where it is read; get_paradigm / patch_paradigm work on it too.${r.note ? ` ${r.note}` : ''}` };
 }
 
 // A YAML scalar for frontmatter: plain when that is unambiguous, else quoted.
@@ -370,9 +411,11 @@ function glossaryTermsArg(list, what, keepNote) {
   return out;
 }
 
-// The open deck re-reads its glossaries (and the tree shows the file).
-const glossaryChanged = (baseDir) => {
-  rly(baseDir, 'glossaryChanged', {}, 5000).catch(() => rly(baseDir, 'refreshTree', {}, 5000).catch(() => {}));
+// The open deck re-reads its glossaries (and the tree shows the file — only its
+// folder is listed again).
+const glossaryChanged = (baseDir, path) => {
+  const paths = path ? [path] : [];
+  rly(baseDir, 'glossaryChanged', { paths }, 5000).catch(() => rly(baseDir, 'refreshTree', { paths }, 5000).catch(() => {}));
 };
 
 // check_deck: the glossaries this deck reads — rows that are not read, one term read
@@ -473,23 +516,6 @@ const requireDeckPath = (p) => {
   return p.replace(/\\/g, '/').replace(/^\/+/, '');
 };
 
-// Track an unterminated HTML comment across lines (see the frontend parser): a
-// multi-line `<!-- @note: … -->` may contain a bare `---`, which must NOT split.
-function advanceComment(line, inComment) {
-  let i = 0;
-  while (i < line.length) {
-    if (!inComment) {
-      const open = line.indexOf('<!--', i);
-      if (open === -1) break;
-      inComment = true; i = open + 4;
-    } else {
-      const close = line.indexOf('-->', i);
-      if (close === -1) return true;
-      inComment = false; i = close + 3;
-    }
-  }
-  return inComment;
-}
 
 // Exact-text edits `[{old_str, new_str, all?}]`, validated in order against the
 // running text: each old_str must match once (or all:true), else NOTHING changes.
@@ -512,24 +538,6 @@ function applyExactEdits(text, edits, what) {
   return { text: out, replaced };
 }
 
-// Fence- AND comment-aware split on `---` lines — mirrors the frontend slide parser
-// (splitMarkdownToBlocks). blocks[0] is the meta page; blocks[1..] are the slides.
-function splitBlocks(md) {
-  const lines = String(md).split(/\r?\n/);
-  const blocks = [];
-  let cur = [];
-  let inCode = false;
-  let inComment = false;
-  for (const line of lines) {
-    if (line.trim().startsWith('```')) inCode = !inCode;
-    const sep = !inCode && !inComment && /^---$/.test(line.trim());
-    if (!inCode) inComment = advanceComment(line, inComment);
-    if (sep) { blocks.push(cur.join('\n')); cur = []; }
-    else cur.push(line);
-  }
-  blocks.push(cur.join('\n'));
-  return blocks;
-}
 const joinBlocks = (blocks) => blocks.join('\n---\n');
 
 // `.mdp` cascade chain for a deck (root→nearest), same rule as the frontend
@@ -700,6 +708,7 @@ const BUILTIN_DIRECTIVES = new Set([
   'aspect', 'theme', 'css', 'transition', 'build', 'header', 'footer', 'end',
   'note', 'script', 'time', 'pageclass', 'id', 'caption', 'cover', 'hide', 'draw', 'drawing', 'addstyle',
   'image', 'description', 'answer', 'answers', 'resolution', 'endbuild', 'endanswer', 'focus', 'endfocus',
+  'audience', 'presenter-persona', 'paradigm', 'paradigms',
 ]);
 
 // Lazy up to the closing `-->` (not `[^>]`, which truncates values containing '>').
@@ -1166,7 +1175,7 @@ async function writeDeckBack(baseDir, deckPath, newText, open, enc) {
   let out = enc && enc.crlf ? newText.split('\n').join('\r\n') : newText;
   if (enc && enc.bom) out = BOM + out;
   await mdplink.vfsWrite(vres(baseDir, deckPath, 'w'), Buffer.from(out, 'utf-8'));
-  rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+  rly(baseDir, 'refreshTree', { paths: [deckPath] }, 5000).catch(() => {});
   return { appliedTo: 'file (previous version saved to .mdp/mcp-backups/)' };
 }
 
@@ -1230,7 +1239,7 @@ async function verifyDeck(baseDir, deckPath) {
   // a toggle left on "hide" turned every cue inside an answer into a "not visible"
   // warning (19 of them on 2026-10-28) and the measure into the handout's.
   const asDeck = 'deck';
-  const [validate, lint, measure, skills, focus, imageWarn, glossary, reviewed] = await Promise.all([
+  const [validate, lint, measure, skills, focus, imageWarn, glossary, reviewed, planned, checked] = await Promise.all([
     rly(baseDir, 'validateDeck', { path: deckPath }, 30000).catch((e) => ({ error: String((e && e.message) || e) })),
     slideStepsOf(baseDir, text).then((steps) => lintDeck(text, steps)),
     rly(baseDir, 'measureSlides', { path: deckPath, answers: asDeck }, 120000).catch((e) => ({ error: String((e && e.message) || e) })),
@@ -1239,6 +1248,8 @@ async function verifyDeck(baseDir, deckPath) {
     imageFindings(baseDir, deckPath, text).catch(() => []),
     glossaryReview(baseDir, deckPath, text).catch(() => null),
     reviewTools.summary(baseDir, deckPath, text).catch(() => null),
+    aiTools.planReview(baseDir, deckPath, text).catch(() => null),
+    aiTools.checksReview(baseDir, deckPath, text).catch(() => null),
   ]);
   // One line about the answers when the editor shows them otherwise than the deck says
   // (the checks above did not follow the editor).
@@ -1260,6 +1271,8 @@ async function verifyDeck(baseDir, deckPath) {
     ...editorState(cur, false),
     ...(glossary ? { glossary } : {}),
     ...(skills ? { skills } : {}),
+    ...(planned ? { plan: planned } : {}),
+    ...(checked ? { checks: checked } : {}),
     ...(reviewed || {}),
     note: `validate = syntax/unknown modules/params/structure (errors block rendering); lint = design advisories (use judgment); measure = overflow/empty issues only (all clear when \`issues\` is empty); ${focus ? 'focus = each focus cue\'s targets on the slide as it is when the cue acts (error = nothing drawn; warn = drawn somewhere unintended or not visible then) — the cues\' text-level notes are in validate; ' : ''}${glossary ? 'glossary = the folder\'s glossaries as this deck reads them (needless rubies, unread rows, conflicting readings); ' : ''}skills = the checklists of this folder\'s slide skills — review the deck against them. ${reviewed && reviewed.review ? 'review = the findings beside the deck (get_review lists them: the person\'s own comments first); ' : ''}${reviewed && reviewed.flow ? 'flow = the lecture\'s flow file against the slides (get_flow); ' : ''}severity: warn = likely issue, info = style nudge.`,
   };
@@ -1270,12 +1283,24 @@ async function verifyDeck(baseDir, deckPath) {
 // the loop skill) is installed — on the desktop, where Claude Code runs too.
 const kitStatus = process.versions.electron ? () => require('./claudeReviewKit.cjs').kitStatus() : null;
 const reviewTools = createReviewTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, splitBlocks, backupFiles, activeDeckPath, requireDeckPath, BOM, mdpChainDirs, kitStatus, applyExactEdits, readTextKeepingFormat, withFormat });
+// The story graph (app/storyTools.cjs): get_story / patch_story / analyze_story.
+const storyTools = createStoryTools({ mdplink, vres, rly, currentDeckText, requireDeckPath, activeDeckPath, backupFiles });
+// Personas, slide paradigms and the deck's plan directives (app/aiTools.cjs).
+const aiTools = createAiTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, backupFiles, activeDeckPath, requireDeckPath, mdpChainDirs, applyExactEdits, appendToSection, markSkillsRead, skillWasRead });
+// AI jobs (app/jobTools.cjs): the work the person queued in MDP, for any AI client.
+const jobTools = createJobTools({ wsKeyOf, requireDeckPath, activeDeckPath });
+// Generation strategies (app/strategyTools.cjs): the files and the runs, a step at a time.
+const strategyTools = createStrategyTools({ mdplink, vres, rly, wsKeyOf, currentDeckText, backupFiles, activeDeckPath, requireDeckPath, mdpChainDirs });
 // The general file tools — a lesson plan, a figure, a folder listing, a PDF's pages
 // (app/fileTools.cjs).
 const fileTools = createFileTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, backupFiles, applyExactEdits, BOM, skillsLib, glossaryLib, markSkillsRead });
 
 async function callToolInner(method, p, baseDir) {
   if (reviewTools.handles(method)) return reviewTools.handle(method, p, baseDir);
+  if (storyTools.handles(method)) return storyTools.handle(method, p, baseDir);
+  if (aiTools.handles(method)) return aiTools.handle(method, p, baseDir);
+  if (jobTools.handles(method)) return jobTools.handle(method, p, baseDir);
+  if (strategyTools.handles(method)) return strategyTools.handle(method, p, baseDir);
   if (fileTools.handles(method)) return fileTools.handle(method, p, baseDir);
 
   switch (method) {
@@ -1338,7 +1363,7 @@ async function callToolInner(method, p, baseDir) {
         ...(Array.isArray(p.basedOn) && p.basedOn.length ? { basedOn: p.basedOn.map(String) } : {}),
       };
       await mdplink.vfsWrite(vres(baseDir, `${configDir}/content.json`, 'w'), Buffer.from(JSON.stringify(content, null, 2), 'utf-8'));
-      rly(baseDir, 'contentChanged', {}, 5000).catch(() => {});
+      rly(baseDir, 'contentChanged', { paths: [`${configDir}/content.json`] }, 5000).catch(() => {});
       return { savedTo: `${configDir}/content.json`, note: 'Cached. It is now injected into get_slide_spec automatically — no need to re-read decks next time.' };
     }
 
@@ -1849,8 +1874,9 @@ async function callToolInner(method, p, baseDir) {
       }
       const backups = replaced ? await backupFiles(baseDir, [rel]) : [];
       await mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(content, 'utf-8'));
-      // Tree refresh re-registers modules/effects and refreshes the theme list live.
-      rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+      // The tree shows it (its folder listed again); a module / effect is registered
+      // again live, a theme redrawn (the renderer reads `paths`).
+      rly(baseDir, 'refreshTree', { paths: [rel] }, 5000).catch(() => {});
       const note = [
         hasScript ? `Registered live — its <script> will run in MDP.` : 'Registered live.',
         ok.note,   // e.g. "nobody reviewed this" where there is no user at the screen
@@ -1913,7 +1939,7 @@ async function callToolInner(method, p, baseDir) {
       // aliases. Replaces ~6 opening calls.
       const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => null);
       const chain = await mdpChainDirs(baseDir, deckPath || '');
-      const [spec, decksR, templatesR, imagesR, skills, glossaries, audience] = await Promise.all([
+      const [spec, decksR, templatesR, imagesR, skills, glossaries, audience, paradigms] = await Promise.all([
         rly(baseDir, 'spec', { skillDirs: chain }, 30000),
         callToolInner('list_decks', {}, baseDir),
         callToolInner('list_templates', deckPath ? { deck: deckPath } : {}, baseDir).catch(() => ({ templates: [] })),
@@ -1921,26 +1947,28 @@ async function callToolInner(method, p, baseDir) {
         skillsForChain(baseDir, chain),
         glossariesForChain(baseDir, chain),
         reviewTools.audienceIndex(baseDir, chain),
+        paradigmsForChain(baseDir, chain),
       ]);
-      markSkillsRead(baseDir, skills.filter((s) => s.always));   // their text is in the spec
-      const toRead = skills.filter((s) => !s.always).map((s) => s.name);
+      markSkillsRead(baseDir, [...skills, ...paradigms].filter((s) => s.always));   // their text is in the spec
+      const toRead = [...skills, ...paradigms].filter((s) => !s.always).map((s) => s.name);
       return {
         spec,
         decks: decksR.decks || [],
         templates: templatesR.templates || [],
         images: imagesR.images || [],
         activeDeck: deckPath || null,
-        ...(skills.length ? { skills: skills.map((s) => ({ name: s.name, description: s.description, ...(s.always ? { always: true } : {}) })) } : {}),
+        ...(skills.length ? { skills: skills.map((s) => guideLine(s)) } : {}),
+        ...(paradigms.length ? { paradigms: paradigms.map((s) => guideLine(s)) } : {}),
         ...(glossaries.length ? { glossaries: glossaries.map((g) => ({ name: g.name, ...(g.description ? { description: g.description } : {}), lang: g.lang || 'any', terms: g.terms.length })) } : {}),
         ...(audience.length ? { audience } : {}),
-        note: `One-shot environment: spec (authoring format + module/effect indexes + themes + style profile + slide skills${glossaries.length ? ' + the glossaries\' terms (no ruby needed for them)' : ''}) + decks + templates + image aliases. Next: ${toRead.length ? `get_skill for the skills that fit (${toRead.join(', ')}); ` : ''}get_module_spec for the modules you pick; check_deck / verify:true after writing.`,
+        note: `One-shot environment: spec (authoring format + module/effect indexes + themes + style profile + slide skills${glossaries.length ? ' + the glossaries\' terms (no ruby needed for them)' : ''}) + decks + templates + image aliases. Next: ${toRead.length ? `get_skill for the skills / paradigms that fit (${toRead.join(', ')}); ` : ''}get_module_spec for the modules you pick; check_deck / verify:true after writing.`,
       };
     }
     case 'get_slide_spec': {
       const deckPath = await activeDeckPath(baseDir).catch(() => '');
       const chain = await mdpChainDirs(baseDir, deckPath);
       const spec = await rly(baseDir, 'spec', { skillDirs: chain }, 30000);
-      markSkillsRead(baseDir, (await skillsForChain(baseDir, chain)).filter((s) => s.always));
+      markSkillsRead(baseDir, [...await skillsForChain(baseDir, chain), ...await paradigmsForChain(baseDir, chain)].filter((s) => s.always));
       return spec;
     }
     case 'get_skill': {
@@ -1950,16 +1978,37 @@ async function callToolInner(method, p, baseDir) {
       const chain = await mdpChainDirs(baseDir, deckPath);
       const skills = await skillsLib.listSkills(chain, readerOf(baseDir), mdplink);
       if (!p.name) {
+        const pars = await paradigmsForChain(baseDir, chain);
+        const line = (s) => ({ name: s.name, ...(s.title ? { title: s.title } : {}), description: s.description, ...(s.always ? { always: true } : {}), path: s.path, ...(s.problem ? { problem: s.problem } : {}) });
         return {
           scope: chain,
-          skills: skills.map((s) => ({ name: s.name, ...(s.title ? { title: s.title } : {}), description: s.description, ...(s.always ? { always: true } : {}), path: s.path, ...(s.problem ? { problem: s.problem } : {}) })),
-          note: skills.length
-            ? 'Read the skills that fit the task with get_skill(name) before writing; `always` ones are already in get_slide_spec.'
-            : 'This folder has no slide skills (.mdp/skills/<name>/SKILL.md). The generic rules of get_slide_spec apply.',
+          skills: skills.map(line),
+          ...(pars.length ? { paradigms: pars.map(line) } : {}),
+          note: skills.length || pars.length
+            ? `Read the ${pars.length ? 'skills and slide paradigms' : 'skills'} that fit the task with get_skill(name) before writing; \`always\` ones are already in get_slide_spec.${pars.length ? ' A SLIDE PARADIGM is the author\'s way of making a kind of slide (get_skill(name) reads it as well as get_paradigm(name)): `always` ones apply to every slide, the others where the deck\'s @paradigm names them — one that fits a deck without being named still applies: read it, and name it on the meta page (set_slide_plan).' : ''}`
+            : 'This folder has no slide skills (.mdp/skills/<name>/SKILL.md) and no slide paradigms (.mdp/paradigm/<name>/PARADIGM.md). The generic rules of get_slide_spec apply.',
         };
       }
-      const s = skillsLib.findSkill(skills, p.name);
-      if (!s) throw new Error(`No skill "${p.name}" for this deck's folder. Available: ${skills.map((k) => k.name).join(', ') || '(none)'}.`);
+      let s = skillsLib.findSkill(skills, p.name);
+      if (!s) {
+        // A skill moved into a SLIDE PARADIGM of the same name (2026-12-17) is read as
+        // that paradigm — what names it (the review kit, another skill) keeps working.
+        const par = skillsLib.findSkill(await skillsLib.listGuides(chain, readerOf(baseDir), mdplink, { sub: skillsLib.PARADIGM_DIR, file: skillsLib.PARADIGM_FILE }).catch(() => []), p.name);
+        if (par) {
+          if (p.file) return { ...(await skillsLib.readSkillFile(par, p.file, readerOf(baseDir), mdplink)), paradigm: par.name };
+          markSkillsRead(baseDir, [par]);
+          const files = await skillsLib.listSkillFiles(par, readerOf(baseDir), mdplink);
+          const moved = (await skillsLib.movedSkillsChanged(chain, readerOf(baseDir), mdplink).catch(() => [])).find((m) => m.paradigm === par.path);
+          return {
+            name: par.name, paradigm: true, description: par.description, ...(par.always ? { always: true } : {}),
+            path: par.path, from: par.configDir, content: par.body, ...(moved ? { warning: skillsLib.movedSkillNote(moved) } : {}),
+            ...(par.checklist.length ? { checklist: par.checklist } : {}), ...(files.length ? { files } : {}),
+            note: `"${par.name}" is now a SLIDE PARADIGM (.mdp/paradigm/${par.name}/PARADIGM.md) — get_paradigm reads it too. Follow it where it applies (always: every slide; else the slides whose @paradigm names it).${files.length ? ' Reference files: get_paradigm(name, file) or get_skill(name, file).' : ''}`,
+          };
+        }
+        const parNames = (await paradigmsForChain(baseDir, chain)).map((k) => k.name);
+        throw new Error(`No skill "${p.name}" for this deck's folder. Available: ${[...skills.map((k) => k.name), ...parNames.map((n) => `${n} (paradigm)`)].join(', ') || '(none)'}.`);
+      }
       if (p.file) return await skillsLib.readSkillFile(s, p.file, readerOf(baseDir), mdplink);
       markSkillsRead(baseDir, [s]);
       const files = await skillsLib.listSkillFiles(s, readerOf(baseDir), mdplink);
@@ -1978,6 +2027,8 @@ async function callToolInner(method, p, baseDir) {
     case 'write_skill': {
       // Create or replace a skill's SKILL.md (or, with `file`, one of its reference
       // files). `content` is the Markdown body — or a whole SKILL.md with frontmatter.
+      const moved = await paradigmOfSkill(baseDir, p);
+      if (moved) return await skillViaParadigm(baseDir, 'write_paradigm', p, moved);
       const t = await skillTarget(baseDir, p);
       const content = String(p.content ?? '').replace(/\r\n?/g, '\n');
       if (!content.trim()) throw new Error('"content" is required.');
@@ -1990,7 +2041,7 @@ async function callToolInner(method, p, baseDir) {
           const exists = await mdplink.vfsExists(vres(baseDir, path)).catch(() => false);
           const backups = exists ? await backupFiles(baseDir, [path]) : [];
           await mdplink.vfsWrite(vres(baseDir, path, 'w'), Buffer.from(content, 'utf-8'));
-          rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+          rly(baseDir, 'refreshTree', { paths: [path] }, 5000).catch(() => {});
           return { saved: path, action: exists ? 'replaced' : 'created', ...(backups[0] ? { backup: backups[0] } : {}), note: 'Mention it in SKILL.md so readers know when to open it (get_skill(name, file) reads it).' };
         }
         const fm = skillsLib.splitFrontmatter(content);   // as the reader finds it (BOM, empty lines above)
@@ -2012,7 +2063,7 @@ async function callToolInner(method, p, baseDir) {
         const backups = t.current ? await backupFiles(baseDir, [path]) : [];
         await mdplink.vfsWrite(vres(baseDir, path, 'w'), Buffer.from(text, 'utf-8'));
         markSkillsRead(baseDir, [{ path }]);
-        rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+        rly(baseDir, 'refreshTree', { paths: [path] }, 5000).catch(() => {});
         return {
           saved: path,
           action: t.current ? 'replaced' : 'created',
@@ -2028,6 +2079,8 @@ async function callToolInner(method, p, baseDir) {
       // Small changes without rewriting the guide: exact-text `edits` (like
       // patch_deck), `append` lines under a heading (the way to add a rule), and the
       // frontmatter `description` / `always`.
+      const moved = await paradigmOfSkill(baseDir, p);
+      if (moved) return await skillViaParadigm(baseDir, 'patch_paradigm', p, moved);
       const t = await skillTarget(baseDir, p);
       if (!t.current) {
         throw new Error(`No skill "${String(p.name)}" in ${t.configDir}${t.other ? ` (there is one in ${t.other.configDir} — omit "dir" to edit that one)` : ''}. Create it with write_skill.`);
@@ -2060,7 +2113,7 @@ async function callToolInner(method, p, baseDir) {
         const backups = await backupFiles(baseDir, [path]);
         await mdplink.vfsWrite(vres(baseDir, path, 'w'), Buffer.from(withFormat(text, fmt), 'utf-8'));
         markSkillsRead(baseDir, [{ path: `${t.dir}/${skillsLib.SKILL_FILE}` }]);
-        rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+        rly(baseDir, 'refreshTree', { paths: [path] }, 5000).catch(() => {});
         return {
           saved: path,
           ...(edits.length ? { replaced } : {}),
@@ -2071,9 +2124,12 @@ async function callToolInner(method, p, baseDir) {
     }
     case 'delete_skill': {
       // Remove a whole skill (its folder) or one reference file — at once (an MCP
-      // tool never waits for the person); everything removed is backed up first.
-      const t = await skillTarget(baseDir, p);
+      // tool never waits for the person); everything removed is backed up first. The old
+      // copy of a skill that became a slide paradigm can be removed too (the paradigm stays).
+      const t = await skillTarget(baseDir, p, { withShadowed: true });
+      const movedTo = await paradigmOfSkill(baseDir, p);
       if (!t.current) {
+        if (movedTo) throw new Error(`"${String(p.name)}" is a SLIDE PARADIGM now (${movedTo.path}) and has no old skill copy here — delete_paradigm removes the paradigm.`);
         throw new Error(`No skill "${String(p.name)}" in ${t.configDir}${t.other ? ` (there is one in ${t.other.configDir} — omit "dir" to delete that one)` : ''}.`);
       }
       return await withDeckLock(`${wsKeyOf(baseDir)}\u0000skill:${t.dir}`, async () => {
@@ -2084,7 +2140,7 @@ async function callToolInner(method, p, baseDir) {
           const backups = await backupFiles(baseDir, [path]);
           if (!backups.length) throw new Error(`Could not keep a copy of ${path} in .mdp/mcp-backups — nothing was deleted.`);
           await mdplink.vfsRemove(vres(baseDir, path, 'w'));
-          rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+          rly(baseDir, 'refreshTree', { paths: [path] }, 5000).catch(() => {});
           return { deleted: path, backup: backups[0] };
         }
         const files = [skillsLib.SKILL_FILE, ...(await skillsLib.listSkillFiles(t.current, readerOf(baseDir), mdplink))];
@@ -2092,12 +2148,13 @@ async function callToolInner(method, p, baseDir) {
         if (backups.length < files.length) throw new Error(`Could not keep a copy of every file of the skill in .mdp/mcp-backups (${backups.length} of ${files.length}) — nothing was deleted.`);
         await mdplink.vfsRemove(vres(baseDir, t.dir, 'w'));
         skillReads.delete(`${wsKeyOf(baseDir)}\u0000${t.dir}/${skillsLib.SKILL_FILE}`);
-        rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+        rly(baseDir, 'refreshTree', { paths: [t.dir] }, 5000).catch(() => {});
         // A parent's skill of the same name takes over again for these decks.
         const fallback = skillsLib.findSkill(await skillsForChain(baseDir, t.chain), t.name);
         return {
           deleted: t.dir,
           files: files.length,
+          ...(movedTo ? { note: `The old copy of a skill that is now the slide paradigm ${movedTo.path} — the paradigm stays and is what MDP reads; an older MDP no longer finds this skill.` } : {}),
           ...(backups.length ? { backups } : {}),
           ...(fallback ? { nowUsing: `${fallback.path} (a parent folder's skill of the same name now applies)` } : {}),
         };
@@ -2187,7 +2244,7 @@ async function callToolInner(method, p, baseDir) {
         const fmt = exists ? await readTextKeepingFormat(baseDir, t.path).catch(() => null) : null;
         const backups = exists ? await backupFiles(baseDir, [t.path]) : [];
         await mdplink.vfsWrite(vres(baseDir, t.path, 'w'), Buffer.from(fmt ? withFormat(text, fmt) : text, 'utf-8'));
-        glossaryChanged(baseDir);
+        glossaryChanged(baseDir, t.path);
         return {
           saved: t.path, action: exists ? 'replaced' : 'created',
           terms: parsed.terms.length, lang: parsed.lang || 'any',
@@ -2230,7 +2287,7 @@ async function callToolInner(method, p, baseDir) {
         const parsed = glossaryLib.parseGlossary(text, t.name);
         const backups = await backupFiles(baseDir, [t.path]);
         await mdplink.vfsWrite(vres(baseDir, t.path, 'w'), Buffer.from(withFormat(text, fmt), 'utf-8'));
-        glossaryChanged(baseDir);
+        glossaryChanged(baseDir, t.path);
         // Terms a nearer glossary reads otherwise: this change is not what the deck hears.
         const at = t.inChain.findIndex((g) => g.path === t.path);
         const nearer = at >= 0 ? t.inChain.slice(at + 1) : [];
@@ -2262,7 +2319,7 @@ async function callToolInner(method, p, baseDir) {
         const backups = await backupFiles(baseDir, [t.path]);
         if (!backups.length) throw new Error(`Could not keep a copy of ${t.path} in .mdp/mcp-backups — nothing was deleted.`);
         await mdplink.vfsRemove(vres(baseDir, t.path, 'w'));
-        glossaryChanged(baseDir);
+        glossaryChanged(baseDir, t.path);
         // A parent's glossary of the same name takes over again for these decks.
         const fallback = glossaryLib.findGlossary(await glossariesForChain(baseDir, t.chain), t.name);
         return {
@@ -2372,7 +2429,7 @@ async function callToolInner(method, p, baseDir) {
       const r = pdf
         ? await rly(baseDir, 'exportPdf', { path: deckPath, output, answers: p.answers === 'hide' || p.answers === 'show' ? p.answers : undefined }, 180000)
         : await rly(baseDir, 'exportPptx', { path: deckPath, output }, 600000);
-      rly(baseDir, 'refreshTree', {}, 5000).catch(() => {});
+      rly(baseDir, 'refreshTree', { paths: [output] }, 5000).catch(() => {});
       return { ...r, ...(existed ? { replaced: true, ...(backups[0] ? { backup: backups[0] } : {}) } : {}) };
     }
     case 'cancel_video': return await rly(baseDir, 'cancelVideo', { jobId: p.jobId ? String(p.jobId) : undefined, all: !!p.all }, 8000);

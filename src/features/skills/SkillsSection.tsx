@@ -5,6 +5,7 @@ import { apiClient } from '../../api/apiClient';
 import { notify, reportError } from '../../components/error/errorReporter';
 import type { SlideSkill } from './skillTypes';
 import { SKILL_NAME_RE, setFrontmatterScalar, skillSlug, skillTemplate, type SkillTemplateKind } from './skillTemplates';
+import { refreshTreeFor } from '../fileTree/treeEvents';
 
 // "Slide skills (this folder)" in the Configure (.mdp) dialog: the author's guides
 // an AI follows when it makes slides for decks beneath this folder through MCP
@@ -51,7 +52,7 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
   }, [chainKey, epoch]);
   const reload = useCallback(() => setEpoch((e) => e + 1), []);
 
-  const refreshTree = () => window.dispatchEvent(new CustomEvent('mdp-refresh-tree'));
+  const refreshTree = (paths: string[]) => refreshTreeFor(paths);
 
   const create = async () => {
     if (!draft || busy) return;
@@ -68,7 +69,7 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
       notify(`Created the skill "${name}" — edit it in the editor.`);
       setDraft(null);
       reload();
-      refreshTree();
+      refreshTree([path]);
       onOpenFile?.(path);
     } catch (e) {
       reportError('Could not create the skill — this .mdp may be read-only.', { detail: e });
@@ -94,7 +95,7 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
     try {
       await apiClient.deleteFiles([s.dir]);
       reload();
-      refreshTree();
+      refreshTree([s.dir]);
     } catch (e) {
       reportError('Could not delete the skill — this .mdp may be read-only.', { detail: e });
     } finally { setBusy(false); }

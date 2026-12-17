@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ListItemIcon, Menu, MenuItem } from '@mui/material';
+import { Divider, ListItemIcon, ListSubheader, Menu, MenuItem } from '@mui/material';
 import LinkIcon from '@mui/icons-material/Link';
 import ImageIcon from '@mui/icons-material/Image';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
@@ -72,6 +72,10 @@ export function useSlideCopyMenu(source: SlideCopySource | undefined, enabled: b
       className="mdp-slide-copy-menu"
     >
       <MenuItem dense disabled sx={{ fontSize: 12, opacity: '0.8 !important', minHeight: 0 }}>{what}</MenuItem>
+      <Divider sx={{ my: '4px !important' }} />
+      {/* Everything here is for working with an AI (a comment for the reviewer, a
+          reference or a picture for the AI's chat): one group under its heading. */}
+      <ListSubheader className="mdp-slide-menu-ai" sx={{ lineHeight: '22px', fontSize: 11, fontWeight: 700, letterSpacing: 0.4, bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>AI</ListSubheader>
       {onComment && (
         <MenuItem dense onClick={() => { const p = at?.pick; setAt(null); if (p) onComment(p); }}>
           <ListItemIcon><RateReviewOutlinedIcon fontSize="small" /></ListItemIcon>Add comment…

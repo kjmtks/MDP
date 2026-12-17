@@ -246,9 +246,11 @@ export const renderSlideHTML = (block: RawBlock, globalContext: SlideContext, pa
     return "";
   });
   // `<!-- @id name -->` — a stable anchor a hyperlink can target (`[x](#name)`).
+  // The FIRST one names the slide — as the review and the story graph read it
+  // (app/review.cjs slideFacts); until 2026-12-17 the last one won here.
   const idRegex = /<!--\s*@id\s+([\w-]+)\s*-->/g;
   slideMarkdown = slideMarkdown.replace(idRegex, (_, idVal) => {
-    slideId = idVal.trim();
+    if (!slideId) slideId = idVal.trim();
     return "";
   });
   if (/<!--\s*@cover\s*-->/.test(slideMarkdown)) {

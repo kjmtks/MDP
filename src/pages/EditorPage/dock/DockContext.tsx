@@ -26,6 +26,12 @@ export interface SidebarSharedProps {
   onSlideSelect: (index: number) => void;
   onFileSelect: (path: string, isBinary?: boolean) => void;
   onManualRefresh: () => void;
+  // After an operation: only the folders these paths are in are listed again.
+  onRefreshPaths?: (paths: string[] | null) => void;
+  // A listed folder behind an SSH link opened again (listed again after a while).
+  onRevalidateDir?: (path: string) => void;
+  // A link's settings changed: what was listed under it is dropped.
+  onLinkChanged?: (path: string) => void;
   // Lazily load a deferred node's children (an SSH link or remote subdir) on expand.
   onLoadLinkChildren?: (path: string) => Promise<void>;
   onNav?: (dir: number) => void;
@@ -130,6 +136,23 @@ export interface PreviewSharedProps {
   review?: DeckReview;
   reviewEdit?: ReviewEdit;
   gotoSlide?: (index: number) => void;
+  // The AI panels (Story, Review, AI Folder): the previewed deck and its `.mdp` chain.
+  aiSupport?: AiSupportShared;
+}
+
+/** What the AI panels need besides the review: the previewed deck (a
+ *  `.slide.md`, null for anything else), its `.mdp` chain (root → nearest), the
+ *  workspace tree (to find another folder's chain) and a file opened in the editor. */
+export interface AiSupportShared {
+  deckPath: string | null;
+  scopeDirs: string[];
+  fileTree: FileNode[];
+  openFile: (path: string) => void;
+  /** The editor's text of the previewed deck — null when it is not the open tab. */
+  deckText: () => string | null;
+  /** One change of the previewed deck in the editor (one undo step), only while its
+   *  text is still `expect` — false when it is not the open tab or has changed. */
+  applyDeckEdit: (expect: string, edit: { from: number; to: number; insert: string }) => boolean;
 }
 
 export interface EditorSharedProps {

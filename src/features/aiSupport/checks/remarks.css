@@ -1,0 +1,52 @@
+/* The personas' remarks pinned on the previewed slide (RemarkPins). In the slide's px;
+   --pin = the pin's size there (larger when the slide is shown small). */
+.mdp-remark-pin {
+  --pin: 30px;
+  position: absolute; width: var(--pin); height: var(--pin); padding: 0; margin: 0; border: none; cursor: pointer;
+  pointer-events: auto; background: transparent; display: grid; place-items: center;
+}
+.mdp-remark-pin .mdp-persona-avatar { box-shadow: 0 0 0 2px #fff, 0 1px 5px rgba(0, 0, 0, 0.38); }
+/* the presenter's: a square frame */
+.mdp-remark-pin.presenter .mdp-persona-avatar { border-radius: 6px !important; }
+.mdp-remark-pin.presenter svg.mdp-persona-avatar circle:first-of-type { display: none; }
+.mdp-remark-pin.changed { opacity: 0.72; }
+.mdp-remark-pin.changed .mdp-persona-avatar { box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(0, 0, 0, 0.35); outline: 2px dashed #fff; outline-offset: 3px; }
+.mdp-remark-pin.on .mdp-persona-avatar, .mdp-remark-pin:focus-visible .mdp-persona-avatar { box-shadow: 0 0 0 2px #fff, 0 0 0 5px var(--app-accent, #3b82f6); }
+.mdp-remark-pin:hover { transform: scale(1.08); }
+.mdp-remark-sign {
+  position: absolute; right: calc(var(--pin) * -0.12); top: calc(var(--pin) * -0.12);
+  min-width: calc(var(--pin) * 0.5); height: calc(var(--pin) * 0.5); padding: 0 calc(var(--pin) * 0.06); box-sizing: border-box;
+  border-radius: calc(var(--pin) * 0.25); background: #263238; color: #fff; border: calc(var(--pin) * 0.05) solid #fff;
+  font: 700 calc(var(--pin) * 0.33) / calc(var(--pin) * 0.4) system-ui, sans-serif; text-align: center; pointer-events: none;
+}
+.mdp-remark-pin[data-kind="praise"] .mdp-remark-sign { background: #2e7d32; }
+.mdp-remark-pin[data-kind="stuck"] .mdp-remark-sign, .mdp-remark-pin[data-kind="hard"] .mdp-remark-sign { background: #c62828; }
+.mdp-remark-pin[data-kind="question"] .mdp-remark-sign { background: #1565c0; }
+.mdp-remark-frame { position: absolute; border: 3px dashed; border-radius: 6px; pointer-events: none; }
+/* on the page (a portal), in the screen's px */
+.mdp-remark-bubble {
+  max-width: 300px; padding: 6px 10px; border-radius: 10px; pointer-events: none;
+  background: rgba(255, 255, 255, 0.97); color: #1f2933; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3);
+  font: 13px/1.45 system-ui, "Noto Sans JP", sans-serif; text-align: left;
+}
+.mdp-remark-bubble-head { font-size: 11.5px; color: #52606d; margin-bottom: 2px; }
+.mdp-remark-bubble-head b { color: #1f2933; }
+.mdp-remark-bubble-note { font-size: 11px; color: #8a6d00; margin-top: 3px; }
+
+/* the popover (outside the slide: app colours) */
+.mdp-remark-detail { padding: 10px 12px; font-size: 13px; line-height: 1.5; min-width: 260px; }
+.mdp-remark-detail-head { display: flex; gap: 9px; align-items: center; margin-bottom: 8px; }
+.mdp-remark-detail-name { font-weight: 700; }
+.mdp-remark-detail-sub { font-size: 11.5px; color: var(--app-text-muted); }
+.mdp-remark-kind { white-space: nowrap; }
+.mdp-remark-detail-line {
+  position: relative; padding: 6px 10px; border-radius: 10px; margin-bottom: 6px;
+  background: var(--app-bg-elevated); border: 1px solid var(--app-border-strong);
+}
+.mdp-remark-detail-quote { font-size: 12px; color: var(--app-text-muted); margin-bottom: 6px; word-break: break-word; }
+.mdp-remark-detail-body { font-size: 12.5px; color: var(--app-text-secondary); max-height: 220px; overflow: auto; margin-bottom: 6px; }
+.mdp-remark-detail-nums { font-size: 12px; color: var(--app-text-secondary); font-variant-numeric: tabular-nums; }
+.mdp-remark-detail-nums.short { color: var(--app-text); }
+.mdp-remark-detail-note { font-size: 11.5px; color: var(--app-warning); margin-top: 4px; }
+.mdp-remark-detail-acts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 9px; }
+@media print { .mdp-remark-pins, .mdp-remark-bubble { display: none !important; } }

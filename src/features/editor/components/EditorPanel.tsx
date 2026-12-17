@@ -17,7 +17,7 @@ import { EditorView } from '@codemirror/view';
 
 import { type FileType } from '../../../types';
 import { MAX_FILE_SIZE, CODEMIRROR_BASIC_SETUP } from '../../../constants';
-import { apiClient } from '../../../api/apiClient';
+import { apiClient, isElectron } from '../../../api/apiClient';
 import { useAppSettings } from '../../settings/AppSettingsContext';
 import { matchAction } from '../../settings/shortcuts/matcher';
 import { actionById } from '../../settings/shortcuts/registry';
@@ -321,8 +321,14 @@ const EditorPanelImpl: React.FC<EditorPanelProps> = ({
               </Box>
             ) : (
               <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: 'var(--app-bg-editor)', color: 'var(--app-text-disabled)', gap: 1 }}>
-                <Typography variant="h6">{currentFileType === 'limit-exceeded' ? "File Too Large" : "Editor Disabled"}</Typography>
-                <Typography variant="body2">{currentFileType === 'image' ? "Image file" : currentFileType === 'pdf' ? "PDF file — see the preview pane" : currentFileType === 'video' ? "Video file — see the preview pane" : currentFileType === 'binary' ? "Binary file" : currentFileType === 'limit-exceeded' ? `Exceeds editor limit (${MAX_FILE_SIZE / 1024}KB)` : "Unknown file type"}</Typography>
+                <Typography variant="h6">{currentFileType === 'limit-exceeded' ? "File Too Large" : currentFileType === 'binary' ? "Not a text file" : "Editor Disabled"}</Typography>
+                <Typography variant="body2" sx={{ maxWidth: 440, textAlign: 'center', px: 2 }}>{currentFileType === 'image' ? "Image file" : currentFileType === 'pdf' ? "PDF file — see the preview pane" : currentFileType === 'video' ? "Video file — see the preview pane" : currentFileType === 'binary' ? `${currentFileName.split('/').pop()} is not text (a photo, a sound, an archive…). MDP does not open it in the editor: it would be slow, and saving it as text would destroy it.` : currentFileType === 'limit-exceeded' ? `Exceeds editor limit (${MAX_FILE_SIZE / 1024}KB)` : "Unknown file type"}</Typography>
+                {currentFileType === 'binary' && isElectron() && (
+                  <Button size="small" variant="outlined" sx={{ textTransform: 'none', mt: 0.5 }}
+                    onClick={() => { void apiClient.openInFileManager(currentFileName.includes('/') ? currentFileName.slice(0, currentFileName.lastIndexOf('/')) : ''); }}>
+                    Show in its folder
+                  </Button>
+                )}
               </Box>
             )}
           </Box>

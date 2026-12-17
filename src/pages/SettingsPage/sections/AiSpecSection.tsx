@@ -8,6 +8,7 @@ import { loadedModules, isModuleDisabled } from '../../../features/modules/modul
 import { loadedEffects } from '../../../features/effects/effectManager';
 import { buildSlideSpecPrompt } from '../../../features/ai/slideSpecPrompt';
 import { loadTaxonomy } from '../../../features/ai/loadTaxonomy';
+import { specExtrasFor } from '../../../features/aiSupport/personas/personaApi';
 import type { ThemeOption } from '../../../types';
 
 // Settings → "AI prompt": assemble ONE English prompt (built-in slide format spec
@@ -41,6 +42,7 @@ export const AiSpecSection: React.FC = () => {
     const skills = await apiClient.getSkills(scopeDirs).catch(() => []);
     const glossaries = await apiClient.getGlossaries(scopeDirs || []).catch(() => []);
     const audience = await apiClient.getAudience(scopeDirs || []).catch(() => []);
+    const extras = await specExtrasFor(scopeDirs || [], true);
     const modules = Object.values(loadedModules).map((m) => m.config).filter((c) => !isModuleDisabled(c.name));
     const effects = Object.values(loadedEffects).map((e) => e.config);
     setPrompt(buildSlideSpecPrompt(modules, {
@@ -50,6 +52,8 @@ export const AiSpecSection: React.FC = () => {
       skills, skillsInline: true,
       glossaries, glossariesInline: true,
       audience, audienceInline: true,
+      paradigms: extras.paradigms, paradigmsInline: true,
+      personas: extras.personas, personasInline: true,
     }));
     setCopied(false);
   }, []);

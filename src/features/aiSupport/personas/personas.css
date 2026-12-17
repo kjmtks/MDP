@@ -1,0 +1,108 @@
+/* The Personas panel and the Slide Plan panel. */
+.mdp-persona-panel { min-width: 0; }
+.mdp-persona-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--app-border); }
+.mdp-persona-tab {
+  all: unset;
+  cursor: pointer;
+  font-size: 12.5px;
+  padding: 4px 9px 5px;
+  color: var(--app-text-secondary);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.mdp-persona-tab.on { color: var(--app-text); border-bottom-color: var(--app-accent); font-weight: 700; }
+.mdp-persona-count { font-size: 11px; color: var(--app-text-muted); font-weight: 400; margin-left: 2px; }
+.mdp-ai-chip.warn { border-color: var(--app-warning, #b26a00); color: var(--app-warning, #b26a00); }
+
+.mdp-persona-list { display: flex; flex-direction: column; gap: 2px; }
+.mdp-persona-row {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 6px 6px;
+  border-radius: 6px;
+  width: 100%;
+}
+.mdp-persona-row:hover, .mdp-persona-row:focus-visible { background: var(--app-bg-hover, rgba(127, 127, 127, 0.1)); }
+.mdp-persona-row-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.mdp-persona-row-name { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 13px; font-weight: 700; color: var(--app-text); }
+.mdp-persona-row-sum { font-size: 12px; color: var(--app-text-secondary); line-height: 1.45; }
+.mdp-persona-row-meta { font-size: 11px; color: var(--app-text-disabled); overflow-wrap: anywhere; }
+.mdp-persona-new { margin-top: 10px; }
+
+.mdp-persona-back { display: inline-flex; align-items: center; gap: 2px; margin-bottom: 6px; }
+.mdp-persona-head { display: flex; gap: 10px; align-items: center; margin: 2px 0 4px; }
+.mdp-persona-head-name { font-size: 15px; font-weight: 700; color: var(--app-text); }
+.mdp-persona-head code, .mdp-persona-panel code, .mdp-persona-editor code { font-size: 11px; overflow-wrap: anywhere; }
+.mdp-persona-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.mdp-persona-fields:disabled { opacity: 0.75; }
+.mdp-persona-colors { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 9px 0 3px; }
+.mdp-persona-swatch {
+  all: unset;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+.mdp-persona-swatch.on { box-shadow: 0 0 0 2px var(--app-bg-panel), 0 0 0 4px var(--app-text); }
+.mdp-persona-colorpick { width: 26px; height: 22px; padding: 0; border: 1px solid var(--app-border); border-radius: 4px; background: none; cursor: pointer; }
+
+/* The Slide Plan: one row a page, one column a persona. */
+.mdp-plan { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.mdp-plan-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--app-border); font-size: 12.5px; }
+.mdp-plan-scroll { flex: 1; min-height: 0; overflow: auto; }
+.mdp-plan-table { border-collapse: separate; border-spacing: 0; font-size: 12px; min-width: 100%; }
+.mdp-plan-table th, .mdp-plan-table td { border-bottom: 1px solid var(--app-border-subtle); padding: 3px 6px; text-align: center; white-space: nowrap; }
+.mdp-plan-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--app-bg-panel);
+  font-weight: 600;
+  color: var(--app-text-secondary);
+  vertical-align: bottom;
+  border-bottom: 1px solid var(--app-border);
+}
+.mdp-plan-table th.mdp-plan-page, .mdp-plan-table td.mdp-plan-page {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--app-bg-panel);
+  text-align: left;
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mdp-plan-table thead th.mdp-plan-page { z-index: 3; }
+.mdp-plan-table td.mdp-plan-sep, .mdp-plan-table th.mdp-plan-sep { border-left: 1px solid var(--app-border); }
+.mdp-plan-head { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; max-width: 92px; }
+.mdp-plan-head span { overflow: hidden; text-overflow: ellipsis; max-width: 92px; font-size: 11px; }
+.mdp-plan-row { cursor: pointer; }
+.mdp-plan-row:hover td { background: var(--app-bg-hover, rgba(127, 127, 127, 0.08)); }
+.mdp-plan-row.current td { background: color-mix(in srgb, var(--app-accent) 14%, transparent); }
+.mdp-plan-row.current td.mdp-plan-page { background: color-mix(in srgb, var(--app-accent) 14%, var(--app-bg-panel)); }
+.mdp-plan-row.deck td { font-weight: 600; border-bottom: 1px solid var(--app-border); }
+.mdp-plan-row.hidden td.mdp-plan-page { color: var(--app-text-disabled); text-decoration: line-through; }
+.mdp-plan-pagenum { display: inline-block; min-width: 34px; color: var(--app-text-muted); font-variant-numeric: tabular-nums; }
+.mdp-plan-cell {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  min-width: 34px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-text-disabled);
+}
+.mdp-plan-cell:hover, .mdp-plan-cell:focus-visible { outline: 1px solid var(--app-accent); }
+.mdp-plan-cell.own { color: var(--app-text); font-weight: 700; }
+.mdp-plan-cell.off { color: var(--app-text-disabled); }
+.mdp-plan-cell.none { font-style: italic; }
+.mdp-plan-cell.paradigms { max-width: 220px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.mdp-plan-pop { padding: 10px 12px; min-width: 240px; max-width: 340px; font-size: 12.5px; color: var(--app-text); background: var(--app-bg-elevated); }
+.mdp-plan-pop .mdp-ai-row { flex-wrap: wrap; }
+.mdp-plan-problems { padding: 6px 10px; border-top: 1px solid var(--app-border); max-height: 30%; overflow: auto; font-size: 12px; }

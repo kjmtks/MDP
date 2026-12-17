@@ -82,6 +82,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSkills: (dirs) => ipcRenderer.invoke('getSkills', dirs),
   getGlossaries: (dirs) => ipcRenderer.invoke('getGlossaries', dirs),
   glossaryEdit: (args) => ipcRenderer.invoke('glossaryEdit', args),
+  storyCompute: (req) => ipcRenderer.invoke('storyCompute', req),
+  aiCompute: (req) => ipcRenderer.invoke('aiCompute', req),
+  // AI jobs changed (queued, a note, finished …) — the Jobs panel re-reads them
+  onAiJobsChanged: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('ai-jobs-changed', handler);
+    return () => ipcRenderer.removeListener('ai-jobs-changed', handler);
+  },
   getAudience: (dirs) => ipcRenderer.invoke('getAudience', dirs),
   claudeReviewKit: (action) => ipcRenderer.invoke('claudeReviewKit', action),
   installFont: (args) => ipcRenderer.invoke('installFont', args),

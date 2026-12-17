@@ -11,7 +11,7 @@ const path = require('path');
 const os = require('os');
 
 const KIT_DIR = path.join(__dirname, 'claude-review');
-const FILES = ['agents/mdp-lecture-reviewer.md', 'agents/mdp-lecture-reviser.md', 'skills/mdp-review-loop/SKILL.md'];
+const FILES = ['agents/mdp-lecture-reviewer.md', 'agents/mdp-lecture-reviser.md', 'agents/mdp-audience-persona.md', 'agents/mdp-presenter-coach.md', 'skills/mdp-review-loop/SKILL.md', 'skills/mdp-ai-job/SKILL.md'];
 /** What the person types in Claude Code to run the loop on a deck. */
 const loopCommand = (deckPath, rounds = 2) => `/mdp-review-loop ${deckPath} ${rounds}`;
 
