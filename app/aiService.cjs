@@ -25,12 +25,13 @@ const jobKinds = require('./aiJobKinds.cjs');
 const checks = require('./personaChecks.cjs');
 const strategy = require('./strategy.cjs');
 const story = require('./story.cjs');
+const knowledge = require('./knowledge.cjs');
 const review = require('./review.cjs');
 const { splitBlocks } = require('./deckBlocks.cjs');
 const { withLock, targetKey, aiPathFor } = require('./storyService.cjs');
 
 const { PARADIGM_DIR, PARADIGM_FILE } = skills;
-const BOM = '﻿';
+const BOM = '\uFEFF';
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
 const flat = (rel) => String(rel).replace(/[\\/]/g, '__');
 
@@ -89,7 +90,7 @@ function createAiService(io) {
   async function personaAt(path) {
     const parts = personaPathParts(path);
     const text = await readText(path);
-    const p = personas.parsePersona(text.replace(/^﻿/, ''), parts.name, parts.kind);
+    const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), parts.name, parts.kind);
     return { ...p, path, configDir: parts.cdir, ...(p.icon ? { iconPath: `${parts.cdir}/${parts.sub}/${p.icon}` } : {}), ...(parts.legacy ? { legacy: true } : {}), text };
   }
   // Write a persona text keeping the file's BOM / line ends.
@@ -98,7 +99,7 @@ function createAiService(io) {
     try { old = await readText(path); } catch { old = null; }
     const crlf = old != null && /\r\n/.test(old);
     const bom = old != null && old.startsWith(BOM);
-    const lf = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+    const lf = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     await writeText(path, (bom ? BOM : '') + (crlf ? lf.replace(/\n/g, '\r\n') : lf));
     return old;
   }
@@ -135,7 +136,7 @@ function createAiService(io) {
       if (req.expect != null) {
         let cur = null;
         try { cur = await readText(req.path); } catch { cur = null; }
-        if (cur != null && cur.replace(/^﻿/, '').replace(/\r\n?/g, '\n') !== String(req.expect).replace(/^﻿/, '').replace(/\r\n?/g, '\n')) {
+        if (cur != null && cur.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') !== String(req.expect).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')) {
           const e = new Error('The persona file changed on disk since it was opened — reload it first.');
           e.status = 409;
           throw e;
@@ -172,7 +173,7 @@ function createAiService(io) {
     async fields(req) {
       const parts = personaPathParts(req.path);
       if (parts.legacy) throw new Error('This persona is in the old audience/ folder — move it to audience-persona/ first (migrate).');
-      const text = (await readText(req.path)).replace(/^﻿/, '');
+      const text = (await readText(req.path)).replace(/^\uFEFF/, '');
       const next = personas.setPersonaFields(text, req.fields || {});
       if (next === text.replace(/\r\n?/g, '\n')) return personaAt(req.path);
       const backups = io.backup ? await backup([req.path], false) : [];
@@ -257,8 +258,8 @@ function createAiService(io) {
         let text = await readText(`${cdir}/audience/${f.name}`);
         const bom = text.startsWith(BOM);
         const crlf = /\r\n/.test(text);
-        const p = personas.parsePersona(text.replace(/^﻿/, ''), name, 'audience');
-        let next = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+        const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), name, 'audience');
+        let next = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
         const fm = {};
         if (!skills.parseFrontmatter(next).data.summary && p.summary) fm.summary = p.summary;
         if (p.colorAuto) fm.color = p.color;
@@ -326,7 +327,7 @@ function createAiService(io) {
       const backups = io.backup ? await backup([path], false) : [];
       let old = null;
       try { old = await readText(path); } catch { old = null; }
-      const lf = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+      const lf = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
       await writeText(path, (old && old.startsWith(BOM) ? BOM : '') + (old && /\r\n/.test(old) ? lf.replace(/\n/g, '\r\n') : lf));
       changed([path]);
       return { ...(await paradigmOps.get({ path })), ...(backups[0] ? { backup: backups[0] } : {}) };
@@ -354,7 +355,7 @@ function createAiService(io) {
     async view(req) {
       const text = typeof req.text === 'string' ? req.text : await readText(req.deck);
       const { all, ctx, paradigms } = await planContext(req.dirs);
-      const view = plan.deckPlan(text.replace(/^﻿/, ''), ctx);
+      const view = plan.deckPlan(text.replace(/^\uFEFF/, ''), ctx);
       const slim = (p) => ({ name: p.name, title: p.title, summary: p.summary, color: p.color, ...(p.iconPath ? { iconPath: p.iconPath } : {}), target: p.target, primary: p.primary, configDir: p.configDir, path: p.path, ...(p.legacy ? { legacy: true } : {}) });
       return {
         ...view,
@@ -383,7 +384,7 @@ function createAiService(io) {
     if (!(await exists(aiPath))) return {};
     const raw = await readText(aiPath);
     let j = null;
-    try { j = JSON.parse(raw.replace(/^﻿/, '')); } catch { /* below */ }
+    try { j = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { /* below */ }
     if (!j || typeof j !== 'object' || Array.isArray(j)) {
       if (forWrite) throw new Error(`${aiPath} is not a JSON object — not overwritten.`);
       return { problem: `${aiPath} is not a JSON object` };
@@ -472,7 +473,7 @@ function createAiService(io) {
       const kind = req.kind === 'presenter' ? 'presenter' : 'audience';
       const text = await deckTextOf(req, deck);
       const { all, ctx } = await planContext(req.dirs);
-      const planView = plan.deckPlan(String(text).replace(/^﻿/, ''), ctx);
+      const planView = plan.deckPlan(String(text).replace(/^\uFEFF/, ''), ctx);
       return mutateAi(deck, (ai) => {
         const previous = checks.checksOf(ai)[kind][0] || null;
         const run = checks.newRun({
@@ -577,10 +578,20 @@ function createAiService(io) {
     const live = {};
     const blocks = splitBlocks(String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
     try {
-      const flow = await readText(review.flowPathFor(deck));
-      const a = story.storyView(flow.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), blocks).analysis;
-      live.story = { errors: a.errors, warnings: a.warnings };
-    } catch { /* no flow: no numbers */ }
+      // the deck's story (@story / @beat) with the graphs it routes through
+      const model = story.parseDeckStory(String(text || ''));
+      if (model.sheet || model.beats.length || model.branches.length) {
+        const kgs = [];
+        for (const w of (model.knowledge ? model.knowledge.paths : [])) {
+          const p = story.resolveKgPath(deck, w);
+          let m = null;
+          try { m = p ? knowledge.parseKnowledge(await readText(p)) : null; } catch { m = null; }
+          kgs.push(m && m.ok ? { written: w, path: p, ok: true, model: m } : { written: w, path: p, ok: false, error: 'unreadable' });
+        }
+        const a = story.analyzeStory(model, kgs, review.slideFacts(model.blocks.map((b) => b.text)));
+        live.story = { errors: a.summary.errors, warnings: a.summary.warnings };
+      }
+    } catch { /* no story: no numbers */ }
     try {
       const raw = await readText(review.reviewPathFor(deck)).catch(() => null);
       const file = raw == null ? null : review.parseReview(raw, deck);

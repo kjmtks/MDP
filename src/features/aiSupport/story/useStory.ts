@@ -1,185 +1,269 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '../../../api/apiClient';
 import { REVIEW_CHANGED_EVENT } from '../../review/useDeckReview';
-import { refreshTreeFor, SYNC_TABS_EVENT } from '../../fileTree/treeEvents';
-import { reportError } from '../../../components/error/errorReporter';
-import type { StoryOp, StoryPositions, StoryResult } from './storyTypes';
+import { refreshTreeFor } from '../../fileTree/treeEvents';
+import { notify, reportError } from '../../../components/error/errorReporter';
+import { AI_CHANGED_EVENT } from '../aiEvents';
+import type { AiSupportShared } from '../../../pages/EditorPage/dock/DockContext';
+import type { KgApplyResult, KgOp, StoryApplyResult, StoryOp, StoryPositions, StoryViewResult } from './storyTypes';
+import { diffEdit } from './storyTypes';
 import { t, useLang } from '../../../i18n';
 
-interface HistoryEntry { before: string; after: string; label: string }
+type HistoryEntry =
+  | { kind: 'deck'; before: string; after: string; label: string }
+  | { kind: 'kg'; path: string; before: string; after: string; label: string };
 
-/** The previewed deck's story graph (app/storyService.cjs through storyCompute): read
- *  when the deck changes, when its flow is written elsewhere (an AI's patch_story /
- *  write_flow, the editor saving it), when the window gets the focus back and — a
- *  moment after — when its slides change. Every edit is an operation on the file;
- *  undo / redo write the whole text back, never over a change made meanwhile. */
-export function useStory(deckPath: string | null, deckText: (() => string | null) | undefined, slidesKey: unknown) {
+const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method 'storyCompute': (Error: )?/, '');
+
+/** The previewed deck's story (app/storyService.cjs through storyCompute): its route
+ *  through the knowledge graphs it names. Read when the deck changes, when an AI or
+ *  another window writes the deck or a graph, when the window gets the focus back, and —
+ *  a moment after, without reading the graphs again — when the deck's slides change.
+ *  A story edit is computed by the service and applied to the EDITOR (one undo step
+ *  there, saved with the deck); a graph edit is written to its .kg.json at once. The
+ *  panel's own undo / redo goes back through both, never over a change made meanwhile. */
+export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
   useLang();
-  const [res, setRes] = useState<StoryResult | null>(null);
+  const deckPath = ai?.deckPath || null;
+  const [res, setRes] = useState<StoryViewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [hist, setHist] = useState({ undo: '', redo: '' });
   const undoRef = useRef<HistoryEntry[]>([]);
   const redoRef = useRef<HistoryEntry[]>([]);
   const pathRef = useRef(deckPath);
-  const textRef = useRef(deckText);
-  useEffect(() => { textRef.current = deckText; }, [deckText]);
+  const aiRef = useRef(ai);
+  useEffect(() => { aiRef.current = ai; }, [ai]);
+  const known = useRef<Record<string, string>>({});
+  const positions = useRef<StoryPositions | null>(null);
   const seq = useRef(0);
-  const histChanged = () => setHist({
+  const histChanged = useCallback(() => setHist({
     undo: undoRef.current.length ? undoRef.current[undoRef.current.length - 1].label : '',
     redo: redoRef.current.length ? redoRef.current[redoRef.current.length - 1].label : '',
-  });
-  const editorText = () => {
-    try { const t = textRef.current ? textRef.current() : null; return typeof t === 'string' ? t : undefined; } catch { return undefined; }
+  }), []);
+  const editorText = (): string | null => {
+    try { const v = aiRef.current?.deckText(); return typeof v === 'string' ? v : null; } catch { return null; }
   };
 
-  const load = useCallback(async () => {
+  /** `full` reads the graphs and the layout again; otherwise only the deck is read
+   *  (the editor's text) against the graphs as they were. */
+  const load = useCallback(async (full = true) => {
     const deck = pathRef.current;
     if (!deck) { setRes(null); setError(null); return; }
     const my = ++seq.current;
     try {
-      const r = await apiClient.storyCompute({ fn: 'view', deckPath: deck, deckText: editorText() });
+      const txt = editorText();
+      const r = await apiClient.storyCompute<StoryViewResult>({
+        fn: 'view', deckPath: deck, ...(txt != null ? { deckText: txt } : {}),
+        ...(full ? {} : { known: known.current, ...(positions.current ? { positions: positions.current } : {}) }),
+      });
       if (my !== seq.current || deck !== pathRef.current) return;
+      known.current = { ...(full ? {} : known.current), ...(r.kgTexts || {}) };
+      positions.current = r.positions || {};
       setRes(r);
       setError(null);
     } catch (e) {
       if (my !== seq.current) return;
-      setError(e instanceof Error ? e.message : String(e));
+      setError(msgOf(e));
     }
   }, []);
 
-  // another deck: its own graph and history
+  // another deck: its own story, graphs and history
   const [shownDeck, setShownDeck] = useState(deckPath);
   if (shownDeck !== deckPath) { setShownDeck(deckPath); setRes(null); setError(null); setHist({ undo: '', redo: '' }); }
   useEffect(() => {
     pathRef.current = deckPath;
     undoRef.current = [];
     redoRef.current = [];
-    void load();
+    known.current = {};
+    positions.current = null;
+    void load(true);
   }, [deckPath, load]);
 
-  // written elsewhere, or the window back in front
+  // written elsewhere (an AI's patch_story / patch_knowledge, a graph saved in the
+  // editor), or the window back in front
+  const resRef = useRef<StoryViewResult | null>(null);
+  useEffect(() => { resRef.current = res; }, [res]);
   useEffect(() => {
+    const mine = (paths: string[] | undefined, path?: string) => {
+      const cur = resRef.current;
+      const kgs = cur ? cur.knowledge.map((k) => k.path) : [];
+      const list = [...(paths || []), ...(path ? [path] : [])];
+      return !list.length || list.some((p) => p === pathRef.current || kgs.includes(p));
+    };
     const onChanged = (e: Event) => {
-      const d = (e as CustomEvent<{ path?: string; source?: string }>).detail || {};
+      const d = (e as CustomEvent<{ path?: string; paths?: string[]; source?: string }>).detail || {};
       if (d.source === 'story') return;
-      if (!d.path || d.path === pathRef.current) void load();
+      if (mine(d.paths, d.path)) void load(true);
     };
     const onSaved = (e: Event) => {
       const p = (e as CustomEvent<{ path?: string }>).detail?.path;
-      if (p && res && p === res.flowPath) void load();
+      if (p && /\.kg\.json$/i.test(p) && mine([p])) void load(true);
     };
     let last = 0;
-    const onFocus = () => { if (Date.now() - last > 2000) { last = Date.now(); void load(); } };
+    const onFocus = () => { if (Date.now() - last > 2000) { last = Date.now(); void load(true); } };
     window.addEventListener(REVIEW_CHANGED_EVENT, onChanged);
+    window.addEventListener(AI_CHANGED_EVENT, onChanged);
     window.addEventListener('mdp-file-saved', onSaved);
     window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener(REVIEW_CHANGED_EVENT, onChanged);
+      window.removeEventListener(AI_CHANGED_EVENT, onChanged);
       window.removeEventListener('mdp-file-saved', onSaved);
       window.removeEventListener('focus', onFocus);
     };
-  }, [load, res]);
+  }, [load]);
 
-  // the slides changed (an @id added, a slide moved): the same flow against the new
-  // slides, a moment later — the flow and the layout are not read again (a flow behind
-  // an SSH link is not fetched on every edit of the deck)
-  const resRef = useRef<StoryResult | null>(null);
-  useEffect(() => { resRef.current = res; }, [res]);
+  // the deck's slides changed (typing, an undo in the editor): the story again, a moment later
   const firstSlides = useRef(true);
   useEffect(() => {
     if (firstSlides.current) { firstSlides.current = false; return undefined; }
-    const t = setTimeout(() => {
-      const deck = pathRef.current;
-      const cur = resRef.current;
-      if (!deck || !cur || cur.deck !== deck) { void load(); return; }
-      const my = ++seq.current;
-      apiClient.storyCompute({ fn: 'view', deckPath: deck, deckText: editorText(), flowText: cur.text, exists: cur.exists })
-        .then((r) => { if (my === seq.current && deck === pathRef.current) setRes((prev) => ({ ...r, positions: prev?.positions ?? r.positions })); })
-        .catch(() => { /* the next full read puts it right */ });
-    }, 500);
-    return () => clearTimeout(t);
+    const tm = setTimeout(() => { void load(false); }, 400);
+    return () => clearTimeout(tm);
   }, [slidesKey, load]);
 
-  // after a write: the open flow tab follows, the tree shows the file, the Review panel,
-  // the presenter's flow step and the pins read it again
-  const afterWrite = (r: StoryResult) => {
-    window.dispatchEvent(new CustomEvent(SYNC_TABS_EVENT, { detail: { paths: [r.flowPath] } }));
-    refreshTreeFor([r.flowPath]);
-    window.dispatchEvent(new CustomEvent(REVIEW_CHANGED_EVENT, { detail: { path: r.deck, source: 'story' } }));
-  };
+  const record = useCallback((e: HistoryEntry) => {
+    undoRef.current.push(e);
+    if (undoRef.current.length > 100) undoRef.current.shift();
+    redoRef.current = [];
+    histChanged();
+  }, [histChanged]);
 
-  /** Apply operations; resolves to the result (null when it failed — said in a toast). */
-  const apply = useCallback(async (ops: StoryOp[], label: string): Promise<StoryResult | null> => {
+  /** Story operations, applied to the deck in the editor (one undo step there). */
+  const apply = useCallback(async (ops: StoryOp[], label: string): Promise<StoryApplyResult | null> => {
     const deck = pathRef.current;
-    if (!deck || !ops.length) return null;
+    const a = aiRef.current;
+    if (!deck || !a || !ops.length) return null;
+    const text = editorText();
+    if (text == null) { reportError(t('Open the deck in the editor to change its story.'), { severity: 'warning' }); return null; }
     setBusy(true);
     seq.current++;
     try {
-      const r = await apiClient.storyCompute({ fn: 'edit', deckPath: deck, ops, deckText: editorText(), title: undefined });
+      const r = await apiClient.storyCompute<StoryApplyResult>({ fn: 'apply', deckPath: deck, ops, deckText: text, known: known.current, ...(positions.current ? { positions: positions.current } : {}) });
       if (deck !== pathRef.current) return null;
-      if (r.changed && typeof r.before === 'string') {
-        undoRef.current.push({ before: r.before, after: r.text, label });
-        if (undoRef.current.length > 100) undoRef.current.shift();
-        redoRef.current = [];
-        histChanged();
-        afterWrite(r);
+      if (!r.changed) return r;
+      if (!a.applyDeckEdit(text, r.edit)) {
+        reportError(t('The deck changed meanwhile — nothing was changed; try again.'), { severity: 'warning' });
+        return null;
       }
-      setRes((prev) => ({ ...r, positions: prev?.positions ?? r.positions }));
-      setError(null);
+      record({ kind: 'deck', before: r.before, after: r.text, label });
+      known.current = { ...known.current, ...(r.kgTexts || {}) };
+      const nv = r.view;
+      if (nv) setRes((prev) => (prev ? { ...prev, view: nv, knowledge: r.knowledge || prev.knowledge } : prev));
       return r;
     } catch (e) {
-      reportError(t('Story: {message}', { message: e instanceof Error ? e.message.replace(/^Error invoking remote method 'storyCompute': (Error: )?/, '') : String(e) }), { severity: 'warning' });
+      reportError(t('Story: {message}', { message: msgOf(e) }), { severity: 'warning' });
       return null;
     } finally { setBusy(false); }
-  }, []);
+  }, [record]);
+
+  /** Operations on a knowledge graph — written to its file at once. */
+  const applyKg = useCallback(async (path: string, ops: KgOp[], label: string, opts: { create?: boolean; graphLabel?: string; lang?: string; quiet?: boolean } = {}): Promise<KgApplyResult | null> => {
+    if (!path || (!ops.length && !opts.create)) return null;
+    setBusy(true);
+    try {
+      const r = await apiClient.storyCompute<KgApplyResult>({ fn: 'kgApply', path, ops, ...(opts.create ? { create: true, label: opts.graphLabel, lang: opts.lang } : {}) });
+      if (r.changed && typeof r.before === 'string') {
+        if (!opts.quiet) record({ kind: 'kg', path, before: r.before, after: r.text, label });
+        known.current = { ...known.current, [path]: r.text };
+        if (r.created) refreshTreeFor([path]);
+      }
+      void load(false);
+      return r;
+    } catch (e) {
+      reportError(t('Knowledge graph: {message}', { message: msgOf(e) }), { severity: 'warning' });
+      return null;
+    } finally { setBusy(false); }
+  }, [load, record]);
 
   const step = useCallback(async (dir: 'undo' | 'redo') => {
-    const deck = pathRef.current;
     const from = dir === 'undo' ? undoRef.current : redoRef.current;
     const to = dir === 'undo' ? redoRef.current : undoRef.current;
     const e = from.pop();
-    if (!deck || !e) return;
-    setBusy(true);
-    seq.current++;
-    try {
-      const r = await apiClient.storyCompute(dir === 'undo'
-        ? { fn: 'write', deckPath: deck, text: e.before, expect: e.after, deckText: editorText() }
-        : { fn: 'write', deckPath: deck, text: e.after, expect: e.before, deckText: editorText() });
-      if (r.conflict) {
-        // changed meanwhile (the editor, an AI): the history no longer fits the file
-        undoRef.current = [];
-        redoRef.current = [];
-        reportError(t('The flow file changed meanwhile — nothing was undone; the story shows the file as it is now.'), { severity: 'warning' });
-      } else {
-        to.push(e);
-        afterWrite(r);
-      }
+    const a = aiRef.current;
+    if (!e || !a) return;
+    const want = dir === 'undo' ? e.before : e.after;
+    const have = dir === 'undo' ? e.after : e.before;
+    const gone = () => {
+      undoRef.current = [];
+      redoRef.current = [];
       histChanged();
-      setRes((prev) => ({ ...r, positions: prev?.positions ?? r.positions }));
+      reportError(t('Changed meanwhile — nothing was undone; the story shows it as it is now.'), { severity: 'warning' });
+    };
+    setBusy(true);
+    try {
+      if (e.kind === 'deck') {
+        const text = editorText();
+        if (text == null || text !== have || !a.applyDeckEdit(text, diffEdit(have, want))) { gone(); return; }
+      } else {
+        const r = await apiClient.storyCompute<KgApplyResult>({ fn: 'kgWrite', path: e.path, text: want, expect: have });
+        if (r.conflict) { gone(); return; }
+        known.current = { ...known.current, [e.path]: want };
+      }
+      to.push(e);
+      histChanged();
+      void load(false);
     } catch (err) {
       from.push(e);
-      reportError(t('Story: {message}', { message: err instanceof Error ? err.message : String(err) }), { severity: 'warning' });
+      reportError(t('Story: {message}', { message: msgOf(err) }), { severity: 'warning' });
     } finally { setBusy(false); }
-  }, []);
+  }, [load, histChanged]);
 
-  /** The person's layout (`.ai.json`): `replace` = the whole layout (auto layout = {}). */
-  const savePositions = useCallback(async (positions: Record<string, { x: number; y: number } | null>, replace = false) => {
+  /** Where the person put nodes: a graph's node into its file, the deck's own entries
+   *  into the deck's records (`replace` = the whole layout of the deck's entries). */
+  const savePositions = useCallback(async (moved: Record<string, { x: number; y: number } | null>, replace = false) => {
     const deck = pathRef.current;
-    if (!deck) return;
-    // shown at once; the file follows
-    setRes((prev) => {
-      if (!prev) return prev;
-      const next: StoryPositions = replace ? {} : { ...(prev.positions || {}) };
-      for (const [id, p] of Object.entries(positions)) { if (p) next[id] = { x: Math.round(p.x), y: Math.round(p.y) }; else delete next[id]; }
-      return { ...prev, positions: next };
-    });
-    try {
-      await apiClient.storyCompute({ fn: 'positions', deckPath: deck, positions, replace });
-    } catch (e) {
-      reportError(t('Story layout not saved: {message}', { message: e instanceof Error ? e.message : String(e) }), { severity: 'warning' });
+    const cur = resRef.current;
+    if (!deck || !cur) return;
+    const local: Record<string, { x: number; y: number } | null> = {};
+    const byKg = new Map<string, Record<string, { x: number; y: number } | null>>();
+    for (const [key, p] of Object.entries(moved)) {
+      const n = cur.view.map.nodes.find((x) => x.key === key);
+      if (n && n.ref && n.kg) {
+        const m = byKg.get(n.kg) || {};
+        m[n.ref] = p ? { x: Math.round(p.x), y: Math.round(p.y) } : null;
+        byKg.set(n.kg, m);
+      } else local[key] = p;
     }
-  }, []);
+    try {
+      for (const [path, pos] of byKg) await applyKg(path, [{ op: 'moveNodes', positions: pos }], t('move'), { quiet: true });
+      if (Object.keys(local).length || replace) {
+        const r = await apiClient.storyCompute<{ positions: StoryPositions }>({ fn: 'positions', deckPath: deck, positions: local, replace });
+        positions.current = r.positions;
+        setRes((prev) => (prev ? { ...prev, positions: r.positions } : prev));
+      }
+    } catch (e) {
+      reportError(t('Story layout not saved: {message}', { message: msgOf(e) }), { severity: 'warning' });
+    }
+  }, [applyKg]);
 
-  return { res, error, busy, apply, undo: () => step('undo'), redo: () => step('redo'), canUndo: hist.undo, canRedo: hist.redo, savePositions, reload: load };
+  /** The retired flow file moved into the deck: the story written into the editor, the
+   *  deck saved, then the file put away in .mdp/mcp-backups (never before the deck holds it). */
+  const importLegacy = useCallback(async () => {
+    const deck = pathRef.current;
+    const a = aiRef.current;
+    if (!deck || !a) return false;
+    const r = await apply([{ op: 'importFlow' }], t('move the flow into the deck'));
+    if (!r || !r.changed) return false;
+    const saved = a.saveDeck ? await a.saveDeck() : false;
+    if (!saved) {
+      notify(t('The story is in the deck now — save the deck; the old flow file stays until then.'), { severity: 'info' });
+      return true;
+    }
+    try {
+      const done = await apiClient.storyCompute<{ retired: boolean; movedTo?: string; flow: string }>({ fn: 'retireFlow', deckPath: deck });
+      if (done.retired) refreshTreeFor([done.flow]);
+    } catch (e) {
+      reportError(t('Story: {message}', { message: msgOf(e) }), { severity: 'warning' });
+    }
+    window.dispatchEvent(new CustomEvent(REVIEW_CHANGED_EVENT, { detail: { path: deck, source: 'story' } }));
+    void load(true);
+    return true;
+  }, [apply, load]);
+
+  return {
+    res, error, busy,
+    apply, applyKg, undo: () => step('undo'), redo: () => step('redo'), canUndo: hist.undo, canRedo: hist.redo,
+    savePositions, importLegacy, reload: () => load(true),
+  };
 }

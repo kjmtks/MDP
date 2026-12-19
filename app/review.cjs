@@ -476,13 +476,7 @@ function flowTemplate(title) {
  *  file), the deck's facts, the newest snapshot, the Claude Code kit (null = unknown —
  *  the web). Each check: ok, and when not, `fix` = who does it: "loop" (the review loop
  *  itself), "loop + you" (the loop drafts it, the person confirms), "you", "optional". */
-function readinessChecks({ personas = [], skills = [], flow = null, facts = [], lastSnapshot = null, kit = null }) {
-  const noId = facts.filter((f) => !f.cover && !f.hidden && !f.id).length;
-  const flowProblems = flow ? [
-    flow.missing.length && `${flow.missing.length} id(s) no slide has`, flow.unnamed.length && `${flow.unnamed.length} slide(s) no step names`,
-    flow.noId.length && `${flow.noId.length} slide(s) without @id`, flow.noSlides.length && `step(s) ${flow.noSlides.join(', ')} name no slide`,
-    flow.noQuestion.length && `step(s) ${flow.noQuestion.join(', ')} without the students' question`,
-  ].filter(Boolean) : [];
+function readinessChecks({ personas = [], skills = [], story = null, lastSnapshot = null, kit = null }) {
   const checks = [
     personas.length
       ? { item: 'audience', ok: true, note: `${personas.length} persona(s) from ${personas[0].configDir}: ${personas.map((x) => x.name + (x.primary ? ' (primary)' : '')).join(', ')}` }
@@ -490,14 +484,14 @@ function readinessChecks({ personas = [], skills = [], flow = null, facts = [], 
     skills.length
       ? { item: 'skills', ok: true, note: skills.join(', ') }
       : { item: 'skills', ok: false, fix: 'optional', note: 'No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.' },
-    flow == null
-      ? { item: 'flow', ok: false, fix: 'loop', note: 'No flow file: the loop has the reviser write one from the deck first (write_flow).' }
-      : flowProblems.length || !flow.steps
-        ? { item: 'flow', ok: false, fix: 'loop', note: `${flow.steps} step(s): ${flowProblems.join('; ') || 'no step'}` }
-        : { item: 'flow', ok: true, note: `${flow.steps} step(s), clean` },
-    noId
-      ? { item: 'slide ids', ok: false, fix: 'loop', note: `${noId} content slide(s) without an invisible <!-- @id … --> (the flow names slides by it): the reviser adds them with the flow.` }
-      : { item: 'slide ids', ok: true, note: 'every content slide has an @id' },
+    // the deck's story (@story / @beat in the deck — app/story.cjs; `story` = its check)
+    !story || !story.beats
+      ? (story && story.legacyFlow
+        ? { item: 'story', ok: false, fix: 'loop', note: 'The story is still in the old flow file: the loop moves it into the deck first (patch_story importFlow).' }
+        : { item: 'story', ok: false, fix: 'loop', note: 'No story in the deck: the loop has the reviser write one from the deck first (patch_story).' })
+      : story.errors || story.inNoBeat
+        ? { item: 'story', ok: false, fix: 'loop', note: `${story.beats} beat(s): ${[story.errors ? `${story.errors} error(s)` : '', story.inNoBeat ? `${story.inNoBeat} slide(s) in no beat` : ''].filter(Boolean).join('; ')}` }
+        : { item: 'story', ok: true, note: story.warnings ? `${story.beats} beat(s), ${story.warnings} warning(s)` : `${story.beats} beat(s), clean` },
     lastSnapshot
       ? { item: 'snapshot', ok: true, note: `last: "${lastSnapshot.label}" (${lastSnapshot.at})` }
       : { item: 'snapshot', ok: false, fix: 'loop', note: 'None yet: the loop takes one before it starts.' },

@@ -17,13 +17,7 @@ import { mdpBus } from '../../features/bus/mdpBus';
 import { sendFocus, useBusFocus } from '../../features/focus/focusBus';
 import { cleanCue, cueInForce } from '../../features/focus/focusState';
 import { lineCues, presentMarkers, pressEnd, pressesLeft, pressStart, slideScript } from '../../features/autoplay/autoplay';
-import { questionOf, slideFacts, stepOfSlides, type FlowStep } from '../../features/review/reviewModel';
-
-/** A field of a flow step by any of its labels (a Japanese or an English flow file). */
-const stepField = (step: FlowStep, label: RegExp) => {
-  const k = Object.keys(step.fields).find((x) => label.test(x));
-  return k ? step.fields[k] : '';
-};
+import type { PresenterBeat } from '../../features/aiSupport/story/storyTypes';
 import { RichText } from '../../features/review/RichText';
 import { registerParsedModule, clearAllModules } from '../../features/modules/moduleManager';
 import { registerParsedEffect, clearAllEffects } from '../../features/effects/effectManager';
@@ -58,8 +52,8 @@ interface SyncData {
   step?: number;
   // How far → has gone through the current slide's script (presentMarkers).
   cuePos?: number;
-  // The lecture's flow (its understanding design): the steps, for the slide's step.
-  flow?: FlowStep[] | null;
+  // The deck's story: its beats, for the slide's beat (the key keeps its old name).
+  flow?: PresenterBeat[] | null;
   slideSize: { width: number; height: number };
   themeCssUrl?: string;
   // Workspace-font CSS (@font-face + folder font variables) from the main window.
@@ -203,15 +197,14 @@ export default function PresenterPage() {
   const [breath, setBreath] = useState(() => { try { return localStorage.getItem(BREATH_KEY) !== '0'; } catch { return true; } });
   const toggleBreath = () => setBreath((v) => { try { localStorage.setItem(BREATH_KEY, v ? '0' : '1'); } catch { /* ignore */ } return !v; });
   const scriptInner = useMemo(() => ({ __html: (breath && currentSlide?.scriptBreathHtml) || currentSlide?.scriptHtml || '' }), [breath, currentSlide?.scriptHtml, currentSlide?.scriptBreathHtml]);
-  // The lecture's flow: the step of the slide on screen (a step runs from the first
-  // slide it names to the next step's).
-  const [flowSteps, setFlowSteps] = useState<FlowStep[] | null>(null);
-  const flowStep = useMemo(() => {
-    if (!flowSteps?.length) return null;
-    const facts = slideFacts(['', ...slides.map((s) => String(s?.raw || ''))]);
-    const n = stepOfSlides({ title: '', steps: flowSteps }, facts)[currentIndex] || 0;
-    return flowSteps.find((s) => s.n === n) || null;
-  }, [flowSteps, slides, currentIndex]);
+  // The deck's story: the beat of the slide on screen (a beat runs from the slide its
+  // @beat is on to the slide before the next beat). Slide numbers are 1-based.
+  const [beats, setBeats] = useState<PresenterBeat[] | null>(null);
+  const beat = useMemo(() => {
+    if (!beats?.length) return null;
+    const n = currentIndex + 1;
+    return beats.find((b) => b.from <= n && n <= b.to) || null;
+  }, [beats, currentIndex]);
   // What the focus chips have pointed at on this slide (shown here as on the
   // slideshow), and which chips are on — a chip clicked again takes its cue away.
   const shownFocus = useBusFocus(currentIndex);
@@ -321,7 +314,7 @@ export default function PresenterPage() {
         if (typeof data.index === 'number') setCurrentIndex(data.index);
         if (typeof data.step === 'number') setStep(data.step);
         setCuePos(typeof data.cuePos === 'number' ? data.cuePos : 0);
-        setFlowSteps(Array.isArray(data.flow) ? data.flow : null);
+        setBeats(Array.isArray(data.flow) ? data.flow.filter((b) => b && typeof b.from === 'number') : null);
         if (data.slideSize) setSlideSize(data.slideSize);
         if ('basePath' in data) setBasePath(data.basePath);
         if (data.allDrawings) syncDrawings(data.allDrawings);
@@ -809,18 +802,18 @@ export default function PresenterPage() {
                         Script markers ([[step]], [[emit…]]) render as inline CHIPS:
                         clicking one fires the same event the narrated auto-play
                         would fire at that point (step-advance / mdpBus emit). */}
-                    {/* The step of the lecture's flow this slide is in (the flow file
-                        beside the deck): its claim, the students' question, the
-                        sentence that should land, the link to the next step. */}
-                    {flowStep && (
-                      <div className="presenter-flow-step" style={{ margin: '0 0 10px', padding: '6px 10px', borderRadius: 6, background: '#262b33', borderLeft: '3px solid #a78bfa', fontSize: '0.85rem', lineHeight: 1.5 }}>
-                        <div style={{ color: '#c4b5fd', fontWeight: 700 }}>
-                          {stepField(flowStep, /^(種類|kind|type)$/i) && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1e1e1e', background: '#c4b5fd', borderRadius: 8, padding: '0 6px', marginRight: 6, verticalAlign: 'middle' }}>{stepField(flowStep, /^(種類|kind|type)$/i)}</span>}
-                          {flowStep.num || flowStep.n}. <RichText text={flowStep.title} />
+                    {/* The beat of the deck's story this slide is in (its @beat): what
+                        it is about, the audience's question, what should land, the
+                        link to the next beat. */}
+                    {beat && (
+                      <div className="presenter-flow-step" style={{ margin: '0 0 10px', padding: '6px 10px', borderRadius: 6, background: '#262b33', borderLeft: '3px solid #f08c4a', fontSize: '0.85rem', lineHeight: 1.5 }}>
+                        <div style={{ color: '#fdba8c', fontWeight: 700 }}>
+                          {beat.kind && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1e1e1e', background: '#fdba8c', borderRadius: 8, padding: '0 6px', marginRight: 6, verticalAlign: 'middle' }}>{beat.kind}</span>}
+                          {beat.n}. <RichText text={beat.title} />
                         </div>
-                        {questionOf(flowStep) && <div><span style={{ color: '#a8a29e' }}>{t('Question:')}</span> <RichText text={questionOf(flowStep)} /></div>}
-                        {stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i) && <div><span style={{ color: '#a8a29e' }}>{t('Takeaway:')}</span> <RichText text={stepField(flowStep, /^(腹落ち|takeaway|lands?)$/i)} /></div>}
-                        {stepField(flowStep, /^(つなぎ|link|transition)$/i) && <div><span style={{ color: '#a8a29e' }}>{t('Leads to:')}</span> <RichText text={stepField(flowStep, /^(つなぎ|link|transition)$/i)} /></div>}
+                        {beat.question && <div><span style={{ color: '#a8a29e' }}>{t('Question:')}</span> <RichText text={beat.question} /></div>}
+                        {beat.insight && <div><span style={{ color: '#a8a29e' }}>{t('Takeaway:')}</span> <RichText text={beat.insight} /></div>}
+                        {beat.link && <div><span style={{ color: '#a8a29e' }}>{t('Leads to:')}</span> <RichText text={beat.link} /></div>}
                       </div>
                     )}
                     <div style={{ flexShrink: 0, marginBottom: 12 }}>

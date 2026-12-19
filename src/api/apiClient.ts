@@ -436,10 +436,11 @@ export const apiClient = {
     return j;
   },
 
-  // The story graph of a deck (app/storyService.cjs): the flow file as a graph + the
-  // analysis (view), edited by operations (edit), undo / redo by whole texts (write,
-  // refused over a file changed meanwhile), the person's layout (positions).
-  storyCompute: async (req: StoryRequest): Promise<StoryResult> => {
+  // The story of a deck and its knowledge graphs (app/storyService.cjs): the deck's
+  // @story / @beat / @branch read against its .kg.json files with the analysis (view),
+  // story edits computed for the editor (apply), graph edits written at once (kgApply,
+  // kgWrite — refused over a file changed meanwhile), the map's layout (positions).
+  storyCompute: async <T = StoryResult>(req: StoryRequest): Promise<T> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (isElectron()) return await (window as any).electronAPI.storyCompute(req);
     const res = await fetch(`${WEB_BASE}/api/story`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });

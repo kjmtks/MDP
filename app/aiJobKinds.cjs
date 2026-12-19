@@ -31,9 +31,9 @@ const KINDS = {
     needsDeck: true,
     minutes: [3, 10],
     steps: (job) => [
-      `1. get_story {deck: "${job.deck}"} to see the graph as it is, and read the deck with read_deck (a few slides at a time).`,
-      '2. Write the nodes with patch_story: claims, questions, examples, definitions, conclusions — each with its slides (#id; give a slide an @id with patch_deck if it has none), the main line (next: solid arrows) and the relations (dashed, labelled: 前提, 回収, 対比…).',
-      '3. Keep the author\'s numbers and the story sheet\'s text as they are.',
+      `1. get_story {path: "${job.deck}"} to see the story as it is (its notation comes with it; a deck whose story is still in an old flow file: move it in first with patch_story importFlow), and read the deck with read_deck (a few slides at a time).`,
+      '2. The knowledge: the graphs the deck names (get_knowledge); none → find the folder\'s (list_files {glob: "**/*.kg.json"}) or make one where the decks that share it can reach it (patch_knowledge {create: true}): the concepts, definitions, examples and results the deck rests on, with prerequisite relations (前提) and others in free words. Then patch_story setKnowledgeFiles.',
+      '3. Write the story with patch_story: the sheet (setSheet; setSheetField goal / assumed — what the audience already knows needs no slide), then a beat per stretch of slides (addBeat {slide, knowledge, fields: 問い / 腹落ち / つなぎ}), side paths where something off the route should stay in mind, branches for backup slides. Keep the author\'s text where there is one.',
       '4. analyze_story and fix what it reports that you can; list the rest in the summary.',
     ],
   },
@@ -43,8 +43,8 @@ const KINDS = {
     minutes: [5, 20],
     steps: (job) => [
       `1. snapshot_deck {path: "${job.deck}"} first (the person compares with it in the Review panel → Changes).`,
-      `2. get_story {deck: "${job.deck}"} and analyze_story; read the deck with read_deck.`,
-      '3. Reorder, merge and add slides so that they follow the main line (patch_deck, replace_slide, edit_slides …); keep each node\'s slides (#ids) in step with patch_story.',
+      `2. get_story {path: "${job.deck}"} and analyze_story; read the deck with read_deck.`,
+      '3. Reorder, merge and add slides so that they follow the route — knowledge before what needs it, the goals reached, a question opening each beat (patch_story moveBeat moves a beat with its slides; patch_deck, replace_slide, edit_slides … for the slides themselves).',
       '4. save_deck, then analyze_story and check_deck; report what is left.',
     ],
   },
@@ -53,8 +53,8 @@ const KINDS = {
     needsDeck: true,
     minutes: [2, 6],
     steps: (job) => [
-      `1. get_story {deck: "${job.deck}"}, analyze_story, and read the deck with read_deck.`,
-      '2. Do NOT write anything. Propose, as changes to nodes and arrows (add / remove / move a node, a main arrow, a relation), how to make the story easier to follow for its audience (get_slide_plan names who each page is for; get_persona tells who they are).',
+      `1. get_story {path: "${job.deck}"}, analyze_story, get_knowledge for its graphs, and read the deck with read_deck.`,
+      '2. Do NOT write anything. Propose, as changes to the route (a beat added, moved, merged or split; knowledge visited earlier or later; a side path; a goal), how to make the story easier to follow for its audience (get_slide_plan names who each page is for; get_persona tells who they are).',
       '3. Put the proposal in the finish_ai_job summary — one line per change, the reason after it.',
     ],
   },
@@ -149,7 +149,7 @@ function checkArgs(job, kind) {
 function kitAgent(name, server) {
   let raw;
   try { raw = fs.readFileSync(path.join(__dirname, 'claude-review', 'agents', `${name}.md`), 'utf8'); } catch { return null; }
-  const m = /^﻿?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
+  const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
   if (!m) return null;
   const field = (k) => ((new RegExp(`^${k}:[ \\t]*(.*)$`, 'm').exec(m[1]) || [])[1] || '').trim();
   const tools = [...new Set(field('tools').split(',').map((t) => t.trim()).filter(Boolean)

@@ -155,8 +155,8 @@ export function fmtMetric(unit: string | undefined, v: number | null | undefined
  *  'meta', in English): marked here for the dictionary, shown through t().
  *  KEEP IN STEP with TYPES and METRICS in app/strategy.cjs. */
 export const META_WORDS = [
-  N_('Story graph'), N_('Build or revise the story graph (the deck\'s flow file), reflecting the checks\' results.'),
-  N_('Make the slides'), N_('Make or revise the slides so that they follow the story graph.'),
+  N_('Story'), N_('Build or revise the deck\'s story (its route through the knowledge graphs), reflecting the checks\' results.'),
+  N_('Make the slides'), N_('Make or revise the slides so that they follow the story.'),
   N_('Audience check'), N_('Each audience persona the deck is for predicts how it takes each slide.'),
   N_('Presenter check'), N_('The presenter persona: can they give each slide comfortably, and what must they learn first.'),
   N_('Review round'), N_('One round of the reviewer and the reviser (the review findings on the slides).'),
@@ -172,8 +172,8 @@ export const META_WORDS = [
   N_('Presenter: comfortable, weighted by the targets'),
   N_('Presenter: mean mastery'),
   N_('Presenter: slides below ready (mastery < 60)'),
-  N_('Story graph: errors in its analysis'),
-  N_('Story graph: warnings in its analysis'),
+  N_('Story: errors in its analysis'),
+  N_('Story: warnings in its analysis'),
   N_('Review: open findings'),
   N_('Review: open major findings'),
   N_('Review: open major or minor findings to fix (not questions, not "later")'),

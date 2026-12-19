@@ -25,6 +25,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { Client } = require('ssh2');
+const records = require('./deckRecords.cjs');
 
 const expandHome = (p) => (p && p.startsWith('~')) ? path.join(os.homedir(), p.slice(1)) : p;
 const isFileSync = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -389,7 +390,7 @@ async function vfsList(target) {
   return entries.map((e) => ({ name: e.name, isDir: e.isDirectory() }));
 }
 
-async function vfsReadBuffer(target) {
+async function rawReadBuffer(target) {
   if (target.kind === 'ssh') {
     if (!cacheEnabled || !cacheDir) { const sftp = await getSftp(target.cfg); return await sftpCall(sftp, 'readFile', target.rpath); }
     const key = cacheKey(target.cfg, target.rpath);
@@ -415,7 +416,7 @@ async function vfsReadBuffer(target) {
   }
   return await fsp.readFile(target.abs);
 }
-async function vfsReadText(target) { return (await vfsReadBuffer(target)).toString('utf-8'); }
+
 
 async function vfsMkdirp(target) {
   if (target.kind === 'ssh') {
@@ -428,7 +429,7 @@ async function vfsMkdirp(target) {
   await fsp.mkdir(target.abs, { recursive: true });
 }
 
-async function vfsWrite(target, buffer) {
+async function rawWrite(target, buffer) {
   if (target.kind === 'ssh') {
     const sftp = await getSftp(target.cfg);
     const dir = target.rpath.replace(/\/[^/]*$/, '') || '/';
@@ -436,20 +437,29 @@ async function vfsWrite(target, buffer) {
     // The cached copy is stale from now on — a rewrite of the same size within the
     // same second (SFTP mtimes are whole seconds) would pass the revalidation.
     cacheForget(target.cfg, target.rpath);
-    return await sftpCall(sftp, 'writeFile', target.rpath, buffer);
+    const done = await sftpCall(sftp, 'writeFile', target.rpath, buffer);
+    // a deck just written is read again at once (the editor, the next save keeping its
+    // records): keep what was written as the cached copy, checked by the size and time now
+    if (cacheEnabled && cacheDir && records.isDeckTarget(target)) {
+      try {
+        const st = await sftpCall(sftp, 'stat', target.rpath);
+        if (st && st.size === buffer.length) cachePutFile(cacheKey(target.cfg, target.rpath), buffer, { rpath: target.rpath, host: target.cfg.host, mtime: st.mtime });
+      } catch { /* not cached: read again next time */ }
+    }
+    return done;
   }
   await fsp.mkdir(path.dirname(target.abs), { recursive: true });
   await fsp.writeFile(target.abs, buffer);
 }
 
-async function vfsRemove(target) {
+async function rawRemove(target) {
   if (target.kind === 'ssh') {
     const sftp = await getSftp(target.cfg);
     cacheForget(target.cfg, target.rpath);
     const st = await sftpCall(sftp, 'stat', target.rpath).catch(() => null);
     if (st && st.isDirectory()) {
       const list = await sftpCall(sftp, 'readdir', target.rpath);
-      for (const e of list) await vfsRemove({ kind: 'ssh', cfg: target.cfg, rpath: posixJoin(target.rpath, [e.filename]) });
+      for (const e of list) await rawRemove({ kind: 'ssh', cfg: target.cfg, rpath: posixJoin(target.rpath, [e.filename]) });
       return await sftpCall(sftp, 'rmdir', target.rpath);
     }
     return await sftpCall(sftp, 'unlink', target.rpath);
@@ -462,11 +472,11 @@ const childOf = (target, name) => target.kind === 'ssh'
   : { kind: 'local', abs: path.join(target.abs, name) };
 
 // `mtime` is in milliseconds (SFTP reports seconds).
-async function vfsStat(target) {
+async function rawStat(target) {
   if (target.kind === 'ssh') { const sftp = await getSftp(target.cfg); const s = await sftpCall(sftp, 'stat', target.rpath); return { isDir: s.isDirectory(), size: s.size, mtime: (s.mtime || 0) * 1000 }; }
   const s = await fsp.stat(target.abs); return { isDir: s.isDirectory(), size: s.size, mtime: s.mtimeMs };
 }
-async function vfsExists(target) { try { await vfsStat(target); return true; } catch { return false; } }
+
 
 async function vfsCopy(src, dst) {
   if ((await vfsStat(src)).isDir) {
@@ -478,6 +488,11 @@ async function vfsCopy(src, dst) {
 }
 
 async function vfsRename(src, dst) {
+  if (records.sideOfTarget(src) || records.sideOfTarget(dst)) {
+    await vfsWrite(dst, await vfsReadBuffer(src));
+    await vfsRemove(src);
+    return;
+  }
   if (src.kind === 'ssh' && dst.kind === 'ssh') {
     const sftp = await getSftp(src.cfg);
     cacheForget(src.cfg, src.rpath);
@@ -485,9 +500,48 @@ async function vfsRename(src, dst) {
     return await sftpCall(sftp, 'rename', src.rpath, dst.rpath);
   }
   if (src.kind === 'local' && dst.kind === 'local') return await fsp.rename(src.abs, dst.abs);
-  // Cross-backend move: copy bytes then remove the source.
-  await vfsWrite(dst, await vfsReadBuffer(src));
-  await vfsRemove(src);
+  // Cross-backend move: copy the bytes (a deck with its records) then remove the source.
+  await rawWrite(dst, await rawReadBuffer(src));
+  await rawRemove(src);
+}
+
+// ---- a deck's records (app/deckRecords.cjs) ----------------------------------------
+// What every caller goes through: a deck (`*.slide.md`) READ never shows the records block
+// at its end, a deck WRITTEN keeps the block on disk, and the old side files
+// (`<deck minus .md>.review.json`, `.rehearsals.json`, `.ai.json`) are virtual — read from
+// and written into the deck. `vfsReadBufferRaw` = the bytes as they are (backups, moves).
+const recordsLayer = records.createLayer({ readRaw: rawReadBuffer, writeRaw: rawWrite, statRaw: rawStat, removeRaw: rawRemove });
+async function vfsReadBuffer(target) {
+  const side = records.sideOfTarget(target);
+  if (side) return Buffer.from(await recordsLayer.readSide(target, side), 'utf-8');
+  const buf = await rawReadBuffer(target);
+  if (!records.isDeckTarget(target) || buf.lastIndexOf(records.MARKER) < 0) return buf;
+  return Buffer.from(records.strip(buf.toString('utf-8')), 'utf-8');
+}
+const vfsReadBufferRaw = (target) => rawReadBuffer(target);
+async function vfsReadText(target) { return (await vfsReadBuffer(target)).toString('utf-8'); }
+async function vfsWrite(target, buffer) {
+  const side = records.sideOfTarget(target);
+  if (side) return recordsLayer.writeSide(target, side, buffer);
+  if (records.isDeckTarget(target)) return recordsLayer.writeDeck(target, buffer);
+  return rawWrite(target, buffer);
+}
+const vfsWriteRaw = (target, buffer) => rawWrite(target, buffer);
+async function vfsStat(target) {
+  const side = records.sideOfTarget(target);
+  return side ? recordsLayer.statSide(target, side) : rawStat(target);
+}
+async function vfsExists(target) { try { await vfsStat(target); return true; } catch { return false; } }
+async function vfsRemove(target) {
+  const side = records.sideOfTarget(target);
+  return side ? recordsLayer.removeSide(target, side) : rawRemove(target);
+}
+/** A deck's records object (null = none). */
+const vfsDeckRecords = (deckTarget) => recordsLayer.readRecords(deckTarget);
+/** Move an old side file into its deck now (true when there was one to move). */
+async function vfsAbsorbSide(sideTarget) {
+  const side = records.sideOfTarget(sideTarget);
+  return side ? recordsLayer.absorb(sideTarget, side) : false;
 }
 
 // Recursive, link-aware file tree. `linkType` is set on link nodes. SSH links and
@@ -605,6 +659,7 @@ module.exports = {
   resolve, resolveLinkFile, parseLink, buildTree, buildSubTree, closeAll,
   vfsList, vfsReadText, vfsReadBuffer, vfsWrite, vfsRemove, vfsRename, vfsMkdirp,
   vfsStat, vfsExists, vfsCopy, childOf, posixJoin,
+  vfsReadBufferRaw, vfsWriteRaw, vfsDeckRecords, vfsAbsorbSide,
   initLocalState, getBypassJump, setBypassJump,
   getCacheInfo, setCacheConfig, clearCache, prefetchDeck,
 };

@@ -11,7 +11,7 @@ import { N_, translate, useLang } from '../../../i18n';
 
 const menuProps = { slotProps: { paper: { sx: { ...storyMenuPaper.sx, maxHeight: 360 } } } };
 const USE_NAMES: Record<UseKind, string> = { audienceCheck: N_('Audience check'), presenterCheck: N_('Presenter check'), review: N_('Review findings'), ask: N_('The person\'s answers') };
-const SOURCE_NAMES: Record<string, string> = { audience: N_('Audience check'), presenter: N_('Presenter check'), story: N_('Story graph'), review: N_('Review') };
+const SOURCE_NAMES: Record<string, string> = { audience: N_('Audience check'), presenter: N_('Presenter check'), story: N_('Story'), review: N_('Review') };
 
 /** A text written when it loses the focus — Enter in a one-line field, Ctrl+Enter in a
  *  longer one; Escape puts it back. */

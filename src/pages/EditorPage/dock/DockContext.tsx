@@ -153,6 +153,9 @@ export interface AiSupportShared {
   /** One change of the previewed deck in the editor (one undo step), only while its
    *  text is still `expect` — false when it is not the open tab or has changed. */
   applyDeckEdit: (expect: string, edit: { from: number; to: number; insert: string }) => boolean;
+  /** Save the previewed deck when it is the open tab (as Ctrl+S) — true when it is saved
+   *  (or had nothing to save). */
+  saveDeck?: () => Promise<boolean>;
 }
 
 export interface EditorSharedProps {

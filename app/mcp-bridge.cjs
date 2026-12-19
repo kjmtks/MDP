@@ -327,7 +327,8 @@ async function backupFiles(baseDir, paths) {
   const saved = [];
   for (const rel of paths) {
     try {
-      const buf = await mdplink.vfsReadBuffer(vres(baseDir, rel));
+      // a deck's bytes as they are: its records block too (app/deckRecords.cjs)
+      const buf = await mdplink.vfsReadBufferRaw(vres(baseDir, rel));
       const bak = `.mdp/mcp-backups/${rel.replace(/[\\/]/g, '__')}.bak`;
       await mdplink.vfsWrite(vres(baseDir, bak, 'w'), buf);
       saved.push(bak);
@@ -709,6 +710,9 @@ const BUILTIN_DIRECTIVES = new Set([
   'note', 'script', 'time', 'pageclass', 'id', 'caption', 'cover', 'hide', 'draw', 'drawing', 'addstyle',
   'image', 'description', 'answer', 'answers', 'resolution', 'endbuild', 'endanswer', 'focus', 'endfocus',
   'audience', 'presenter-persona', 'paradigm', 'paradigms',
+  // the deck's story (app/story.cjs) and its records block (app/deckRecords.cjs — a read
+  // never shows it; listed for a deck read raw)
+  'knowledge', 'story', 'beat', 'branch', 'mdp-records',
 ]);
 
 // Lazy up to the closing `-->` (not `[^>]`, which truncates values containing '>').
@@ -1147,7 +1151,7 @@ function assertUtf8Writable(enc, deckPath) {
 // (one per deck path, overwritten each write) — off in the deck folders.
 async function backupDeck(baseDir, deckPath) {
   try {
-    const prev = await mdplink.vfsReadBuffer(vres(baseDir, deckPath));
+    const prev = await mdplink.vfsReadBufferRaw(vres(baseDir, deckPath));   // with its records block
     const flat = deckPath.replace(/[\\/]/g, '__');
     await mdplink.vfsMkdirp(vres(baseDir, '.mdp/mcp-backups', 'w'));
     await mdplink.vfsWrite(vres(baseDir, `.mdp/mcp-backups/${flat}.bak`, 'w'), prev);
@@ -1274,7 +1278,7 @@ async function verifyDeck(baseDir, deckPath) {
     ...(planned ? { plan: planned } : {}),
     ...(checked ? { checks: checked } : {}),
     ...(reviewed || {}),
-    note: `validate = syntax/unknown modules/params/structure (errors block rendering); lint = design advisories (use judgment); measure = overflow/empty issues only (all clear when \`issues\` is empty); ${focus ? 'focus = each focus cue\'s targets on the slide as it is when the cue acts (error = nothing drawn; warn = drawn somewhere unintended or not visible then) — the cues\' text-level notes are in validate; ' : ''}${glossary ? 'glossary = the folder\'s glossaries as this deck reads them (needless rubies, unread rows, conflicting readings); ' : ''}skills = the checklists of this folder\'s slide skills — review the deck against them. ${reviewed && reviewed.review ? 'review = the findings beside the deck (get_review lists them: the person\'s own comments first); ' : ''}${reviewed && reviewed.flow ? 'flow = the lecture\'s flow file against the slides (get_flow); ' : ''}severity: warn = likely issue, info = style nudge.`,
+    note: `validate = syntax/unknown modules/params/structure (errors block rendering); lint = design advisories (use judgment); measure = overflow/empty issues only (all clear when \`issues\` is empty); ${focus ? 'focus = each focus cue\'s targets on the slide as it is when the cue acts (error = nothing drawn; warn = drawn somewhere unintended or not visible then) — the cues\' text-level notes are in validate; ' : ''}${glossary ? 'glossary = the folder\'s glossaries as this deck reads them (needless rubies, unread rows, conflicting readings); ' : ''}skills = the checklists of this folder\'s slide skills — review the deck against them. ${reviewed && reviewed.review ? 'review = the findings beside the deck (get_review lists them: the person\'s own comments first); ' : ''}${reviewed && reviewed.story ? 'story = the deck\'s story: beats, errors, warnings, slides in no beat (get_story / analyze_story for the findings); ' : ''}severity: warn = likely issue, info = style nudge.`,
   };
 }
 
@@ -1282,9 +1286,10 @@ async function verifyDeck(baseDir, deckPath) {
 // review_readiness also says whether the Claude Code kit (the review subagents and
 // the loop skill) is installed — on the desktop, where Claude Code runs too.
 const kitStatus = process.versions.electron ? () => require('./claudeReviewKit.cjs').kitStatus() : null;
-const reviewTools = createReviewTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, splitBlocks, backupFiles, activeDeckPath, requireDeckPath, BOM, mdpChainDirs, kitStatus, applyExactEdits, readTextKeepingFormat, withFormat });
-// The story graph (app/storyTools.cjs): get_story / patch_story / analyze_story.
-const storyTools = createStoryTools({ mdplink, vres, rly, currentDeckText, requireDeckPath, activeDeckPath, backupFiles });
+const reviewTools = createReviewTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, splitBlocks, backupFiles, activeDeckPath, requireDeckPath, BOM, mdpChainDirs, kitStatus, applyExactEdits });
+// The deck's story and the knowledge graphs (app/storyTools.cjs): get_story / patch_story /
+// analyze_story, get_knowledge / patch_knowledge, absorb_deck_files.
+const storyTools = createStoryTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, requireDeckPath, activeDeckPath, backupFiles });
 // Personas, slide paradigms and the deck's plan directives (app/aiTools.cjs).
 const aiTools = createAiTools({ mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, backupFiles, activeDeckPath, requireDeckPath, mdpChainDirs, applyExactEdits, appendToSection, markSkillsRead, skillWasRead });
 // AI jobs (app/jobTools.cjs): the work the person queued in MDP, for any AI client.

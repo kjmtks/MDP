@@ -403,24 +403,19 @@ export function stepOfSlides(flow: Flow, facts: SlideFact[]): number[] {
 
 export type ReadinessFix = 'loop' | 'loop + you' | 'you' | 'optional';
 export interface ReadinessCheck { item: string; ok: boolean; fix?: ReadinessFix; note: string }
+/** The deck's story as the readiness check reads it (storyCompute `summary`'s `check`). */
+export interface StoryCheck { beats: number; errors: number; warnings: number; inNoBeat: number; legacyFlow: boolean }
 export interface ReadinessInput {
   personas?: { name: string; primary?: boolean; configDir: string }[];
   skills?: string[];
-  flow?: FlowCheck | null;
-  facts?: SlideFact[];
+  story?: StoryCheck | null;
   lastSnapshot?: { label: string; at: string } | null;
   kit?: { state: string; home: string } | null;
 }
 
 /** What a review of a deck needs, checked — the Review panel's "AI review" box (the
  *  MCP tool review_readiness runs the same in app/review.cjs: KEEP IN STEP). */
-export function readinessChecks({ personas = [], skills = [], flow = null, facts = [], lastSnapshot = null, kit = null }: ReadinessInput): { checks: ReadinessCheck[]; canStart: boolean } {
-  const noId = facts.filter((f) => !f.cover && !f.hidden && !f.id).length;
-  const flowProblems = flow ? [
-    flow.missing.length && `${flow.missing.length} id(s) no slide has`, flow.unnamed.length && `${flow.unnamed.length} slide(s) no step names`,
-    flow.noId.length && `${flow.noId.length} slide(s) without @id`, flow.noSlides.length && `step(s) ${flow.noSlides.join(', ')} name no slide`,
-    flow.noQuestion.length && `step(s) ${flow.noQuestion.join(', ')} without the students' question`,
-  ].filter((x): x is string => !!x) : [];
+export function readinessChecks({ personas = [], skills = [], story = null, lastSnapshot = null, kit = null }: ReadinessInput): { checks: ReadinessCheck[]; canStart: boolean } {
   const checks: ReadinessCheck[] = [
     personas.length
       ? { item: 'audience', ok: true, note: `${personas.length} persona(s) from ${personas[0].configDir}: ${personas.map((x) => x.name + (x.primary ? ' (primary)' : '')).join(', ')}` }
@@ -428,14 +423,14 @@ export function readinessChecks({ personas = [], skills = [], flow = null, facts
     skills.length
       ? { item: 'skills', ok: true, note: skills.join(', ') }
       : { item: 'skills', ok: false, fix: 'optional', note: 'No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.' },
-    flow == null
-      ? { item: 'flow', ok: false, fix: 'loop', note: 'No flow file: the loop has the reviser write one from the deck first (write_flow).' }
-      : flowProblems.length || !flow.steps
-        ? { item: 'flow', ok: false, fix: 'loop', note: `${flow.steps} step(s): ${flowProblems.join('; ') || 'no step'}` }
-        : { item: 'flow', ok: true, note: `${flow.steps} step(s), clean` },
-    noId
-      ? { item: 'slide ids', ok: false, fix: 'loop', note: `${noId} content slide(s) without an invisible <!-- @id … --> (the flow names slides by it): the reviser adds them with the flow.` }
-      : { item: 'slide ids', ok: true, note: 'every content slide has an @id' },
+    // the deck's story (@story / @beat in the deck — app/story.cjs)
+    !story || !story.beats
+      ? (story && story.legacyFlow
+        ? { item: 'story', ok: false, fix: 'loop', note: 'The story is still in the old flow file: the loop moves it into the deck first (patch_story importFlow).' }
+        : { item: 'story', ok: false, fix: 'loop', note: 'No story in the deck: the loop has the reviser write one from the deck first (patch_story).' })
+      : story.errors || story.inNoBeat
+        ? { item: 'story', ok: false, fix: 'loop', note: `${story.beats} beat(s): ${[story.errors ? `${story.errors} error(s)` : '', story.inNoBeat ? `${story.inNoBeat} slide(s) in no beat` : ''].filter(Boolean).join('; ')}` }
+        : { item: 'story', ok: true, note: story.warnings ? `${story.beats} beat(s), ${story.warnings} warning(s)` : `${story.beats} beat(s), clean` },
     lastSnapshot
       ? { item: 'snapshot', ok: true, note: `last: "${lastSnapshot.label}" (${lastSnapshot.at})` }
       : { item: 'snapshot', ok: false, fix: 'loop', note: 'None yet: the loop takes one before it starts.' },

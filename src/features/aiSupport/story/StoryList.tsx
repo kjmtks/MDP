@@ -1,97 +1,87 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { RichText } from '../../review/RichText';
-import type { StoryNode, StoryOp, StoryResult, StoryView } from './storyTypes';
-import { KIND_NONE_COLOR, QUESTION_LABEL, kindInfo, questionOf } from './storyTypes';
-import type { StorySel } from './StoryGraph';
+import type { StoryApplyResult, StoryOp, StorySel, StoryView } from './storyTypes';
+import { fieldOf, kindColor } from './storyTypes';
+import { pageLabel, pagesLabel } from './storyText';
 import { t, useLang } from '../../../i18n';
 
-interface Props {
+/** The story as a list: the beats in the deck's order (the route), each with its pages,
+ *  its knowledge and the fields the presenter reads; the branches where they stand.
+ *  ↑ ↓ move a beat with its slides. */
+export const StoryList: React.FC<{
   view: StoryView;
   sel: StorySel;
-  current: string | null;
+  currentBeat: string | null;
+  currentSlide: number | null;
   busy: boolean;
-  apply(ops: StoryOp[], label: string): Promise<StoryResult | null>;
+  apply(ops: StoryOp[], label: string): Promise<StoryApplyResult | null>;
   onSelect(sel: StorySel): void;
   onGoto(slide: number): void;
-}
-
-const LANDS = /^(腹落ち|takeaway|lands?)$/i;
-const LINK = /^(つなぎ|link|transition)$/i;
-
-/** The story as a list, in the order of its main line (then what is off it), every
- *  field of a step shown (the audience's question ?, what lands ✓, the link to the next
- *  →, the others by name) — the old Flow tab's view, editable: ↑ ↓ move a node (on an
- *  explicit main line it moves there too; in a file read in written order the written
- *  order IS the main line). */
-export const StoryList: React.FC<Props> = ({ view, sel, current, busy, apply, onSelect, onGoto }) => {
+}> = ({ view, sel, currentBeat, currentSlide, busy, apply, onSelect, onGoto }) => {
   useLang();
-  const order = useMemo(() => {
-    const byId = new Map(view.nodes.map((n) => [n.id, n]));
-    const main = view.analysis.summary.mainLine.map((id) => byId.get(id)).filter(Boolean) as StoryNode[];
-    const rest = view.nodes.filter((n) => !main.includes(n));
-    return { main, rest };
-  }, [view]);
-  const nextOf = useMemo(() => {
-    const m = new Map<string, string[]>();
-    for (const e of view.edges) if (e.type === 'main') { if (!m.has(e.from)) m.set(e.from, []); m.get(e.from)!.push(e.to); }
-    return m;
-  }, [view]);
-  const all = [...order.main, ...order.rest];
-
-  const row = (n: StoryNode, i: number, list: StoryNode[]) => {
-    const color = kindInfo(n.kind)?.color || KIND_NONE_COLOR;
-    const q = questionOf(n);
-    const landsKey = Object.keys(n.fields).find((k) => LANDS.test(k) && n.fields[k]);
-    const linkKey = Object.keys(n.fields).find((k) => LINK.test(k) && n.fields[k]);
-    const others = Object.keys(n.fields).filter((k) => n.fields[k] && !QUESTION_LABEL.test(k) && !LANDS.test(k) && !LINK.test(k));
-    const isSel = sel?.kind === 'node' && sel.id === n.id;
-    const gi = all.indexOf(n);
-    const prevNode = gi > 0 ? all[gi - 1] : null;
-    const nextNode = gi + 1 < all.length ? all[gi + 1] : null;
-    // the main line does not go on to the row below: say so
-    const nx = nextOf.get(n.id) || [];
-    const below = list[i + 1];
-    const breakNote = list === order.main && below && !nx.includes(below.id) ? t('the main line does not go on from here to the next row') : '';
-    return (
-      <React.Fragment key={n.id}>
-        <div className={`mdp-story-li${isSel ? ' sel' : ''}${current === n.id ? ' cur' : ''}`} style={{ '--kind': color } as React.CSSProperties}
-          onClick={() => onSelect({ kind: 'node', id: n.id })} data-node={n.id}>
-          <div className="mdp-story-li-body">
-            <div className="mdp-story-node-head">
-              {n.kindLabel && <span className="mdp-story-kind" style={{ color }}>{n.kindLabel}</span>}
-              {n.num && <span className="mdp-story-num">{n.num}</span>}
-              <span style={{ flex: 1 }} />
-              {n.slides.map((s) => (s.slide
-                ? <button key={s.id} type="button" className="mdp-story-page" data-peek-slide={s.slide} data-peek-caption={`${s.page != null ? `p.${s.page}` : t('slide {slide}', { slide: s.slide })} — ${s.heading || t('(no heading)')}`} onClick={(e) => { e.stopPropagation(); onGoto(s.slide!); }}>{view.slides[s.slide - 1]?.cover ? t('cover') : s.page != null ? `p.${s.page}` : `s${s.slide}`}</button>
-                : <span key={s.id} className="mdp-story-page bad">#{s.id}</span>))}
-            </div>
-            <div style={{ fontWeight: 600 }}>{n.title ? <RichText text={n.title} /> : <i>{t('(untitled)')}</i>}</div>
-            {q && <div className="mdp-story-node-q" style={{ WebkitLineClamp: 4 }}><b>?</b><RichText text={q} /></div>}
-            {others.map((k) => <div key={k} className="mdp-story-li-field" data-field={k}><span className="k">{k}</span> <RichText text={n.fields[k]} /></div>)}
-            {landsKey && <div className="mdp-story-li-field lands" data-field={landsKey}><span className="k">✓</span> <RichText text={n.fields[landsKey]} /></div>}
-            {linkKey && <div className="mdp-story-li-field link" data-field={linkKey}><span className="k">→</span> <RichText text={n.fields[linkKey]} /></div>}
-          </div>
-          <div className="mdp-story-li-moves">
-            <button type="button" title={t('Move up')} disabled={busy || !prevNode}
-              onClick={(e) => { e.stopPropagation(); if (prevNode) void apply([{ op: 'moveNode', id: n.id, after: gi >= 2 ? all[gi - 2].id : null }], t('move up')); }}>▲</button>
-            <button type="button" title={t('Move down')} disabled={busy || !nextNode}
-              onClick={(e) => { e.stopPropagation(); if (nextNode) void apply([{ op: 'moveNode', id: n.id, after: nextNode.id }], t('move down')); }}>▼</button>
-          </div>
-        </div>
-        {breakNote && <div className="mdp-story-li-break">┆ {breakNote}</div>}
-      </React.Fragment>
-    );
-  };
-
+  const items = [
+    ...view.beats.map((b) => ({ kind: 'beat' as const, slide: b.slide, b })),
+    ...view.branches.map((x) => ({ kind: 'branch' as const, slide: x.slide, x })),
+  ].sort((a, b) => a.slide - b.slide);
+  const beats = view.beats;
   return (
-    <div className="mdp-story-list">
-      {order.main.map((n, i) => row(n, i, order.main))}
-      {order.rest.length > 0 && (
-        <>
-          <div className="mdp-ai-section-title">{order.main.length ? t('Off the main line') : t('Nodes')}</div>
-          {order.rest.map((n, i) => row(n, i, order.rest))}
-        </>
-      )}
+    <div className="mdp-story-list" role="list">
+      {items.map((it) => {
+        if (it.kind === 'branch') {
+          const x = it.x;
+          const on = sel?.kind === 'branch' && sel.id === x.id;
+          return (
+            <div key={`x-${x.id}`} role="listitem" className={`mdp-story-li branch${on ? ' sel' : ''}`} onClick={() => onSelect({ kind: 'branch', id: x.id })} data-branch={x.id}>
+              <span className="mdp-story-badge branch">⑂</span>
+              <div className="mdp-story-li-body">
+                <div className="mdp-story-li-head">
+                  <b>{x.title || t('(untitled)')}</b>
+                  {x.slides.length > 0 && <button type="button" className="mdp-story-page" data-peek-slide={x.slide} onClick={(e) => { e.stopPropagation(); onGoto(x.slide); }}>{pagesLabel(view, x.slides)}</button>}
+                </div>
+                {x.purpose && <div className="mdp-story-li-field"><span className="k">{t('For')}</span> <RichText text={x.purpose} /></div>}
+              </div>
+            </div>
+          );
+        }
+        const b = it.b;
+        const i = beats.indexOf(b);
+        const on = sel?.kind === 'beat' && sel.id === b.id;
+        const q = fieldOf(b, 'question');
+        const ins = fieldOf(b, 'insight');
+        const link = fieldOf(b, 'link');
+        return (
+          <div key={b.id} role="listitem" className={`mdp-story-li${on ? ' sel' : ''}${b.id === currentBeat ? ' cur' : ''}${b.skeleton ? ' skel' : ''}`}
+            style={{ '--kind': kindColor(b.kind) } as React.CSSProperties} onClick={() => onSelect({ kind: 'beat', id: b.id })} data-beat={b.id}>
+            <span className="mdp-story-badge">{b.n}</span>
+            <div className="mdp-story-li-body">
+              <div className="mdp-story-li-head">
+                {b.kind && <span className="mdp-story-kind">{b.kind}</span>}
+                <b className="t"><RichText text={b.title || t('(untitled)')} /></b>
+                {b.slides.map((s) => (
+                  <button key={s} type="button" className={`mdp-story-page${s === currentSlide ? ' cur' : ''}`} data-peek-slide={s}
+                    data-peek-caption={`${pageLabel(view, s)} — ${view.slides[s - 1]?.heading || t('(no heading)')}`}
+                    onClick={(e) => { e.stopPropagation(); onGoto(s); }}>{pageLabel(view, s)}</button>
+                ))}
+              </div>
+              {b.knowledge.length > 0 && (
+                <div className="mdp-story-li-know">
+                  {b.knowledge.map((e, k) => <span key={k} className={`mdp-story-tag${!e.ref ? ' local' : !e.known ? ' bad' : ''}`}>{e.label || e.raw}</span>)}
+                </div>
+              )}
+              {q && <div className="mdp-story-li-field q"><span className="k">?</span> <RichText text={q} /></div>}
+              {ins && <div className="mdp-story-li-field lands"><span className="k">✓</span> <RichText text={ins} /></div>}
+              {link && <div className="mdp-story-li-field link"><span className="k">→</span> <RichText text={link} /></div>}
+              {b.skeleton && <div className="mdp-story-li-field"><i>{t('No slide made yet')}</i></div>}
+            </div>
+            <div className="mdp-story-li-moves" onClick={(e) => e.stopPropagation()}>
+              <button type="button" disabled={busy || i === 0} aria-label={t('Earlier')} title={t('Earlier (with its slides)')}
+                onClick={() => void apply([{ op: 'moveBeat', id: b.id, after: i >= 2 ? beats[i - 2].id : null }], t('move {name}', { name: b.title }))}>▲</button>
+              <button type="button" disabled={busy || i === beats.length - 1} aria-label={t('Later')} title={t('Later (with its slides)')}
+                onClick={() => void apply([{ op: 'moveBeat', id: b.id, after: beats[i + 1].id }], t('move {name}', { name: b.title }))}>▼</button>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 };

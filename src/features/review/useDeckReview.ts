@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '../../api/apiClient';
 import type { FocusBox } from '../focus/focusTargets';
 import {
-  applyDecision, checkFlow, emptyReview, flowPathFor, listItems, newComment, newId, parseFlow, parseReview, reviewPathFor,
+  applyDecision, emptyReview, listItems, newComment, newId, parseReview, reviewPathFor,
   serializeReview, slideFacts, snapshotDirFor,
-  type Flow, type FlowCheck, type LocatedItem, type ReviewAspect, type ReviewDecision, type ReviewFile, type ReviewKind, type ReviewSeverity,
+  type LocatedItem, type StoryCheck, type ReviewAspect, type ReviewDecision, type ReviewFile, type ReviewKind, type ReviewSeverity,
   type ReviewStatus, type SlideChange, type SlideFact,
 } from './reviewModel';
 import { t, translate, useLang } from '../../i18n';
+import type { PresenterBeat, StorySummaryResult } from '../aiSupport/story/storyTypes';
 
 /** Bridge relay → the open deck's review was written by an MCP tool. */
 export const REVIEW_CHANGED_EVENT = 'mdp-review-changed';
@@ -40,7 +41,9 @@ export interface DeckReview {
   facts: SlideFact[];
   /** Every item located on the deck as it is now (the panel filters). */
   items: LocatedItem[];
-  flow: { text: string; parsed: Flow; check: FlowCheck } | null;
+  /** The deck's story (its @beat marks, app/storyService.cjs `summary`): the beats the
+   *  presenter shows and the check the AI review box reads. null = not read yet / none. */
+  story: { beats: PresenterBeat[]; check: StoryCheck } | null;
   /** The folder's audience and slide skills — what an AI review reads (the panel's
    *  "AI review" box checks them). */
   audience: { name: string; primary?: boolean; configDir: string }[];
@@ -65,16 +68,17 @@ export const SNAPSHOT_ELSEWHERE = 'snapshot-elsewhere';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
-interface Loaded { deck: string; file: ReviewFile; flowText: string | null; audience: DeckReview['audience']; skills: string[]; paradigms: string[] }
+interface Loaded { deck: string; file: ReviewFile; audience: DeckReview['audience']; skills: string[]; paradigms: string[] }
 const NO_DIRS: string[] = [];
 const NO_PERSONAS: DeckReview['audience'] = [];
 
-/** The review of the previewed deck: its findings (`<deck>.review.json`), snapshots
- *  and flow (`<deck>.flow.md`) — read again when an MCP tool writes them
- *  (REVIEW_CHANGED_EVENT), when the window gets the focus back, and after every
- *  change made here (a read-modify-write, so an AI's findings written meanwhile
- *  are kept). */
-export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDirs: string[] = NO_DIRS): DeckReview | undefined {
+/** The review of the previewed deck: its findings (kept in the deck's records — read and
+ *  written as `<deck>.review.json`), snapshots and story (the deck's @beat marks) — read
+ *  again when an MCP tool writes them (REVIEW_CHANGED_EVENT), when the window gets the
+ *  focus back, and after every change made here (a read-modify-write, so an AI's findings
+ *  written meanwhile are kept). The story also a moment after the slides change, from the
+ *  editor's text (`deckText`, null when the deck is not the open tab). */
+export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDirs: string[] = NO_DIRS, deckText?: () => string | null): DeckReview | undefined {
   // What was read, and for which deck (another deck's review is never shown).
   useLang();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -82,14 +86,43 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
   useEffect(() => { pathRef.current = deckPath; }, [deckPath]);
   const scopeRef = useRef(scopeDirs);
   useEffect(() => { scopeRef.current = scopeDirs; }, [scopeDirs]);
+  const textRef = useRef(deckText);
+  useEffect(() => { textRef.current = deckText; }, [deckText]);
+
+  // The story: `full` reads the knowledge graphs again and looks for a retired flow file;
+  // otherwise the deck alone is read again (the graphs as they were).
+  const [story, setStory] = useState<{ deck: string; sum: StorySummaryResult | null } | null>(null);
+  const knownKg = useRef<Record<string, string>>({});
+  const legacyRef = useRef(false);
+  const storySeq = useRef(0);
+  const loadStory = useCallback(async (full: boolean) => {
+    const deck = pathRef.current;
+    if (!deck) return;
+    const my = ++storySeq.current;
+    let txt: string | null = null;
+    try { txt = textRef.current ? textRef.current() : null; } catch { txt = null; }
+    try {
+      const r = await apiClient.storyCompute<StorySummaryResult>({
+        fn: 'summary', deckPath: deck, ...(txt != null ? { deckText: txt } : {}),
+        ...(full ? {} : { known: knownKg.current, legacy: false }),
+      });
+      if (pathRef.current !== deck || my !== storySeq.current) return;
+      knownKg.current = { ...(full ? {} : knownKg.current), ...(r.kgTexts || {}) };
+      if (full) legacyRef.current = !!r.check.legacyFlow;
+      else r.check.legacyFlow = legacyRef.current && !r.check.beats;
+      setStory({ deck, sum: r });
+    } catch {
+      if (pathRef.current === deck && my === storySeq.current) setStory({ deck, sum: null });
+    }
+  }, []);
 
   const load = useCallback(async () => {
     const deck = pathRef.current;
     if (!deck) return;
     const dirs = scopeRef.current;
-    const [rev, flow, personas, skillList, paradigmList] = await Promise.all([
+    void loadStory(true);
+    const [rev, personas, skillList, paradigmList] = await Promise.all([
       apiClient.readFileText(reviewPathFor(deck)).then((t: string) => parseReview(t, deck), () => emptyReview(deck)),
-      apiClient.readFileText(flowPathFor(deck)).then((t: string) => String(t), () => null),
       apiClient.getAudience(dirs).catch(() => []),
       apiClient.getSkills(dirs).catch(() => []),
       // a skill moved into a slide paradigm is a guide of the review too
@@ -97,15 +130,14 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
     ]);
     if (pathRef.current !== deck) return;   // the deck changed meanwhile
     setLoaded({
-      deck, file: rev, flowText: flow,
+      deck, file: rev,
       audience: personas.map((x) => ({ name: x.name, ...(x.primary ? { primary: true } : {}), configDir: x.configDir })),
       skills: skillList.map((x) => x.name),
       paradigms: paradigmList.map((x) => x.name),
     });
-  }, []);
+  }, [loadStory]);
   const current = loaded && loaded.deck === deckPath ? loaded : null;
   const file = current?.file || null;
-  const flowText = current ? current.flowText : null;
 
   useEffect(() => { void load(); }, [deckPath, scopeDirs, load]);
   useEffect(() => {
@@ -120,6 +152,13 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
   }, [load]);
 
   const facts = useMemo(() => slideFacts(['', ...slides.map((s: Slide) => String(s?.raw || ''))]), [slides]);
+  // the slides changed (typing, an undo): the story again, a moment later
+  const firstSlides = useRef(true);
+  useEffect(() => {
+    if (firstSlides.current) { firstSlides.current = false; return undefined; }
+    const tm = setTimeout(() => { void loadStory(false); }, 600);
+    return () => clearTimeout(tm);
+  }, [slides, loadStory]);
 
   // Read the stored file again, change it, write it back.
   const mutate = useCallback(async (fn: (f: ReviewFile) => void) => {
@@ -130,7 +169,7 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
     catch { fresh = emptyReview(deck); }
     fn(fresh);
     await apiClient.saveFile(reviewPathFor(deck), serializeReview(fresh));
-    if (pathRef.current === deck) setLoaded((l) => (l && l.deck === deck ? { ...l, file: fresh } : { deck, file: fresh, flowText: null, audience: [], skills: [], paradigms: [] }));
+    if (pathRef.current === deck) setLoaded((l) => (l && l.deck === deck ? { ...l, file: fresh } : { deck, file: fresh, audience: [], skills: [], paradigms: [] }));
   }, []);
 
   const addComment = useCallback(async (index: number, c: CommentInput) => {
@@ -208,16 +247,13 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
   }, [file, hereByPath, snapKey]);
 
   const items = useMemo(() => (file ? listItems(file, facts, 'all') : []), [file, facts]);
-  const flow = useMemo(() => {
-    if (flowText == null) return null;
-    const parsed = parseFlow(flowText);
-    return { text: flowText, parsed, check: checkFlow(parsed, facts) };
-  }, [flowText, facts]);
+  const storyNow = story && story.deck === deckPath && story.sum ? story.sum : null;
+  const storyOut = useMemo(() => (storyNow ? { beats: storyNow.beats, check: storyNow.check } : null), [storyNow]);
 
   const audience = current ? current.audience : NO_PERSONAS;
   const skills = current ? current.skills : NO_DIRS;
   const paradigms = current ? current.paradigms : NO_DIRS;
   return useMemo(() => (deckPath && file ? {
-    deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, snapshotsHere, reload: () => { void load(); },
-  } : undefined), [deckPath, file, facts, items, flow, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, snapshotsHere, load]);
+    deckPath, file, facts, items, story: storyOut, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, snapshotsHere, reload: () => { void load(); },
+  } : undefined), [deckPath, file, facts, items, storyOut, audience, skills, paradigms, addComment, update, remove, takeSnapshot, readSnapshot, snapshotsHere, load]);
 }

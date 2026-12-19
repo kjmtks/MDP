@@ -1497,20 +1497,23 @@ export default function EditorPage() {
   }, [isSlideshow, recState.status, recState.source]);
 
   // The previewed deck's review: its findings, snapshots and flow, read again when
-  // an MCP tool writes them. The flow's steps go to the presenter view too.
+  // an MCP tool writes them. The story's beats go to the presenter view too.
   // the previewed deck's .mdp chain (its personas and skills: the Review panel's "AI
   // review" box) — the open file's when it is the one previewed; a string key keeps
   // the array the same while the chain is
   const previewScopeKey = useMemo(() => (previewFileName && previewFileName !== currentFileName ? scopeConfigDirs(fileTree, previewFileName).join('\n') : ''), [fileTree, previewFileName, currentFileName]);
   const reviewScope = useMemo(() => (previewScopeKey ? previewScopeKey.split('\n') : scopeDirs), [previewScopeKey, scopeDirs]);
-  const review = useDeckReview(previewFileType === 'markdown' ? previewFileName : null, slides, reviewScope);
-  const flowSteps = review?.flow?.parsed.steps ?? null;
+  // the editor's text of the previewed deck, for the review's story (set once reviewEdit exists)
+  const reviewTextRef = useRef<() => string | null>(() => null);
+  const reviewDeckText = useCallback(() => reviewTextRef.current(), []);
+  const review = useDeckReview(previewFileType === 'markdown' ? previewFileName : null, slides, reviewScope, reviewDeckText);
+  const storyBeats = review?.story?.beats ?? null;
   const { channelId, token, send, imagePrep } = usePresentationSync(
     syncSlides, currentSlideIndex, slideSize, globalContext, baseUrl, themeCssUrl, lastUpdated, drawings,
     moveSlide, addStroke, clear, undo, redo, handleAddBlankSlide, updateStrokes, handleUpdateNote,
     remotePort, rasterize, remoteActive, basePath, isSlideOverview, toggleSlideOverview, selectSlideFromOverview,
     step, navLink, navBack, navForward, handleUpdateScript, handleRehearsalRun, lastRehearsal, recordCommand,
-    remoteView, setLayoutJob, cuePos, cueAt, flowSteps,
+    remoteView, setLayoutJob, cuePos, cueAt, storyBeats,
   );
   // The presenter view shows the recorder's state (REC / elapsed time).
   useEffect(() => { send({ type: 'REC_STATE', state: recState, channelId }); }, [recState, send, channelId]);
@@ -2285,6 +2288,7 @@ export default function EditorPage() {
     },
     openFile: (path) => handleFileSelect(path),
   }), [previewFileName, currentFileName, editorRef, handleFileSelect]);
+  useEffect(() => { reviewTextRef.current = reviewEdit.deckText; }, [reviewEdit]);
   // One change of the previewed deck in the editor (the Slide Plan's cells): one undo
   // step, only while the text is still what the change was computed from.
   const applyDeckEdit = useCallback((expect: string, change: { from: number; to: number; insert: string }): boolean => {
@@ -2294,6 +2298,20 @@ export default function EditorPage() {
     view.dispatch({ changes: change, userEvent: 'input' });
     return true;
   }, [editorRef, previewFileName, currentFileName]);
+  // The Story's 'Move into the deck': the deck saved before its old flow file goes.
+  const saveDeck = useCallback(async (): Promise<boolean> => {
+    if (!previewFileName || previewFileName !== currentFileName) return false;
+    // an edit just dispatched reaches the tab's content with the next render: wait for it,
+    // or the text before the edit is what gets saved
+    const want = editorRef.current?.view?.state.doc.toString();
+    for (let i = 0; want != null && i < 60; i++) {
+      const tab = tabsRef.current.find((x) => x.path === previewFileName);
+      if (!tab || tab.content === want) break;
+      await new Promise((res) => setTimeout(res, 50));
+    }
+    const r = await handleSave();
+    return r.status === 'saved' || r.status === 'nothing';
+  }, [previewFileName, currentFileName, handleSave, editorRef]);
   // The AI panels (Story, Review, AI Folder): the previewed deck and its `.mdp` chain.
   const aiSupport = useMemo<AiSupportShared>(() => ({
     deckPath: previewFileType === 'markdown' && previewFileName && /\.slide\.md$/i.test(previewFileName) ? previewFileName : null,
@@ -2302,7 +2320,8 @@ export default function EditorPage() {
     openFile: (path: string) => handleFileSelect(path),
     deckText: () => reviewEdit.deckText(),
     applyDeckEdit,
-  }), [previewFileType, previewFileName, reviewScope, fileTree, handleFileSelect, reviewEdit, applyDeckEdit]);
+    saveDeck,
+  }), [previewFileType, previewFileName, reviewScope, fileTree, handleFileSelect, reviewEdit, applyDeckEdit, saveDeck]);
   // the thumbnails' marks: slides below an audience persona's target (newest check)
   const marksDeck = previewFileType === 'markdown' && previewFileName && /\.slide\.md$/i.test(previewFileName) ? previewFileName : null;
   const marksText = useCallback(() => reviewEdit.deckText(), [reviewEdit]);

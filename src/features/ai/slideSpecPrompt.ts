@@ -263,6 +263,35 @@ block on a single slide OVERRIDES the global one for that slide; an EMPTY block
   (one name); \`<!-- @paradigm craft-math, activity -->\` — the slide paradigms it
   follows (several; \`none\` = none here). Names are the folder's personas / paradigms
   (see their sections below); set_slide_plan writes these for you.
+- The deck's STORY (invisible; the Story panel draws it; get_story / patch_story write
+  it for you, analyze_story checks it). It is a ROUTE through KNOWLEDGE GRAPHS — JSON
+  Graph files (\`*.kg.json\`) anywhere in the workspace, shared by decks (get_knowledge /
+  patch_knowledge edit them; a relation is free text, one starting with 前提 /
+  prerequisite / requires / depends on = the source must come first). On the META page:
+  \`<!-- @knowledge ../知識/統計.kg.json -->\` (the graphs; relative to the deck's folder,
+  \`/x\` = from the workspace root; several with commas) and the story sheet
+  \`<!-- @story: … -->\` (free Markdown; its \`- ゴール: #id, …\` = the nodes the audience
+  should leave with, \`- 前提: #var（前回の授業で扱った）\` = what they already know — no
+  slide needed for it). On a SLIDE, a BEAT of the route — it runs from this slide to the
+  slide before the next @beat / @branch:
+  \`\`\`
+  <!-- @beat: 2 群の母平均の差を検定する {test}
+  - 知識: #mean-diff, #t-test
+  - 問い: 2 つの工場の電池の寿命は違うと言えるか
+  - 腹落ち: 差を標準誤差で割れば，前回の t 分布で判断できる
+  - つなぎ: 同じ電池を 2 回測ったら？
+  -->
+  \`\`\`
+  Fields (each optional; English labels too — knowledge, question, device, insight,
+  link, time, kind, side): 知識 (the graph nodes it takes up, \`#id\` from a graph or
+  plain words for a local item, comma-separated, in order), 問い (the audience's
+  question here), 仕掛け (the device), 腹落ち (what should land), つなぎ (the question
+  it leaves for the next beat), 時間, 種類 (free text), 枝 \`#a → #b（label）\` (a side
+  path drawn dashed: kept in mind, no slide of its own). \`{id}\` after the title = a
+  stable id (else b1, b2… by place). The route never forks: beats follow one another
+  in slide order. Slides OFF the route (an aside, backup slides): \`<!-- @branch:
+  補足: 対応のある場合 {x1}\` + \`- から: test\` (the beat it leaves from) + \`- 用途: 質問が出たら\`
+  + \`-->\`. Write \`-->\` inside a value as \`--&gt;\`.
 
 ## In-slide builds (step-by-step reveals)
 

@@ -11,6 +11,7 @@ import { imageDropPasteHandler } from '../extensions/imageDropPasteHandler';
 import { base64Folding } from '../base64Folding';
 import { noteCollapsePlugin } from '../extensions/NoteCollapsePlugin';
 import { scriptCollapsePlugin } from '../extensions/ScriptCollapsePlugin';
+import { storyCollapsePlugin } from '../extensions/StoryCollapsePlugin';
 import { scriptChipsPlugin } from '../extensions/ScriptChipsPlugin';
 import { themeCollapsePlugin } from '../extensions/ThemeCollapsePlugin';
 import { imageDefCollapsePlugin } from '../extensions/ImageDefCollapsePlugin';
@@ -263,6 +264,7 @@ export const useEditorIntegration = ({
       activeSlideTheme,
       noteCollapsePlugin,
       scriptCollapsePlugin,
+      storyCollapsePlugin,
       scriptChipsPlugin,
       themeCollapsePlugin,
       moduleSettingsPlugin,

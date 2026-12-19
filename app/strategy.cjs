@@ -28,8 +28,8 @@ const NOTE_MAX = 2000;
 
 // The kinds of step. `check` = the persona check it makes; `work` = the AI does it.
 const TYPES = {
-  story: { label: 'Story graph', work: true, help: 'Build or revise the story graph (the deck\'s flow file), reflecting the checks\' results.' },
-  generate: { label: 'Make the slides', work: true, help: 'Make or revise the slides so that they follow the story graph.' },
+  story: { label: 'Story', work: true, help: 'Build or revise the deck\'s story (its route through the knowledge graphs), reflecting the checks\' results.' },
+  generate: { label: 'Make the slides', work: true, help: 'Make or revise the slides so that they follow the story.' },
   audienceCheck: { label: 'Audience check', work: true, check: 'audience', help: 'Each audience persona the deck is for predicts how it takes each slide.' },
   presenterCheck: { label: 'Presenter check', work: true, check: 'presenter', help: 'The presenter persona: can they give each slide comfortably, and what must they learn first.' },
   review: { label: 'Review round', work: true, help: 'One round of the reviewer and the reviser (the review findings on the slides).' },
@@ -53,8 +53,8 @@ const METRICS = {
   'presenter.weightedMet': { label: 'Presenter: comfortable, weighted by the targets', unit: 'share', source: 'presenter', key: 'weightedMet' },
   'presenter.mastery': { label: 'Presenter: mean mastery', unit: 'points', source: 'presenter', key: 'mastery' },
   'presenter.lowMastery': { label: 'Presenter: slides below ready (mastery < 60)', unit: 'count', source: 'presenter', key: 'lowMastery' },
-  'story.errors': { label: 'Story graph: errors in its analysis', unit: 'count', source: 'story', key: 'errors' },
-  'story.warnings': { label: 'Story graph: warnings in its analysis', unit: 'count', source: 'story', key: 'warnings' },
+  'story.errors': { label: 'Story: errors in its analysis', unit: 'count', source: 'story', key: 'errors' },
+  'story.warnings': { label: 'Story: warnings in its analysis', unit: 'count', source: 'story', key: 'warnings' },
   'review.open': { label: 'Review: open findings', unit: 'count', source: 'review', key: 'open' },
   'review.major': { label: 'Review: open major findings', unit: 'count', source: 'review', key: 'major' },
   // what a review loop still has to fix: open major / minor findings and the person's comments,
@@ -140,7 +140,7 @@ function normalizeDef(raw, name) {
   const warn = (text, step) => problems.push({ level: 'warn', ...(step ? { step } : {}), text });
   let obj = raw;
   if (typeof raw === 'string') {
-    try { obj = JSON.parse(raw.replace(/^﻿/, '')); } catch (e) { return { def: null, problems: [{ level: 'error', text: `Not JSON: ${e.message}` }] }; }
+    try { obj = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch (e) { return { def: null, problems: [{ level: 'error', text: `Not JSON: ${e.message}` }] }; }
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { def: null, problems: [{ level: 'error', text: 'A strategy is a JSON object with "steps".' }] };
   const def = { ...obj, version: 1 };
@@ -607,19 +607,19 @@ function stepInstructions(run, step, ctx = {}) {
   switch (step.type) {
     case 'story':
       body = [
-        `1. get_story {deck: "${deck}"} — the graph as it is (no flow file yet → you write the story first; read_deck shows the slides there are).`,
+        `1. get_story {path: "${deck}"} — the story as it is and its notation (none yet → you write it first; read_deck shows the slides there are; get_knowledge the graphs it routes through).`,
         `2. ${BEFORE}`,
-        `3. ${ctx.feedback ? 'Change the STORY so that it answers the results below: what each persona lacked where it fell short (a question before an abstraction, an example, a reminder at the point of use, a split, an order that builds up), and what the presenter cannot yet give. The slides change in the next step — here the graph.' : 'Build or improve the story: each node a claim, question, example or definition with its slides (#id), the main line (next) and the relations (dashed, labelled).'}`,
-        '4. Write it with patch_story (keep the author\'s numbers and the story sheet\'s text); analyze_story and fix its errors.',
+        `3. ${ctx.feedback ? 'Change the STORY so that it answers the results below: what each persona lacked where it fell short (a question before an abstraction, an example, a reminder at the point of use, a split, an order that builds up), and what the presenter cannot yet give. The slides change in the next step — here the story.' : 'Build or improve the story: the knowledge it needs (in the graphs — patch_knowledge), the goals and what is assumed known (the sheet), a beat per stretch of slides with the knowledge it visits, the audience\'s question, what lands and the link; side paths and branches where they help.'}`,
+        '4. Write it with patch_story (keep the author\'s wording of the sheet and the beats); analyze_story and fix its errors.',
         `5. ${fin(', summary: "what you changed in the story, 1–4 lines"')}.`,
       ];
       break;
     case 'generate':
       body = [
         `1. snapshot_deck {path: "${deck}"} first — the person compares with it (Review → Changes).`,
-        `2. get_story {deck: "${deck}"}: follow its main line; each node's slides (#ids) — a node without slides needs them.`,
+        `2. get_story {path: "${deck}"}: follow its route — each beat's slides, the knowledge it visits (get_knowledge for its content); a beat whose slides are still empty needs them.`,
         `3. ${BEFORE}`,
-        `4. Make or revise the slides (write_deck for a new deck; replace_slide / patch_deck / edit_slides / append_slide for an existing one): every content slide with an @id and listed in its node (patch_story setNode slides); keep the plan's directives (@audience, @presenter-persona, @paradigm); write the scripts when the deck has scripts.${ctx.feedback ? ' Where a result below names a slide, change THAT slide for the persona it names.' : ''}`,
+        `4. Make or revise the slides (write_deck for a new deck; replace_slide / patch_deck / edit_slides / append_slide for an existing one): every content slide inside a beat (patch_story addBeat / setBeatSlide when slides are added or moved); keep the plan's directives (@audience, @presenter-persona, @paradigm); write the scripts when the deck has scripts.${ctx.feedback ? ' Where a result below names a slide, change THAT slide for the persona it names.' : ''}`,
         '5. check_deck and fix its errors; save_deck.',
         `6. ${fin(', summary: "what you made or changed, 1–4 lines"')}.`,
       ];

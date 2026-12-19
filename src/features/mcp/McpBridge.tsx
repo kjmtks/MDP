@@ -196,6 +196,9 @@ const BUILTIN_DIRECTIVES = new Set([
   'note', 'script', 'time', 'pageclass', 'id', 'caption', 'cover', 'hide', 'draw', 'drawing', 'addstyle',
   'image', 'description', 'answer', 'answers', 'resolution',
   'audience', 'presenter-persona', 'paradigm', 'paradigms',
+  // the deck's story (app/story.cjs) and its records block (app/deckRecords.cjs — a read
+  // never shows it; listed for a deck read raw)
+  'knowledge', 'story', 'beat', 'branch', 'mdp-records',
 ]);
 // Builtin directives that OPEN a `<!-- @end -->`-closed block (for balance checks).
 // `image` is the in-file image DEFINITION (`<!-- @image alias -->…data…<!-- @end -->`).
@@ -273,6 +276,16 @@ export function validateDeckText(text: string, themes: ThemeOption[], library?: 
       if (name === 'theme') {
         const t = argsStr.trim();
         if (t && !themeNames.has(t)) errors.push(`${where}: unknown theme "${t}" (see list_themes)`);
+        continue;
+      }
+      if (name === 'knowledge' || name === 'story') {
+        // the story's sheet and its knowledge graphs: the meta page only (app/story.cjs ignores them elsewhere)
+        if (bi > 0) warnings.push(`${where}: "<!-- @${name} … -->" only works on the meta page — ignored here.`);
+        continue;
+      }
+      if (name === 'beat' || name === 'branch') {
+        // a beat / branch of the story starts at the slide it is on
+        if (bi === 0) warnings.push(`${where}: "<!-- @${name}: … -->" marks the slide it is on — the meta page is no slide, so it is ignored.`);
         continue;
       }
       if (name === 'answers') {

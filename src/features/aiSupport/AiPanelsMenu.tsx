@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Checkbox, Divider, ListItemIcon, ListItemText, ListSubheader, Menu, MenuItem } from '@mui/material';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
@@ -37,8 +37,7 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const p = usePreview();
   const ai = p.aiSupport;
   const r = p.review;
-  const slidesKey = useMemo(() => (r?.facts || []).map((f) => `${f.slide}|${f.id}|${f.hidden ? 1 : 0}`).join('\n'), [r?.facts]);
-  const story = useStory(ai?.deckPath || null, ai?.deckText, slidesKey);
+  const story = useStory(ai, p.slides);
   const open = (id: AiPanelId) => { onClose(); showAiPanel(id); };
   const chain = ai?.scopeDirs || [];
   const personas = usePersonaList(chain).list;
@@ -51,17 +50,20 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const sv = story.res?.view;
   const sErr = sv ? sv.analysis.findings.filter((f) => f.level === 'error').length : 0;
   const sWarn = sv ? sv.analysis.findings.filter((f) => f.level === 'warn').length : 0;
-  const nNodes = sv?.nodes.length ?? 0;
+  const nBeats = sv?.beats.length ?? 0;
+  const ss = sv?.analysis.summary;
   const storyLine = !story.res
     ? (story.error ? t('could not be read') : t('reading…'))
-    : !sv?.nodes.length
-      ? t('no story yet — design it, or let an AI build it')
-      : [
-        nNodes === 1 ? t('{n} node', { n: nNodes }) : t('{n} nodes', { n: nNodes }),
-        sErr ? `✗ ${sErr}` : '',
-        sWarn ? `⚠ ${sWarn}` : sErr ? '' : '✓',
-        t('slides in a node {covered}/{content}', { covered: sv.analysis.summary.coveredSlides, content: sv.analysis.summary.contentSlides }),
-      ].filter(Boolean).join(' · ');
+    : story.res.legacyFlow
+      ? t('still in the old flow file — move it into the deck')
+      : !nBeats
+        ? t('no story yet — design it, or let an AI build it')
+        : [
+          nBeats === 1 ? t('{n} beat', { n: nBeats }) : t('{n} beats', { n: nBeats }),
+          sErr ? `✗ ${sErr}` : '',
+          sWarn ? `⚠ ${sWarn}` : sErr ? '' : '✓',
+          ss && ss.kgNodes ? t('knowledge on the route: {visited} of {all}', { visited: ss.visited, all: ss.kgNodes }) : '',
+        ].filter(Boolean).join(' · ');
   const counts = r ? countItems(r.file) : null;
   const waiting = r ? r.items.filter((x) => x.status === 'open' && x.decision !== 'later').length : 0;
   const mineOpen = r ? r.items.filter((x) => x.status === 'open' && x.by === 'human').length : 0;

@@ -326,7 +326,7 @@ function createFileTools(h) {
         const better = /\.slide\.md$/.test(lower) ? 'This is the deck FILE; read_deck gives the editor\'s text (with unsaved edits) slide by slide.'
           : /\.rehearsals\.json$/.test(lower) ? 'get_rehearsals reads this with the deck\'s current plan beside each run.'
             : /\.review\.json$/.test(lower) ? 'get_review reads this with each finding located on the slides.'
-              : /\.flow\.md$/.test(lower) ? 'get_flow also checks it against the slides.' : '';
+              : /\.flow\.md$/.test(lower) ? 'A retired flow file: MDP 1.6 keeps the story in the deck — patch_story {ops: [{op: "importFlow"}]} moves it in.' : /\.kg\.json$/.test(lower) ? 'A knowledge graph: patch_knowledge edits it by operations (keeping its layout); get_knowledge reads it.' : '';
         return {
           path: rel, lines: total, from, to, size: buf.length,
           ...(st && st.mtime ? { mtime: iso(st.mtime) } : {}),
@@ -572,7 +572,8 @@ function createFileTools(h) {
             return { deleted: rel, type: 'dir', note: 'An empty folder — nothing to keep.' };
           }
           guardOpen(await openTabs(baseDir, [rel]), p.force, 'deleted');
-          const buf = await mdplink.vfsReadBuffer(vres(baseDir, rel));
+          // the bytes as they are (a deck with its records block: app/deckRecords.cjs)
+          const buf = await mdplink.vfsReadBufferRaw(vres(baseDir, rel));
           const bak = `.mdp/mcp-backups/deleted/${stamp()}/${flat(rel)}`;
           await mdplink.vfsWrite(vres(baseDir, bak, 'w'), buf);
           const kept = await statMaybe(baseDir, bak);
@@ -586,7 +587,7 @@ function createFileTools(h) {
             restore: deck
               ? `read_file {"path": ${JSON.stringify(bak)}} and write_deck {"path": ${JSON.stringify(rel)}, "content": <that text>}`
               : `put_file {"path": ${JSON.stringify(rel)}, "copy": ${JSON.stringify(bak)}}`,
-            ...(deck ? { note: 'Its review, flow and rehearsal files (if any) stay beside it.' } : {}),
+            ...(deck ? { note: 'Its records (review, rehearsals, AI checks) were inside it and are in the kept copy; read_file + write_deck brings the slides back.' } : {}),
             ...tabNote(r),
           };
         });

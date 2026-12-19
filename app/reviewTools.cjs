@@ -4,7 +4,8 @@
 // reading the result in MDP:
 //   get_review / add_review / resolve_review — the findings beside the deck
 //   snapshot_deck / get_changes — the deck as it was, and what changed since
-//   get_flow / write_flow — the lecture's understanding design (`<deck>.flow.md`)
+//   get_flow / write_flow — the deck's story in the old flow file's form (the story is in
+//               the deck since MDP 1.6: app/story.cjs; these read and write it that way)
 //   get_audience / write_audience — who the decks are for (`.mdp/audience/<name>.md`)
 //   review_readiness — what a review of a deck needs, what is in place, what to do
 // The bridge passes its helpers in (file access through .mdplink, the renderer
@@ -14,11 +15,20 @@ const review = require('./review.cjs');
 const audience = require('./audience.cjs');
 const skills = require('./skills.cjs');
 const { loopCommand } = require('./claudeReviewKit.cjs');
+const story = require('./story.cjs');
+const { createStoryService, targetKey } = require('./storyService.cjs');
 
 const METHODS = new Set(['get_review', 'add_review', 'resolve_review', 'snapshot_deck', 'get_changes', 'get_flow', 'write_flow', 'get_audience', 'write_audience', 'review_readiness']);
 
 function createReviewTools(h) {
-  const { mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, splitBlocks, backupFiles, activeDeckPath, requireDeckPath, BOM, mdpChainDirs, applyExactEdits, readTextKeepingFormat, withFormat } = h;
+  const { mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, splitBlocks, backupFiles, activeDeckPath, requireDeckPath, BOM, mdpChainDirs, applyExactEdits } = h;
+  // the deck's story (app/storyService.cjs) — the same service as get_story
+  const storyOf = (baseDir) => createStoryService({
+    read: (rel) => mdplink.vfsReadText(vres(baseDir, rel)),
+    write: (rel, text) => mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(text, 'utf-8')),
+    remove: (rel) => mdplink.vfsRemove(vres(baseDir, rel, 'w')),
+    key: (rel) => targetKey(vres(baseDir, rel)),
+  });
   const kitStatus = typeof h.kitStatus === 'function' ? h.kitStatus : null;   // desktop only
   const noBom = (s) => { const t = String(s || ''); return t.startsWith(BOM) ? t.slice(1) : t; };
   const lockKey = (baseDir, kind, deckPath) => `${wsKeyOf(baseDir)}::${kind}::${deckPath}`;
@@ -156,55 +166,74 @@ function createReviewTools(h) {
       }
 
       case 'get_flow': {
+        // The story in the old flow file's form (skills and agents written for it keep
+        // working): rendered from the deck's @story / @beat; a deck whose story is still in
+        // its retired flow file → that file.
         const deckPath = await deckPathOf(p, baseDir);
-        const flowPath = review.flowPathFor(deckPath);
-        const [content, deck] = await Promise.all([readFlow(baseDir, deckPath), deckOf(baseDir, deckPath, false)]);
-        if (content == null) {
-          const title = ((/<!--\s*@title\s+([\s\S]*?)\s*-->/.exec(splitBlocks(deck.text)[0] || '') || [])[1] || '').trim();
+        const deck = await deckOf(baseDir, deckPath, false);
+        const model = story.parseDeckStory(deck.text);
+        const has = !!(model.sheet || model.beats.length || model.branches.length);
+        if (has) {
+          const v = await storyOf(baseDir).summary(deckPath, { deckText: deck.text, legacy: false });
           return {
-            path: deckPath, flow: flowPath, exists: false, template: review.flowTemplate(title),
-            note: 'No flow yet. Write one with write_flow BEFORE the slides (or now, from them): the template\'s form — per step the slides it covers (#id: give those slides `<!-- @id … -->`), the student\'s question at that point, the device that answers it, the sentence that should land, the link to the next step. A step whose question you cannot write is a flat one: rethink it before writing slides.',
+            path: deckPath, exists: true, inDeck: true, content: story.renderFlow(deck.text),
+            steps: v.beats.map((b) => ({ n: b.n, title: b.title, slides: b.from === b.to ? [b.from] : [b.from, b.to], ...(b.question ? { question: b.question } : {}) })),
+            check: v.check,
+            note: 'The story is IN the deck (@story / @beat — get_story, patch_story); this is it in the old flow file\'s form. write_flow with this text (or edits on it) rewrites the deck\'s story.',
           };
         }
-        const flow = review.parseFlow(content);
+        const flowText = await readFlow(baseDir, deckPath);
+        if (flowText != null) {
+          return {
+            path: deckPath, exists: true, inDeck: false, flow: review.flowPathFor(deckPath), content: flowText,
+            note: `This deck's story is still in its old flow file. Move it into the deck: patch_story {"path": ${JSON.stringify(deckPath)}, "ops": [{"op": "importFlow"}]}.`,
+          };
+        }
+        const title = ((/<!--\s*@title\s+([\s\S]*?)\s*-->/.exec(splitBlocks(deck.text)[0] || '') || [])[1] || '').trim();
         return {
-          path: deckPath, flow: flowPath, exists: true, content,
-          steps: flow.steps.map(({ n, title, ids, fields }) => ({ n, title, ids, fields })),
-          check: review.checkFlow(flow, deck.facts),
-          note: 'check: `missing` = #ids the flow names that no slide has; `unnamed` = slides with an @id no step names; `noId` = content slides without an @id (a step cannot name them — give them one); `noSlides` = steps naming no slide; `noQuestion` = steps without the student\'s question (flat steps).',
+          path: deckPath, exists: false, template: review.flowTemplate(title),
+          note: 'No story yet. Build it with patch_story (get_story gives the notation) — or write_flow with this template filled in: each step becomes a @beat in the deck (a step naming no slide gets a new slide). A step whose audience\'s question you cannot write is a flat one: rethink it before writing slides.',
         };
       }
 
       case 'write_flow': {
-        // The whole file (`content`), or exact replacements in it (`edits`) — one step
-        // of a long flow changed without resending the rest. Either way the file keeps
-        // its BOM and line endings.
+        // The whole text (`content`), or exact replacements in get_flow's text (`edits`) —
+        // either way it becomes the deck's @story / @beat / @branch (the story is replaced).
         const deckPath = requireDeckPath(p.path);
         const hasContent = typeof p.content === 'string' && !!p.content.trim();
         const hasEdits = Array.isArray(p.edits) && p.edits.length > 0;
-        if (hasContent === hasEdits) throw new Error('Give "content" (the whole flow file, Markdown) or "edits" ([{old_str, new_str, all?}] in the existing file) — one of the two.');
-        const flowPath = review.flowPathFor(deckPath);
-        return withDeckLock(lockKey(baseDir, 'flow', deckPath), async () => {
-          const fmt = await readTextKeepingFormat(baseDir, flowPath).catch(() => null);
-          let content;
+        if (hasContent === hasEdits) throw new Error('Give "content" (the whole flow text, Markdown) or "edits" ([{old_str, new_str, all?}] in get_flow\'s text) — one of the two.');
+        return withDeckLock(`${wsKeyOf(baseDir)}\u0000${deckPath}`, async () => {
+          const cur = await currentDeckText(baseDir, deckPath);
+          if (cur.missing) throw new Error(`No deck "${deckPath}" — write the deck first (write_deck), then its story.`);
+          assertUtf8Writable(cur, deckPath);
+          const text = String(cur.text).replace(/\r\n?/g, '\n');
+          const model = story.parseDeckStory(text);
+          const has = !!(model.sheet || model.beats.length || model.branches.length);
+          let flowText;
           let replaced;
           if (hasEdits) {
-            if (!fmt) throw new Error(`No flow file "${flowPath}" yet — write it whole with "content" (get_flow gives the template).`);
+            const base = has ? story.renderFlow(text) : await readFlow(baseDir, deckPath);
+            if (base == null) throw new Error('The deck has no story yet — write it whole with "content" (get_flow gives the template).');
             const edits = p.edits.map((ed) => ({ ...ed, old_str: String((ed && ed.old_str) ?? '').replace(/\r\n?/g, '\n'), new_str: String((ed && ed.new_str) ?? '').replace(/\r\n?/g, '\n') }));
-            ({ text: content, replaced } = applyExactEdits(fmt.text, edits, flowPath));
-            if (content === fmt.text) return { path: deckPath, flow: flowPath, saved: null, note: 'No change — the flow already says that.' };
-          } else {
-            content = p.content.replace(/\r\n?/g, '\n');
-            if (content.startsWith(BOM)) content = content.slice(1);
-          }
-          const backups = fmt ? await backupFiles(baseDir, [flowPath]) : [];
-          await mdplink.vfsWrite(vres(baseDir, flowPath, 'w'), Buffer.from(fmt ? withFormat(content, fmt) : content, 'utf-8'));
-          const { facts } = await deckOf(baseDir, deckPath, false);
-          const flow = review.parseFlow(content);
+            ({ text: flowText, replaced } = applyExactEdits(base, edits, 'the flow text'));
+          } else flowText = p.content.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+          const r = story.importFlow(text, flowText, { replace: true });
+          if (r.text === text) return { path: deckPath, changed: false, note: 'No change — the deck\'s story already says that.' };
+          const res = await writeDeckBack(baseDir, deckPath, r.text, cur.open, cur);
           changed(baseDir, deckPath);
+          const svc = storyOf(baseDir);
+          const v = await svc.summary(deckPath, { deckText: r.text, legacy: false });
+          // the retired flow file goes to the backups once the deck on disk holds the story
+          let flowFile;
+          if (await readFlow(baseDir, deckPath) != null) {
+            if (cur.open) flowFile = `kept until the deck is saved: save_deck, then patch_story {"path": ${JSON.stringify(deckPath)}, "retireFlow": true}`;
+            else { const d = await svc.retireFlow(deckPath).catch((e) => ({ retired: false, error: e.message })); flowFile = d.retired ? `moved to ${d.movedTo}` : `kept (${d.error || d.note})`; }
+          }
           return {
-            path: deckPath, flow: flowPath, steps: flow.steps.length, check: review.checkFlow(flow, facts),
-            ...(replaced != null ? { replaced } : {}), ...(backups.length ? { backup: backups[0] } : {}),
+            path: deckPath, changed: true, ...res, imported: r.report, check: v.check,
+            ...(replaced != null ? { replaced } : {}), ...(flowFile ? { flowFile } : {}),
+            note: 'Written into the deck as @story / @beat / @branch (get_story shows them; patch_story edits one beat without rewriting the rest).',
           };
         });
       }
@@ -270,18 +299,17 @@ function createReviewTools(h) {
         const { facts } = await deckOf(baseDir, deckPath, true);
         const chain = await mdpChainDirs(baseDir, deckPath);
         const res = (rel) => vres(baseDir, rel);
-        const [file, flowText, personas, skillList] = await Promise.all([
-          readReview(baseDir, deckPath), readFlow(baseDir, deckPath),
+        const [file, storySum, personas, skillList] = await Promise.all([
+          readReview(baseDir, deckPath), storyOf(baseDir).summary(deckPath, { deckText: await currentDeckText(baseDir, deckPath).then((c) => (c.missing ? null : c.text)) }).catch(() => null),
           audience.listAudience(chain, res, mdplink).catch(() => []),
           Promise.all([skills.listSkills(chain, res, mdplink).catch(() => []), skills.listGuides(chain, res, mdplink, { sub: skills.PARADIGM_DIR, file: skills.PARADIGM_FILE }).catch(() => [])]).then(([a, b]) => [...a, ...b]),
         ]);
-        const fc = flowText == null ? null : review.checkFlow(review.parseFlow(flowText), facts);
         const kit = kitStatus ? (() => { try { return kitStatus(); } catch { return null; } })() : null;
         const here = await snapshotsHere(baseDir, file);   // the newest one THIS computer has
         const lastHere = file.snapshots.filter((_, i) => here[i]).pop() || null;
         const { checks, canStart } = review.readinessChecks({
           personas: personas.map((x) => ({ name: x.name, primary: !!x.primary, configDir: x.configDir })),
-          skills: skillList.map((x) => x.name), flow: fc, facts, lastSnapshot: lastHere, kit,
+          skills: skillList.map((x) => x.name), story: storySum ? storySum.check : null, lastSnapshot: lastHere, kit,
         });
         const counts = review.countItems(file);
         return {
@@ -302,14 +330,13 @@ function createReviewTools(h) {
     return list.map((x) => ({ name: x.name, ...(x.description ? { description: x.description } : {}), ...(x.primary ? { primary: true } : {}), from: x.configDir }));
   }
 
-  /** For check_deck: the deck's open findings and its flow's check (null = none). */
+  /** For check_deck: the deck's open findings and its story's check (null = none). */
   async function summary(baseDir, deckPath, text) {
-    const facts = review.slideFacts(splitBlocks(text));
-    const [file, content] = await Promise.all([readReview(baseDir, deckPath), readFlow(baseDir, deckPath)]);
+    const [file, sum] = await Promise.all([readReview(baseDir, deckPath), storyOf(baseDir).summary(deckPath, { deckText: text }).catch(() => null)]);
     const counts = review.countItems(file);
-    const flow = content == null ? null : review.checkFlow(review.parseFlow(content), facts);
-    if (!counts.total && !flow) return null;
-    return { ...(counts.total ? { review: counts } : {}), ...(flow ? { flow } : {}) };
+    const st = sum && (sum.check.beats || sum.check.legacyFlow) ? sum.check : null;
+    if (!counts.total && !st) return null;
+    return { ...(counts.total ? { review: counts } : {}), ...(st ? { story: { ...st, note: st.legacyFlow && !st.beats ? 'The story is still in the old flow file: patch_story importFlow moves it in.' : 'get_story / analyze_story for the findings.' } } : {}) };
   }
 
   return { handles: (m) => METHODS.has(m), handle, summary, audienceIndex };

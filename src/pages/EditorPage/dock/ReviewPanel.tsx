@@ -78,7 +78,7 @@ const AI_BOX_KEY = 'mdp.review.aiBox';
 const FIX_LABEL: Record<ReadinessFix, string> = { loop: N_('the loop does it'), 'loop + you': N_('the loop drafts it, you confirm'), you: N_('you'), optional: N_('optional') };
 // the readiness checks' names as shown (reviewModel readinessChecks gives them in English)
 const CHECK_NAME: Record<string, string> = {
-  audience: N_('audience'), skills: N_('skills'), flow: N_('flow'), 'slide ids': N_('slide ids'),
+  audience: N_('audience'), skills: N_('skills'), story: N_('story'),
   snapshot: N_('snapshot'), 'Claude Code kit': N_('Claude Code kit'),
 };
 
@@ -89,7 +89,7 @@ function readinessNote(lang: Lang, c: ReadinessCheck, inp: ReadinessInput): stri
   if (lang === 'en') return c.note;
   const sep = tc('list separator', ', ');
   const personas = inp.personas || [];
-  const f = inp.flow;
+  const s = inp.story;
   switch (c.item) {
     case 'audience':
       return personas.length
@@ -97,23 +97,18 @@ function readinessNote(lang: Lang, c: ReadinessCheck, inp: ReadinessInput): stri
         : t('No persona for this folder: the loop drafts one from the course\'s skill and decks, and the person confirms it (write_audience).');
     case 'skills':
       return c.ok ? c.note : t('No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.');
-    case 'flow': {
-      if (!f) return t('No flow file: the loop has the reviser write one from the deck first (write_flow).');
-      if (c.ok) return t('{n} step(s), clean', { n: f.steps });
+    case 'story': {
+      if (!s || !s.beats) {
+        return s && s.legacyFlow
+          ? t('The story is still in the old flow file: the loop moves it into the deck first (patch_story importFlow).')
+          : t('No story in the deck: the loop has the reviser write one from the deck first (patch_story).');
+      }
+      if (c.ok) return s.warnings ? t('{n} beat(s), {w} warning(s)', { n: s.beats, w: s.warnings }) : t('{n} beat(s), clean', { n: s.beats });
       const problems = [
-        f.missing.length ? t('{n} id(s) no slide has', { n: f.missing.length }) : '',
-        f.unnamed.length ? t('{n} slide(s) no step names', { n: f.unnamed.length }) : '',
-        f.noId.length ? t('{n} slide(s) without @id', { n: f.noId.length }) : '',
-        f.noSlides.length ? t('step(s) {steps} name no slide', { steps: f.noSlides.join(sep) }) : '',
-        f.noQuestion.length ? t('step(s) {steps} without the students\' question', { steps: f.noQuestion.join(sep) }) : '',
+        s.errors ? t('{n} error(s)', { n: s.errors }) : '',
+        s.inNoBeat ? t('{n} slide(s) in no beat', { n: s.inNoBeat }) : '',
       ].filter(Boolean);
-      return t('{n} step(s): {problems}', { n: f.steps, problems: problems.join(tc('list separator', '; ')) || t('no step') });
-    }
-    case 'slide ids': {
-      const noId = (inp.facts || []).filter((x) => !x.cover && !x.hidden && !x.id).length;
-      return noId
-        ? t('{n} content slide(s) without an invisible <!-- @id … --> (the flow names slides by it): the reviser adds them with the flow.', { n: noId })
-        : t('every content slide has an @id');
+      return t('{n} beat(s): {problems}', { n: s.beats, problems: problems.join(tc('list separator', '; ')) });
     }
     case 'snapshot':
       return inp.lastSnapshot ? t('last: "{label}" ({at})', { label: inp.lastSnapshot.label, at: inp.lastSnapshot.at }) : t('None yet: the loop takes one before it starts.');
@@ -149,8 +144,8 @@ const AiReviewBox: React.FC = () => {
   // the newest snapshot THIS computer has (one taken on another computer cannot be compared here)
   const last = useMemo(() => [...r.file.snapshots].reverse().find((s) => !r.snapshotsHere || r.snapshotsHere[s.id] !== false), [r.file.snapshots, r.snapshotsHere]);
   const input = useMemo<ReadinessInput>(() => ({
-    personas: r.audience, skills: [...r.skills, ...r.paradigms], flow: r.flow ? r.flow.check : null, facts: r.facts, lastSnapshot: last ? { label: last.label, at: last.at } : null, kit,
-  }), [r.audience, r.skills, r.paradigms, r.flow, r.facts, last, kit]);
+    personas: r.audience, skills: [...r.skills, ...r.paradigms], story: r.story ? r.story.check : null, lastSnapshot: last ? { label: last.label, at: last.at } : null, kit,
+  }), [r.audience, r.skills, r.paradigms, r.story, last, kit]);
   const { checks, canStart } = useMemo(() => readinessChecks(input), [input]);
   const todo = checks.filter((c) => !c.ok && c.fix !== 'optional');
   const open = pref ?? todo.length > 0;

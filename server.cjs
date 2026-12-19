@@ -608,7 +608,9 @@ app.get('/files/*path', async (req, res) => {
     // file only from a server that answers them (a live remote showing @video).
     res.set('Accept-Ranges', 'bytes');
     const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
-    if (range && (range[1] || range[2])) {
+    // a deck and its records are served whole (the file layer takes the records out of a
+    // deck and serves the old side files from it: app/deckRecords.cjs)
+    if (range && (range[1] || range[2]) && !/\.slide\.(md|review\.json|rehearsals\.json|ai\.json)$/i.test(virtualPath)) {
       const { size } = await mdplink.vfsStat(target);
       const start = range[1] === '' ? Math.max(0, size - Number(range[2])) : Number(range[1]);
       const end = Math.min(range[1] !== '' && range[2] !== '' ? Number(range[2]) : size - 1, size - 1);
@@ -792,8 +794,9 @@ app.get('/api/glossaries', async (req, res) => {
 });
 
 // A glossary's terms edited from the app (≡ app/main.cjs 'glossaryEdit').
-// The story graph of a deck (app/storyService.cjs) — the same service as the desktop's
-// IPC storyCompute, with this request's rights (a write needs a writable folder).
+// The story of a deck and its knowledge graphs (app/storyService.cjs) — the same
+// service as the desktop's IPC storyCompute, with this request's rights (a write or a
+// removal needs a writable folder).
 const storyServiceLib = require('./app/storyService.cjs');
 app.post('/api/story', async (req, res) => {
   try {
@@ -802,6 +805,11 @@ app.post('/api/story', async (req, res) => {
       write: async (rel, text) => {
         assertWritable(req, rel);
         await mdplink.vfsWrite(vres(req, rel), Buffer.from(text, 'utf-8'));
+        if (MULTI) pokeClients();
+      },
+      remove: async (rel) => {
+        assertWritable(req, rel);
+        await mdplink.vfsRemove(vres(req, rel));
         if (MULTI) pokeClients();
       },
       key: (rel) => storyServiceLib.targetKey(vres(req, rel)),

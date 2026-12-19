@@ -1379,14 +1379,16 @@ ipcMain.handle('glossaryEdit', async (event, args) => {
   return { path: a.path, updated: r.updated, added: r.added, removed: r.removed, missing: r.missing, created: r.created, glossary: { ...glossaryLib.parseGlossary(r.text, parts.name), path: a.path, configDir: parts.cdir } };
 });
 
-// The story graph of a deck (app/storyService.cjs): its flow file read as a graph,
-// edited by operations (the Story view's every action), undo / redo by whole texts
-// (never over an edit made meanwhile), the person's layout in `<deck>.ai.json`. The
-// renderer never parses or edits a flow itself — one implementation (app/story.cjs).
+// The story of a deck (app/storyService.cjs): `@story:` / `@beat:` / `@branch:` in the
+// deck, routed through knowledge graphs (`.kg.json` anywhere in the workspace). The view,
+// a deck edit computed for the editor (one undo step), a graph's edits, the map's layout
+// in the deck's records, a retired flow file moved into the deck. The renderer never
+// parses a story or a graph itself — one implementation (app/story.cjs, app/knowledge.cjs).
 const storyServiceLib = require('./storyService.cjs');
 const storyService = storyServiceLib.createStoryService({
   read: (rel) => mdplink.vfsReadText(vresolve(rel)),
   write: (rel, text) => mdplink.vfsWrite(vresolve(rel), Buffer.from(text, 'utf-8')),
+  remove: (rel) => mdplink.vfsRemove(vresolve(rel)),
   key: (rel) => storyServiceLib.targetKey(vresolve(rel)),
 });
 ipcMain.handle('storyCompute', async (event, req) => {
