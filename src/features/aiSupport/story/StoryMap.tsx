@@ -16,7 +16,7 @@ import '@xyflow/react/dist/style.css';
 import dagre from '@dagrejs/dagre';
 import { RichText } from '../../review/RichText';
 import { appThemeVariant } from '../../../styles/appThemes';
-import type { MapNode, StoryFinding, StorySel, StoryView } from './storyTypes';
+import type { KnowledgeChecksOfGraph, MapNode, StoryFinding, StorySel, StoryView } from './storyTypes';
 import { kindColor } from './storyTypes';
 import { t, tFor, useLang } from '../../../i18n';
 import { useFlowAriaLabels } from '../flowAria';
@@ -42,8 +42,13 @@ export interface StoryMapProps {
   wide: boolean;
   /** A graph can be written: a double-click / a link drawn makes a node. */
   canAdd: boolean;
-  onSelect(sel: StorySel): void;
+  /** `how.shift`: a node clicked with Shift (the route mode adds it to the selected beat). */
+  onSelect(sel: StorySel, how?: { shift?: boolean }): void;
   onGoto(slide: number): void;
+  /** Drawing the route: a click on a node puts it on the route (the cursor says so). */
+  routeMode?: boolean;
+  /** The graphs' newest knowledge checks: a node named by an open finding is marked. */
+  knowledgeChecks?: KnowledgeChecksOfGraph[];
   /** A new node of a graph here — linked from `from` (a key) when drawn out of one. */
   onAddNode(pos: { x: number; y: number }, from?: string): void;
   /** A link drawn from one node to another (keys). */
@@ -175,6 +180,8 @@ type NodeData = {
   /** The beat numbers of the selected / current beat (their badges stand out). */
   curN: number | null;
   selN: number | null;
+  /** The open findings of its graph's newest knowledge check that name it. */
+  kc: { open: number; major: number } | null;
 };
 type FlowNode = Node<NodeData, 'kn'>;
 
@@ -202,6 +209,10 @@ const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
         <span style={{ flex: 1 }} />
         {n.goal && <span className="mdp-map-mark goal" title={t('A goal of the story')}>◎</span>}
         {n.assumed && <span className="mdp-map-mark known" title={t('Assumed known (the story sheet)')}>✓</span>}
+        {data.kc && (
+          <span className={`mdp-map-mark kc${data.kc.major ? ' major' : ''}`} data-kc={data.kc.open}
+            title={data.kc.major ? t('The knowledge check: {open} open findings, {major} major', { open: data.kc.open, major: data.kc.major }) : t('The knowledge check: {open} open findings', { open: data.kc.open })}>!{data.kc.open}</span>
+        )}
         {data.level && <span className={`mdp-story-flag ${data.level}`} title={t('See the analysis')}>{data.level === 'error' ? '✗' : '⚠'}</span>}
       </div>
       <div className="mdp-map-node-title">{n.label ? <RichText text={n.label} /> : <i style={{ opacity: 0.6 }}>{n.ref || '—'}</i>}</div>
@@ -308,6 +319,22 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
     for (const f of view.analysis.findings) for (const k of f.nodes) { const l = m.get(k) || []; l.push(f); m.set(k, l); }
     return m;
   }, [view]);
+  const kgChecks = props.knowledgeChecks;
+  // the open findings of the newest knowledge checks, per node key (a finding on a link counts for both ends)
+  const kcOf = useMemo(() => {
+    const m = new Map<string, { open: number; major: number }>();
+    for (const k of kgChecks || []) {
+      if (!k.check) continue;
+      for (const fd of k.check.findings) {
+        if (fd.status !== 'open') continue;
+        for (const id of new Set([...(fd.nodes || []), ...(fd.edge ? [fd.edge.source, fd.edge.target] : [])])) {
+          const cur = m.get(`#${id}`) || { open: 0, major: 0 };
+          m.set(`#${id}`, { open: cur.open + 1, major: cur.major + (fd.severity === 'major' ? 1 : 0) });
+        }
+      }
+    }
+    return m;
+  }, [kgChecks]);
   const beatN = useMemo(() => new Map(view.beats.map((b) => [b.id, b.n])), [view]);
   const curN = currentBeat ? beatN.get(currentBeat) ?? null : null;
   const selN = sel?.kind === 'beat' ? beatN.get(sel.id) ?? null : null;
@@ -330,8 +357,9 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       connectable: canAdd && !!n.ref && !!n.kg && !n.missing,
       curN,
       selN,
+      kc: (!n.local && !n.missing && kcOf.get(n.key)) || null,
     },
-  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd]);
+  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf]);
 
   const builtEdges = useMemo<FlowEdge[]>(() => {
     const labelOf = new Map(view.map.nodes.map((n) => [n.key, n.label || n.key]));
@@ -511,7 +539,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
     <Actions.Provider value={actions}>
       <div ref={wrapRef} style={{ width: '100%', height: '100%' }}>
         <ReactFlow<FlowNode, FlowEdge>
-          className={`mdp-story-flow mdp-map${connecting ? ' connecting' : ''}`}
+          className={`mdp-story-flow mdp-map${connecting ? ' connecting' : ''}${props.routeMode ? ' route-mode' : ''}`}
           nodes={nodes}
           edges={edges}
           ariaLabelConfig={ariaLabels}
@@ -519,7 +547,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
           edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
-          onNodeClick={(_, n) => cb.current.onSelect({ kind: 'node', key: n.id })}
+          onNodeClick={(ev, n) => cb.current.onSelect({ kind: 'node', key: n.id }, { shift: ev.shiftKey })}
           onNodeDoubleClick={(_, n) => {
             const b = view.beats.find((x) => n.data.node.visits.includes(x.n));
             if (b) cb.current.onGoto(b.slide);

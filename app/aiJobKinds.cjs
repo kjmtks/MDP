@@ -58,6 +58,112 @@ const KINDS = {
       '3. Put the proposal in the finish_ai_job summary — one line per change, the reason after it.',
     ],
   },
+  // The author's four steps (2026-12-20): ① the knowledge graph → ② the route → ③ the
+  // slides, beat by beat → ④ trial and error (the persona checks and the strategies have
+  // their own kinds). Each of the first three is made, then CHECKED by an AI
+  // (knowledgeCheck, storyCheck, slideCheck); `params.fix` makes a build step answer its
+  // check's findings.
+  knowledgeBuild: {
+    label: 'Build up the knowledge graph',
+    needsDeck: true,
+    minutes: [3, 15],
+    steps: (job) => {
+      const p = job.params || {};
+      if (p.fix) {
+        return [
+          `1. get_knowledge_checks {path: "${job.deck}"} — the newest knowledge check of each graph the deck names, with its open findings; get_knowledge_checks {path: <the graph>, run} has each finding in full (detail, suggestion, ops).`,
+          '2. For each open finding: when its operations fit, apply them (record_knowledge_check {path: <the graph>, run, apply: [n]} — one write, the finding marked applied); otherwise make the change with patch_knowledge and mark it applied (record_knowledge_check {path, run, decisions: [{finding: n, status: "applied", note}]}). A finding you judge wrong: dismiss it with the reason as its note (status "dismissed"). Major ones first.',
+          `3. Then check the graph again: start_knowledge_check {path: "${job.deck}", job: "${job.id}"} and follow its procedure (record_knowledge_check … done: true).`,
+          '4. The summary: the findings applied, dismissed (why) and left, and what the new check found.',
+        ];
+      }
+      return [
+        `1. get_story {path: "${job.deck}"} — the graphs the deck names (@knowledge) and its beats; get_knowledge {path: <each graph>} — their nodes and links. None named: look for the folder's (list_files {glob: "**/*.kg.json"}).`,
+        `2. What the graph should hold: what this deck (and the decks of its subject) rests on — read the deck (read_deck, a few slides at a time)${p.sources ? `, and the sources the person named: ${String(p.sources)}` : ' and the material beside it the folder points to (read_file, list_files)'}.`,
+        '3. Build it up with patch_knowledge: a node per concept, definition, theorem, example or result — its kind, a one-line summary, its content (Markdown; formulas in TeX \\(…\\)), its sources — and the links, a prerequisite link (a relation starting with 前提 / prerequisite) where one must be understood before the other. Reuse the nodes there are (by id); do not add twins. No graph yet: create one (patch_knowledge {path: "<folder>/<subject>.kg.json", create: true, label}) where the decks of the subject can share it — the folder\'s paradigms may say where —, then patch_story setKnowledgeFiles.',
+        '4. get_knowledge again: fix the problems its analysis reports (a prerequisite loop, an isolated node that should be linked). Do not write slides or beats here.',
+        '5. The summary: the graph(s), the nodes and links added or changed, what the deck uses that the graph still lacks.',
+      ];
+    },
+  },
+  knowledgeCheck: {
+    label: 'Check the knowledge graph',
+    needsDeck: true,
+    minutes: [3, 15],
+    steps: (job) => {
+      const p = job.params || {};
+      const target = p.graph ? String(p.graph) : job.deck;
+      return [
+        `1. start_knowledge_check {path: "${target}", job: "${job.id}"} — ${p.graph ? 'a run for this graph' : 'a run for each graph the deck names'}, with the procedure; the deck's goals and story are the context.`,
+        '2. Follow the procedure for each graph: read it whole (get_knowledge {path, content: true}), record the findings with record_knowledge_check as you go — with ops where graph operations make the fix — and end each run with overall and done: true (update_ai_job: progress {done, total} = the graphs). Do not change the graphs.',
+        '3. The summary for the person: per graph the findings by severity, the major ones in a line each (at most five lines), and which can be applied with one click.',
+      ];
+    },
+  },
+  storyRoute: {
+    label: 'Draw the route on the knowledge graph',
+    needsDeck: true,
+    minutes: [3, 12],
+    steps: (job) => {
+      const p = job.params || {};
+      if (p.fix) {
+        return [
+          `1. get_story_checks {path: "${job.deck}"} — the newest story check: the sheet's verdict and the beats that do not hold (issues, suggestion); get_story {path: "${job.deck}"} — the story as it is now; get_knowledge for the nodes the beats visit.`,
+          '2. Mend the STORY where the check found it weak or broken (patch_story: setBeat — its knowledge, fields 問い / 仕掛け / 腹落ち / つなぎ —, addBeat / moveBeat / removeBeat for a missing step or a wrong order, setSheet / setSheetField for the sheet). Knowledge a beat needs that no graph has: add it to the graph (patch_knowledge). Keep what holds; do not write slide content here.',
+          `3. analyze_story and fix its errors; then check the story again: start_story_check {path: "${job.deck}", onlyChanged: true, job: "${job.id}"} and follow its procedure (record_story_check … done: true).`,
+          '4. The summary: what you changed in the story and why, and what the new check says.',
+        ];
+      }
+      return [
+        `1. get_story {path: "${job.deck}"} (the notation comes with it) and get_knowledge for the graphs it names; read the deck (read_deck) when it has slides.${p.brief ? ` The person's request: ${String(p.brief)}` : ''}`,
+        '2. Draw the route with patch_story: the story sheet (setSheet; setSheetField goal = where the audience must get, assumed = what they already know — kept in mind, no slide needed), then the beats in order (addBeat: title, the knowledge it visits — #id of a graph node —, fields 問い / 仕掛け / 腹落ち / つなぎ / 時間). A beat on slides that exist: addBeat {slide}; a beat with no slides yet: addBeat without slide (it gets an empty slide at the end; after: a beat id puts it after that beat). Side paths (addSidePath) for what to keep in mind off the route, with a label in words; branches (addBranch) for backup slides.',
+        '3. Do not write slide content here — only the story\'s marks. Knowledge the route needs that no graph has: add it to the graph (patch_knowledge) rather than as the deck\'s own words, unless it belongs to this deck only.',
+        '4. analyze_story and fix its errors (knowledge used before what it needs, a goal never reached, beats in a row with no question). The summary: the route in one line per beat, what you decided and what is left.',
+      ];
+    },
+  },
+  storyCheck: {
+    label: 'Check the story',
+    needsDeck: true,
+    minutes: [3, 10],
+    steps: (job) => {
+      const p = job.params || {};
+      return [
+        `1. start_story_check {path: "${job.deck}", job: "${job.id}"${Array.isArray(p.beats) && p.beats.length ? `, beats: ${JSON.stringify(p.beats)}` : ''}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the beats to judge and the procedure.`,
+        '2. Follow the procedure: walk the story as its audience, beat by beat, without the slides; record with record_story_check every few beats (update_ai_job: progress {done, total} = the beats) and the sheet; end with overall (line, retelling) and done: true. Do not change the deck.',
+        '3. The summary for the person: how many beats hold, the beats that are weak or broken with their issue (at most five lines), the sheet\'s verdict, and the story as the audience would retell it.',
+      ];
+    },
+  },
+  storyGenerate: {
+    label: 'Make the slides beat by beat',
+    needsDeck: true,
+    minutes: [5, 30],
+    steps: (job) => {
+      const p = job.params || {};
+      const which = Array.isArray(p.beats) && p.beats.length ? `the beats ${p.beats.join(', ')}` : 'every beat whose slides are still empty (get_story marks them skeleton)';
+      return [
+        `1. snapshot_deck {path: "${job.deck}"} first (the person compares with it in the Review panel → Changes).`,
+        `2. get_story {path: "${job.deck}"}, get_knowledge for the nodes the beats visit (their content is the material), get_slide_spec for the notation, and get_slide_plan (whom each page is for).${p.fix ? ` These beats were found short by the newest slide check: get_slide_checks {path: "${job.deck}"} gives each one\'s missing / drift / suggestion — change their slides so that they carry what is missing, keep what already works (replace_slide / patch_deck for a small change, setBeatSlides for a beat written anew).` : ''}`,
+        `3. Make the slides of ${which}, in order: for each, write its slides with patch_story {ops: [{op: "setBeatSlides", beat, slides: [markdown, …]}]} — one text per slide, no \`---\`, no story marks (the beat's mark stays on its first slide). The slides carry what the beat says: the knowledge it visits, the question first, the device, the insight where it lands, and the link to the next beat. Scripts (@script) when the deck has them.`,
+        '4. check_deck and fix what it reports; save_deck.',
+        '5. Then check that the slides carry the story: start_slide_check {path, onlyChanged: true, job} and record each beat (record_slide_check … done: true). The summary: the beats made, the slide check\'s verdicts, what is left.',
+      ];
+    },
+  },
+  slideCheck: {
+    label: 'Check the slides against the story',
+    needsDeck: true,
+    minutes: [3, 12],
+    steps: (job) => {
+      const p = job.params || {};
+      return [
+        `1. start_slide_check {path: "${job.deck}", job: "${job.id}"${Array.isArray(p.beats) && p.beats.length ? `, beats: ${JSON.stringify(p.beats)}` : ''}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the beats to read and the procedure.`,
+        '2. Follow the procedure: read each beat\'s slides against what the beat says and record with record_slide_check every few beats (update_ai_job: progress {done, total} = the beats); end with overall and done: true. Do not change the deck.',
+        '3. The summary for the person: how many beats the slides carry, the beats that fall short with what is missing (at most five lines), and whether the slides or the story should change where they disagree (drift).',
+      ];
+    },
+  },
   personaIcon: {
     label: 'Draw a persona\'s icon',
     needsDeck: false,

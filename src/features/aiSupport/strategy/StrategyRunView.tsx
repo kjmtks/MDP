@@ -20,20 +20,26 @@ const minutesBetween = (a?: string, b?: string) => {
 
 /** The metric each kind of check is followed by: the one the strategy's branches test,
  *  else the usual one. */
-function seriesMetrics(run: RunView): { audience: string; presenter: string; targets: { metric: string; value: number }[] } {
-  let audience = 'audience.weightedMet';
-  let presenter = 'presenter.metShare';
+type Series = 'audience' | 'presenter' | 'story' | 'slides';
+/** A metric's kind of check (storyCheck.* → story, slideCheck.* → slides). The knowledge
+ *  check counts findings, not a share: it is in the record, not on the chart. */
+const seriesOf = (metric: string): Series | null => {
+  const src = metric.split('.')[0];
+  return src === 'audience' || src === 'presenter' ? src : src === 'storyCheck' ? 'story' : src === 'slideCheck' ? 'slides' : null;
+};
+function seriesMetrics(run: RunView): Record<Series, string> & { targets: { metric: string; value: number }[] } {
+  const pick: Record<Series, string> = { audience: 'audience.weightedMet', presenter: 'presenter.metShare', story: 'storyCheck.soundShare', slides: 'slideCheck.metShare' };
   const targets: { metric: string; value: number }[] = [];
-  const seen = { audience: false, presenter: false };
+  const seen: Record<Series, boolean> = { audience: false, presenter: false, story: false, slides: false };
   for (const s of run.def.steps) {
     if (s.type !== 'branch' || !s.if) continue;
-    const src = s.if.metric.split('.')[0];
-    if ((src === 'audience' || src === 'presenter') && /Met$|metShare$|weightedMet$/.test(s.if.metric)) {
-      if (!seen[src]) { if (src === 'audience') audience = s.if.metric; else presenter = s.if.metric; seen[src] = true; }
+    const src = seriesOf(s.if.metric);
+    if (src && /Met$|metShare$|weightedMet$|soundShare$/.test(s.if.metric)) {
+      if (!seen[src]) { pick[src] = s.if.metric; seen[src] = true; }
       if (!targets.some((t) => t.metric === s.if!.metric && Math.abs(t.value - s.if!.value) < 1e-9)) targets.push({ metric: s.if.metric, value: s.if.value });
     }
   }
-  return { audience, presenter, targets: targets.filter((t) => t.metric === audience || t.metric === presenter) };
+  return { ...pick, targets: targets.filter((t) => t.metric === pick.audience || t.metric === pick.presenter || t.metric === pick.story || t.metric === pick.slides) };
 }
 
 const valueOf = (metrics: Record<string, unknown>, metric: string): number | null => {
@@ -42,28 +48,36 @@ const valueOf = (metrics: Record<string, unknown>, metric: string): number | nul
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 };
 
+/** The story check's marker: a triangle; the slide check's a diamond (the audience a
+ *  circle, the presenter a square). */
+const TRI = (cx: number, cy: number) => `M ${cx},${cy - 5} L ${cx + 5},${cy + 4} L ${cx - 5},${cy + 4} Z`;
+const DIA = (cx: number, cy: number) => `M ${cx},${cy - 5} L ${cx + 5},${cy} L ${cx},${cy + 5} L ${cx - 5},${cy} Z`;
+
 /** A check's number on the chart; met / cells / mastery are worded in the tooltip. */
 type Point = { round: number; value: number; met: number; cells: number; mastery: number | null };
 
 /** The run's numbers by round: one line per kind of check, the branches' targets dashed. */
 const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, meta }) => {
   useLang();
-  const { audience, presenter, targets } = useMemo(() => seriesMetrics(run), [run]);
+  const { audience, presenter, story, slides, targets } = useMemo(() => seriesMetrics(run), [run]);
   const series = useMemo(() => {
-    const by: Record<'audience' | 'presenter', Map<number, Point>> = { audience: new Map(), presenter: new Map() };
+    const by: Record<Series, Map<number, Point>> = { audience: new Map(), presenter: new Map(), story: new Map(), slides: new Map() };
+    const metricOf: Record<Series, string> = { audience, presenter, story, slides };
     for (const c of run.trend.checks) {
-      const metric = c.kind === 'audience' ? audience : presenter;
-      const v = valueOf(c.metrics as Record<string, unknown>, metric);
+      // a kind of check this view does not chart (the knowledge check's counts, a newer MDP's) is left out
+      if (c.kind !== 'audience' && c.kind !== 'presenter' && c.kind !== 'story' && c.kind !== 'slides') continue;
+      const v = valueOf(c.metrics as Record<string, unknown>, metricOf[c.kind]);
       if (v == null) continue;
       const m = c.metrics;
-      by[c.kind].set(c.round, { round: c.round, value: v, met: m.met ?? 0, cells: m.cells ?? 0, mastery: m.mastery ?? null }); // the last of a round
+      // the story and slide checks count beats, the persona checks slide × persona
+      const met = c.kind === 'story' ? m.sound ?? 0 : m.met ?? 0;
+      const cells = c.kind === 'story' || c.kind === 'slides' ? m.beats ?? 0 : m.cells ?? 0;
+      by[c.kind].set(c.round, { round: c.round, value: v, met, cells, mastery: m.mastery ?? null }); // the last of a round
     }
-    return {
-      audience: [...by.audience.values()].sort((a, b) => a.round - b.round),
-      presenter: [...by.presenter.values()].sort((a, b) => a.round - b.round),
-    };
-  }, [run, audience, presenter]);
-  const rounds = Math.max(0, ...series.audience.map((p) => p.round), ...series.presenter.map((p) => p.round));
+    const list = (k: Series) => [...by[k].values()].sort((a, b) => a.round - b.round);
+    return { audience: list('audience'), presenter: list('presenter'), story: list('story'), slides: list('slides') };
+  }, [run, audience, presenter, story, slides]);
+  const rounds = Math.max(0, ...series.audience.map((p) => p.round), ...series.presenter.map((p) => p.round), ...series.story.map((p) => p.round), ...series.slides.map((p) => p.round));
   const [w, setW] = useState(0);
   const roRef = useRef<ResizeObserver | null>(null);
   const ref = (el: HTMLDivElement | null) => {
@@ -77,13 +91,17 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
   const [hover, setHover] = useState<number | null>(null);
 
   const label = (metric: string) => metricName(meta, metric);
-  if (!series.audience.length && !series.presenter.length) return null;
+  if (!series.audience.length && !series.presenter.length && !series.story.length && !series.slides.length) return null;
   if (rounds < 2) {
     // one round: the numbers, no chart
     const a = series.audience.at(-1);
     const p = series.presenter.at(-1);
+    const s = series.story.at(-1);
+    const l = series.slides.at(-1);
     return (
       <div className="mdp-strat-trend-one" data-strat-trend="numbers">
+        {s && <span><b>{fmtMetric('share', s.value)}</b> {label(story)}</span>}
+        {l && <span><b>{fmtMetric('share', l.value)}</b> {label(slides)}</span>}
         {a && <span><b>{fmtMetric('share', a.value)}</b> {label(audience).replace(/^Audience: /, 'audience: ')}</span>}
         {p && <span><b>{fmtMetric('share', p.value)}</b> {label(presenter).replace(/^Presenter: /, 'presenter: ')}</span>}
         {[...new Set(targets.map((t) => t.value))].map((v) => <span key={v} className="mdp-strat-muted">{t('target {value}', { value: fmtMetric('share', v) })}</span>)}
@@ -102,20 +120,20 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
   const x = (r: number) => L + (rounds <= 1 ? pw / 2 : ((r - 1) / (rounds - 1)) * pw);
   const y = (v: number) => T + (1 - Math.max(0, Math.min(1, v))) * ph;
   const path = (pts: Point[]) => pts.map((p, i) => `${i ? 'L' : 'M'} ${x(p.round)},${y(p.value)}`).join(' ');
-  // direct labels at the ends, kept apart
+  // direct labels at the ends, kept apart (13 px between two)
   const ends = [
+    series.story.length ? { k: 'story', y: y(series.story.at(-1)!.value), text: t('Story {value}', { value: fmtMetric('share', series.story.at(-1)!.value) }) } : null,
+    series.slides.length ? { k: 'slides', y: y(series.slides.at(-1)!.value), text: t('Slides {value}', { value: fmtMetric('share', series.slides.at(-1)!.value) }) } : null,
     series.audience.length ? { k: 'audience', y: y(series.audience.at(-1)!.value), text: t('Audience {value}', { value: fmtMetric('share', series.audience.at(-1)!.value) }) } : null,
     series.presenter.length ? { k: 'presenter', y: y(series.presenter.at(-1)!.value), text: t('Presenter {value}', { value: fmtMetric('share', series.presenter.at(-1)!.value) }) } : null,
   ].filter(Boolean) as { k: string; y: number; text: string }[];
-  if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 13) {
-    const mid = (ends[0].y + ends[1].y) / 2;
-    const up = ends[0].y <= ends[1].y ? 0 : 1;
-    ends[up].y = mid - 7;
-    ends[1 - up].y = mid + 7;
-  }
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
+  const over = ends.length ? ends[ends.length - 1].y - (T + ph + 4) : 0;
+  if (over > 0) for (const e of ends) e.y -= over;
   // one dashed line per target value (two branches at 80 % share one)
   const refLines = targets.reduce<{ value: number; kinds: string[] }[]>((acc, t) => {
-    const kind = t.metric.startsWith('audience') ? 'audience' : 'presenter';
+    const kind = seriesOf(t.metric) || 'audience';
     const same = acc.find((r) => Math.abs(r.value - t.value) < 1e-9);
     if (same) { if (!same.kinds.includes(kind)) same.kinds.push(kind); } else acc.push({ value: t.value, kinds: [kind] });
     return acc;
@@ -123,24 +141,32 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
   const hv = hover != null ? {
     a: series.audience.find((p) => p.round === hover),
     p: series.presenter.find((p) => p.round === hover),
+    s: series.story.find((p) => p.round === hover),
+    l: series.slides.find((p) => p.round === hover),
     b: run.trend.branches.filter((b) => b.round === hover),
   } : null;
-  // the dashed line's name when two lines are drawn (kinds: 'audience' / 'presenter')
-  const refLabel = (kinds: string[]) => (kinds.length > 1
-    ? (kinds[0] === 'audience' ? t('audience and presenter target') : t('presenter and audience target'))
-    : kinds[0] === 'audience' ? t('audience target') : t('presenter target'));
+  // the dashed line's name when two lines are drawn (kinds: 'audience' / 'presenter' / 'story' / 'slides')
+  const refLabel = (kinds: string[]) => {
+    if (kinds.length > 2 || (kinds.length === 2 && (kinds.includes('story') || kinds.includes('slides')))) return t('the checks\' target');
+    if (kinds.length > 1) return kinds[0] === 'audience' ? t('audience and presenter target') : t('presenter and audience target');
+    return kinds[0] === 'story' ? t('story check target') : kinds[0] === 'slides' ? t('slide check target') : kinds[0] === 'audience' ? t('audience target') : t('presenter target');
+  };
   const audienceList = series.audience.map((p) => t('round {n} audience {value}', { n: p.round, value: fmtMetric('share', p.value) })).join(', ');
   const presenterList = series.presenter.map((p) => t('round {n} presenter {value}', { n: p.round, value: fmtMetric('share', p.value) })).join(', ');
+  const storyList = series.story.map((p) => t('round {n} story check {value}', { n: p.round, value: fmtMetric('share', p.value) })).join(', ');
+  const slidesList = series.slides.map((p) => t('round {n} slide check {value}', { n: p.round, value: fmtMetric('share', p.value) })).join(', ');
 
   return (
     <div className="mdp-strat-trend" data-strat-trend="chart">
       <div className="mdp-strat-legend">
-        <span><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4" className="mdp-strat-mk-a" /></svg>{label(audience)}</span>
-        <span><svg width="12" height="12" aria-hidden><rect x="2" y="2" width="8" height="8" className="mdp-strat-mk-p" /></svg>{label(presenter)}</span>
+        {series.story.length > 0 && <span><svg width="12" height="12" aria-hidden><path d={TRI(6, 6)} className="mdp-strat-mk-s" /></svg>{label(story)}</span>}
+        {series.slides.length > 0 && <span><svg width="12" height="12" aria-hidden><path d={DIA(6, 6)} className="mdp-strat-mk-l" /></svg>{label(slides)}</span>}
+        {series.audience.length > 0 && <span><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4" className="mdp-strat-mk-a" /></svg>{label(audience)}</span>}
+        {series.presenter.length > 0 && <span><svg width="12" height="12" aria-hidden><rect x="2" y="2" width="8" height="8" className="mdp-strat-mk-p" /></svg>{label(presenter)}</span>}
         {targets.length > 0 && <span><svg width="18" height="12" aria-hidden><line x1="1" x2="17" y1="6" y2="6" className="mdp-strat-ref" /></svg>{t('the branch\'s target')}</span>}
       </div>
       <div ref={ref} className="mdp-strat-trend-plot" tabIndex={0} role="img"
-        aria-label={t('The checks by round: {list}', { list: series.presenter.length ? `${audienceList}; ${presenterList}` : audienceList })}
+        aria-label={t('The checks by round: {list}', { list: [storyList, slidesList, audienceList, presenterList].filter(Boolean).join('; ') })}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight') { setHover((h) => Math.min(rounds, (h ?? 0) + 1)); e.preventDefault(); }
           if (e.key === 'ArrowLeft') { setHover((h) => Math.max(1, (h ?? rounds + 1) - 1)); e.preventDefault(); }
@@ -167,8 +193,12 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
           {hover != null && <line x1={x(hover)} x2={x(hover)} y1={T} y2={T + ph} className="mdp-strat-cross" />}
           {series.audience.length > 1 && <path d={path(series.audience)} className="mdp-strat-line a" />}
           {series.presenter.length > 1 && <path d={path(series.presenter)} className="mdp-strat-line p" />}
+          {series.story.length > 1 && <path d={path(series.story)} className="mdp-strat-line s" />}
+          {series.slides.length > 1 && <path d={path(series.slides)} className="mdp-strat-line l" />}
           {series.audience.map((p) => <circle key={`a${p.round}`} cx={x(p.round)} cy={y(p.value)} r={4} className="mdp-strat-mk-a" />)}
           {series.presenter.map((p) => <rect key={`p${p.round}`} x={x(p.round) - 4} y={y(p.value) - 4} width={8} height={8} className="mdp-strat-mk-p" />)}
+          {series.story.map((p) => <path key={`s${p.round}`} d={TRI(x(p.round), y(p.value))} className="mdp-strat-mk-s" />)}
+          {series.slides.map((p) => <path key={`l${p.round}`} d={DIA(x(p.round), y(p.value))} className="mdp-strat-mk-l" />)}
           {ends.map((e) => <text key={e.k} x={L + pw + 8} y={e.y + 4} className="mdp-strat-endlabel">{e.text}</text>)}
           {/* the whole round's column is the hover target */}
           {Array.from({ length: rounds }, (_, i) => i + 1).map((r) => (
@@ -178,6 +208,8 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
         {hv && hover != null && (
           <div className="mdp-strat-tip" style={{ left: Math.min(x(hover) + 10, width - 220), top: 4 }} role="status">
             <div className="mdp-strat-tip-head">{t('Round {n}', { n: hover })}</div>
+            {hv.s && <div><svg width="10" height="10" aria-hidden><path d={TRI(5, 5.5)} className="mdp-strat-mk-s" /></svg> {tRich('Story check <0>{value}</0> · {met} of {cells} beats hold', { 0: <b /> }, { value: fmtMetric('share', hv.s.value), met: hv.s.met, cells: hv.s.cells })}</div>}
+            {hv.l && <div><svg width="10" height="10" aria-hidden><path d={DIA(5, 5)} className="mdp-strat-mk-l" /></svg> {tRich('Slide check <0>{value}</0> · {met} of {cells} beats carried', { 0: <b /> }, { value: fmtMetric('share', hv.l.value), met: hv.l.met, cells: hv.l.cells })}</div>}
             {hv.a && <div><svg width="10" height="10" aria-hidden><circle cx="5" cy="5" r="4" className="mdp-strat-mk-a" /></svg> {tRich('Audience <0>{value}</0> · {met} of {cells} above target', { 0: <b /> }, { value: fmtMetric('share', hv.a.value), met: hv.a.met, cells: hv.a.cells })}</div>}
             {hv.p && <div><svg width="10" height="10" aria-hidden><rect x="1" y="1" width="8" height="8" className="mdp-strat-mk-p" /></svg> {hv.p.mastery != null
               ? tRich('Presenter <0>{value}</0> · comfortable {met} of {cells} · mastery {mastery}', { 0: <b /> }, { value: fmtMetric('share', hv.p.value), met: hv.p.met, cells: hv.p.cells, mastery: hv.p.mastery })

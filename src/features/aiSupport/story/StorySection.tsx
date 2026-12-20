@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
-import { Button, IconButton, ListSubheader, Menu, MenuItem, Tooltip } from '@mui/material';
+import { Button, IconButton, Tooltip } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import UndoIcon from '@mui/icons-material/Undo';
 import RedoIcon from '@mui/icons-material/Redo';
@@ -8,19 +8,22 @@ import MyLocationIcon from '@mui/icons-material/MyLocation';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import CloseFullscreenIcon from '@mui/icons-material/CloseFullscreen';
+import RouteIcon from '@mui/icons-material/Route';
 import { usePreview } from '../../../pages/EditorPage/dock/DockContext';
 import type { FileNode } from '../../../types';
 import { reportError } from '../../../components/error/errorReporter';
 import { useStory } from './useStory';
 import { StoryInspector } from './StoryInspector';
-import { storyMenuPaper } from './storyStyles';
 import { StoryList } from './StoryList';
 import { useSlidePeek } from './useSlidePeek';
 import type { StoryMapHandle } from './StoryMap';
-import type { StoryFinding, StorySel, StoryView } from './storyTypes';
+import type { SlideCheckRecord, StoryCheckRecord, StoryFinding, StorySel, StoryView } from './storyTypes';
 import { kindColor } from './storyTypes';
-import { findingText, pageLabel, pagesLabel } from './storyText';
+import { entryRaw, findingText, pageLabel, pagesLabel } from './storyText';
 import { requestAiJob } from '../jobs/aiJobRequest';
+import { StoryAiMenu, StoryFlowBar } from './StoryFlowBar';
+import type { StoryActions } from './storyActions';
+import { showAiPanel } from '../../../pages/EditorPage/dock/dockShared';
 import './story.css';
 import { t, tc, tRich, useLang } from '../../../i18n';
 
@@ -95,8 +98,10 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     roRef.current = ro;
   }, []);
   const setSel = useCallback((s: StorySel) => { setSelState(s); if (!s) setFocus(null); }, []);
+  // drawing the route: a click on a node of the map = a beat that visits it
+  const [routeMode, setRouteMode] = useState(false);
   const [selDeck, setSelDeck] = useState(deckPath);
-  if (selDeck !== deckPath) { setSelDeck(deckPath); setSelState(null); setFocus(null); }
+  if (selDeck !== deckPath) { setSelDeck(deckPath); setSelState(null); setFocus(null); setRouteMode(false); }
 
   const kgFiles = useMemo(() => kgFilesOf(ai?.fileTree), [ai?.fileTree]);
   const currentSlide = view && p.currentSlideIndex >= 0 && p.currentSlideIndex < view.slides.length ? p.currentSlideIndex + 1 : null;
@@ -125,6 +130,32 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     setSel({ kind: 'beat', id });
     setTitleFocus(Date.now());
   }, [view, lang, currentSlide, currentBeat, apply, setSel]);
+
+  /** A node put on the route: a new beat that visits it, after the selected beat (else the
+   *  last) — or, `into` (Shift), the node added to the selected beat. A beat made here has
+   *  no slide yet: an empty one is put after the beat before it (③ fills it). */
+  const routeTo = useCallback(async (key: string, into = false) => {
+    if (!view) return;
+    const n = view.map.nodes.find((x) => x.key === key);
+    if (!n) return;
+    const entry = entryRaw(key);
+    const selBeat = sel?.kind === 'beat' ? view.beats.find((b) => b.id === sel.id) : null;
+    if (into && selBeat) {
+      if (selBeat.knowledge.some((e) => e.key === key)) return;
+      await apply([{ op: 'visit', beat: selBeat.id, entry }], t('add to the beat'));
+      showNodes([key]);
+      return;
+    }
+    const after = selBeat?.id ?? view.beats.at(-1)?.id;
+    const r = await apply([{ op: 'addBeat', title: n.label || entry, knowledge: [entry], ...(after ? { after } : {}) }], t('add a beat'));
+    const id = r?.created?.[0];
+    if (id) setSel({ kind: 'beat', id });
+  }, [view, sel, apply, setSel, showNodes]);
+
+  const onMapSelect = useCallback((s: StorySel, how?: { shift?: boolean }) => {
+    if (routeMode && s?.kind === 'node') { void routeTo(s.key, !!how?.shift); return; }
+    setSel(s);
+  }, [routeMode, routeTo, setSel]);
 
   /** The graph new nodes go into: the selected node's, else the first one readable. */
   const homeKg = useMemo(() => {
@@ -220,7 +251,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); void st.redo(); return; }
     if (mod) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { if (sel) { e.preventDefault(); deleteSel(); } return; }
-    if (e.key === 'Escape') { setSel(null); return; }
+    if (e.key === 'Escape') { if (routeMode) setRouteMode(false); else setSel(null); return; }
     if (e.key === 'F2' && sel) { e.preventDefault(); setTitleFocus(Date.now()); return; }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') && view && sel?.kind === 'beat') {
       const i = view.beats.findIndex((b) => b.id === sel.id);
@@ -233,11 +264,104 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const [aiMenu, setAiMenu] = useState<HTMLElement | null>(null);
   // an AI job (app/aiJobKinds.cjs has the procedure): the confirmation says what, how
   // long and where it runs — claude -p here, or an AI client over MCP
-  const askAi = (kind: 'build' | 'reorganize' | 'suggest') => {
+  const askAi = (kind: AskKind) => {
     setAiMenu(null);
     if (!deckPath) return;
     const name = deckPath.split('/').pop() || deckPath;
+    const sc = res?.slideCheck || null;
+    // the beats the newest slide check found short, by their ids now
+    const short = sc ? sc.located.filter((l) => l.now && sc.records[l.id] && sc.records[l.id].verdict !== 'met').map((l) => l.now as string) : [];
+    const stc = res?.storyCheck || null;
+    // the beats the newest story check found weak or broken, by their ids now
+    const weak = stc ? stc.located.filter((l) => l.now && stc.records[l.id] && stc.records[l.id].verdict !== 'sound').map((l) => l.now as string) : [];
+    const kgOpen = (res?.knowledgeChecks || []).reduce((a, k) => a + (k.check && k.check.status === 'done' ? k.check.metrics.open : 0), 0);
+    const selBeat = sel?.kind === 'beat' && view ? view.beats.find((b) => b.id === sel.id) : null;
     const JOB = {
+      knowledge: {
+        kind: 'knowledgeBuild', title: t('Build up the knowledge graph: {name}', { name }),
+        what: [
+          t('Reads {name} and the knowledge graphs it names (or finds one, or makes one where the decks of its subject can share it).', { name }),
+          t('Adds the nodes the deck needs — each with its content and sources — and the links between them, prerequisites first.'),
+          t('Writes no slide and no beat.'),
+        ],
+      },
+      kgCheck: {
+        kind: 'knowledgeCheck', title: t('Check the knowledge graph: {name}', { name }),
+        what: [
+          t('An AI reads each knowledge graph {name} names, whole: wrong or unclear content, knowledge the deck\'s goals need that the graph lacks, wrong or missing links, nodes too coarse or too fine, twins, missing sources.', { name }),
+          t('Changes nothing: the findings show under each graph in the overview, with the graph operations that fix them (Apply).'),
+        ],
+      },
+      kgFix: {
+        kind: 'knowledgeBuild', title: t('Fix what the knowledge check found: {name}', { name }), params: { fix: true },
+        what: [
+          t('Applies or makes the changes the knowledge check found ({n} open), dismisses what it judges wrong with the reason, then checks the graph again.', { n: kgOpen }),
+          t('The previous version of a graph is kept in .mdp/mcp-backups; Undo here takes a change back.'),
+        ],
+      },
+      storyCheck: {
+        kind: 'storyCheck', title: t('Check the story: {name}', { name }),
+        what: [
+          t('An AI walks {name}\'s route as its audience, beat by beat, without the slides: does each beat pick up the question before it, is what it needs known by then, can the audience reach its insight, does it lead on — and does the route reach the sheet\'s goals.', { name }),
+          t('Changes nothing: the verdicts show on the beats here.'),
+        ],
+      },
+      storyCheckChanged: {
+        kind: 'storyCheck', title: t('Check the changed beats of the story again: {name}', { name }), params: { onlyChanged: true },
+        what: [
+          t('Judges again only the beats of {name} whose story changed since the last story check (and their neighbours); the others keep their verdicts.', { name }),
+          t('Changes nothing: the verdicts show on the beats here.'),
+        ],
+      },
+      routeFix: {
+        kind: 'storyRoute', title: t('Mend the story where it does not hold: {name}', { name }), params: { fix: true },
+        what: [
+          t('Mends the {n} beats the story check found weak or broken — their question, knowledge, insight, link or order — and the story sheet if it was found short; writes no slide content.', { n: weak.length }),
+          t('Then checks the story again. Undo here takes the change back.'),
+        ],
+      },
+      route: {
+        kind: 'storyRoute', title: t('Draw the route: {name}', { name }),
+        what: [
+          t('Draws {name}\'s route on its knowledge graphs: the story sheet (goals, what the audience already knows) and a beat for each stretch of the talk, with its question, insight and link.', { name }),
+          t('A beat with no slide yet gets an empty slide for step 3. Writes only the story\'s marks, no slide content.'),
+        ],
+      },
+      generate: {
+        kind: 'storyGenerate', title: t('Make the slides of the empty beats: {name}', { name }),
+        what: [
+          t('Takes a snapshot of {name}, then writes the slides of every beat that has none yet, from the beat and the knowledge it visits.', { name }),
+          t('Then checks that the new slides carry the story. Compare with the snapshot in Review → Changes.'),
+        ],
+      },
+      generateBeat: {
+        kind: 'storyGenerate', title: t('Make the slides of beat {n}: {name}', { n: selBeat?.n ?? '', name }), params: { beats: selBeat ? [selBeat.id] : [] },
+        what: [
+          t('Takes a snapshot of {name}, then writes the slides of beat {n} ({title}) anew from the beat and the knowledge it visits.', { name, n: selBeat?.n ?? '', title: selBeat?.title || '' }),
+          t('Compare with the snapshot in Review → Changes (Put back per slide).'),
+        ],
+      },
+      fix: {
+        kind: 'storyGenerate', title: t('Fix the beats found short: {name}', { name }), params: { beats: short, fix: true },
+        what: [
+          t('Takes a snapshot of {name}, then changes the slides of the {n} beats the slide check found short, by what the check says is missing.', { name, n: short.length }),
+          t('Then checks those beats again. Compare with the snapshot in Review → Changes.'),
+        ],
+      },
+      check: {
+        kind: 'slideCheck', title: t('Check the slides against the story: {name}', { name }),
+        what: [
+          t('Reads each beat\'s slides of {name} as the audience meets them and says whether they carry the beat: its knowledge, question, device, insight and link.', { name }),
+          t('Changes nothing: the result shows on the beats here.'),
+        ],
+      },
+      checkChanged: {
+        kind: 'slideCheck', title: t('Check the changed beats again: {name}', { name }), params: { onlyChanged: true },
+        what: [
+          t('Reads again only the beats of {name} whose slides changed since the last slide check; the others keep their result.', { name }),
+          t('Changes nothing: the result shows on the beats here.'),
+        ],
+      },
       build: {
         kind: 'storyBuild', title: t('Build the story: {name}', { name }),
         what: [
@@ -248,7 +372,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
       },
       suggest: { kind: 'storySuggest', title: t('Suggest a better story: {name}', { name }), what: [t('Reads {name}, its story and its knowledge graphs and proposes a better route, with reasons.', { name }), t('Writes nothing: the proposal is the job\'s summary.')] },
       reorganize: { kind: 'storyReorganize', title: t('Reorganize the slides to the story: {name}', { name }), what: [t('Takes a snapshot of {name}, then reorders, merges and adds slides to follow the route, and saves the deck.', { name }), t('Compare with the snapshot in Review → Changes (Put back per slide).')] },
-    }[kind];
+    }[kind] as { kind: string; title: string; what: string[]; params?: Record<string, unknown> };
     requestAiJob({ ...JOB, deck: deckPath, lang });
   };
 
@@ -270,6 +394,91 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const canAdd = res.knowledge.some((k) => k.ok);
   const mapEmpty = !v.map.nodes.length;
   const beatById = new Map(v.beats.map((b) => [b.id, b]));
+  // the newest slide check and story check by the beats' ids now; the audience's shortfall by slide
+  const sc = res.slideCheck || null;
+  const checkOf = new Map<string, { rec: SlideCheckRecord | null; changed: boolean }>();
+  if (sc) for (const l of sc.located) if (l.now) checkOf.set(l.now, { rec: sc.records[l.id] || null, changed: l.changed });
+  const stc = res.storyCheck || null;
+  const storyOf = new Map<string, { rec: StoryCheckRecord | null; changed: boolean }>();
+  if (stc) for (const l of stc.located) if (l.now) storyOf.set(l.now, { rec: stc.records[l.id] || null, changed: l.changed });
+  const shortAt = new Map((res.audienceShort || []).map((x) => [x.slide, x]));
+  const shortBeats = sc ? sc.located.filter((l) => l.now && sc.records[l.id] && sc.records[l.id].verdict !== 'met').length : 0;
+  const weakBeats = stc ? stc.located.filter((l) => l.now && stc.records[l.id] && stc.records[l.id].verdict !== 'sound').length : 0;
+  const storyNotCovered = stc ? stc.changedBeats.length + stc.unchecked.length + (stc.sheetChanged ? 1 : 0) : 0;
+  const kcs = (res.knowledgeChecks || []);
+  const kgOpenNow = kcs.reduce((a, k) => a + (k.check && k.check.status === 'done' ? k.check.metrics.open : 0), 0);
+  const kgReadable = res.knowledge.some((k) => k.ok);
+  const skeletons = v.beats.filter((b) => b.skeleton).length;
+  const selBeat = sel?.kind === 'beat' ? beatById.get(sel.id) || null : null;
+  const routeAfter = routeMode ? (selBeat ? `${selBeat.n}. ${selBeat.title}` : v.beats.length ? `${v.beats[v.beats.length - 1].n}. ${v.beats[v.beats.length - 1].title}` : '') : '';
+  const firstKg = res.knowledge.find((k) => k.ok) || null;
+  const showGraphs = () => {
+    setSel(null);
+    setTimeout(() => {
+      const el = sideRef.current?.querySelector('[data-part="graphs"]') as HTMLElement | null;
+      if (el && sideRef.current) sideRef.current.scrollTop = el.offsetTop - 6;
+    }, 30);
+  };
+  // what can be done at each of the four steps (the steps bar and the AI menu)
+  const actions: StoryActions = {
+    knowledge: [
+      { key: 'kg-ai', ai: true, label: t('Build up the knowledge graph with AI…') },
+      { key: 'kg-check', ai: true, label: kcs.some((k) => k.check) ? t('Check the knowledge graph again…') : t('Check the knowledge graph…'), disabled: !kgReadable },
+      ...(kgOpenNow ? [{ key: 'kg-fix', ai: true, label: kgOpenNow === 1 ? t('Fix the open finding with AI…') : t('Fix the {n} open findings with AI…', { n: kgOpenNow }) }] : []),
+      ...(firstKg ? [{ key: 'kg-open', label: t('Open {name}', { name: firstKg.label || firstKg.path.split('/').pop() || firstKg.path }) }] : []),
+      { key: 'kg-attach', label: res.knowledge.length ? t('Attach or make another knowledge graph') : t('Attach or make a knowledge graph'), disabled: !editable },
+    ],
+    route: [
+      { key: 'route-draw', label: routeMode ? t('Stop drawing the route') : t('Draw the route on the map'), disabled: mapEmpty || !editable },
+      { key: 'beat-add', label: t('Add a beat at the slide in the preview'), disabled: !editable || st.busy },
+      { key: 'route-ai', ai: true, label: t('Draw the route with AI…') },
+      { key: 'story-check', ai: true, label: stc ? t('Check the story again…') : t('Check the story…'), disabled: !v.beats.length },
+      ...(stc && storyNotCovered ? [{ key: 'story-check-changed', ai: true, label: t('Check the changed beats of the story again…') }] : []),
+      ...(weakBeats ? [{ key: 'route-fix', ai: true, label: weakBeats === 1 ? t('Mend the beat that does not hold with AI…') : t('Mend the {n} beats that do not hold with AI…', { n: weakBeats }) }] : []),
+      { key: 'story-build', ai: true, label: t('Build the story from the slides…') },
+      { key: 'story-suggest', ai: true, label: t('Suggest improvements…'), disabled: noStory },
+    ],
+    slides: [
+      ...(skeletons ? [{ key: 'gen-ai', ai: true, label: skeletons === 1 ? t('Make the slides of the empty beat with AI…') : t('Make the slides of the {n} empty beats with AI…', { n: skeletons }) }] : []),
+      ...(shortBeats ? [{ key: 'fix-ai', ai: true, label: shortBeats === 1 ? t('Fix the beat found short with AI…') : t('Fix the {n} beats found short with AI…', { n: shortBeats }) }] : []),
+      ...(sc && (sc.changedBeats.length || sc.unchecked.length) ? [{ key: 'check-changed', ai: true, label: t('Check the changed beats again…') }] : []),
+      { key: 'check-ai', ai: true, label: sc ? t('Check the slides against the story again…') : t('Check the slides against the story…'), disabled: !v.beats.length },
+      ...(selBeat ? [{ key: 'gen-beat', ai: true, label: t('Make the slides of beat {n} anew with AI…', { n: selBeat.n }) }] : []),
+      { key: 'reorganize', ai: true, label: t('Reorganize the slides to the story…'), disabled: !v.beats.length },
+    ],
+    iterate: [
+      { key: 'checks', label: t('Persona checks') },
+      { key: 'strategy', label: t('Strategies') },
+      { key: 'personas', label: t('Personas') },
+      { key: 'review', label: t('Review') },
+    ],
+  };
+  /** An action of the steps bar or the AI menu, by its key (only in event handlers). */
+  const runAction = (key: string) => {
+    switch (key) {
+      case 'kg-ai': askAi('knowledge'); break;
+      case 'kg-check': askAi('kgCheck'); break;
+      case 'kg-fix': askAi('kgFix'); break;
+      case 'story-check': askAi('storyCheck'); break;
+      case 'story-check-changed': askAi('storyCheckChanged'); break;
+      case 'route-fix': askAi('routeFix'); break;
+      case 'kg-open': if (firstKg) ai.openFile(firstKg.path); break;
+      case 'kg-attach': showGraphs(); break;
+      case 'route-draw': setMode('map'); setRouteMode(!routeMode); break;
+      case 'beat-add': void addBeat(); break;
+      case 'route-ai': askAi('route'); break;
+      case 'story-build': askAi('build'); break;
+      case 'story-suggest': askAi('suggest'); break;
+      case 'gen-ai': askAi('generate'); break;
+      case 'fix-ai': askAi('fix'); break;
+      case 'check-changed': askAi('checkChanged'); break;
+      case 'check-ai': askAi('check'); break;
+      case 'gen-beat': askAi('generateBeat'); break;
+      case 'reorganize': askAi('reorganize'); break;
+      case 'checks': case 'strategy': case 'personas': case 'review': showAiPanel(key); break;
+      default: break;
+    }
+  };
 
   const bar = (
     <div className="mdp-story-bar">
@@ -291,6 +500,9 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
           <Tooltip title={t('Lay the map out again (forgets where the nodes were put)')}>
             <span><IconButton size="small" disabled={mapEmpty || st.busy} onClick={() => void relayout()} aria-label={t('Auto layout')} data-act="layout"><AccountTreeOutlinedIcon sx={{ fontSize: 17 }} /></IconButton></span>
           </Tooltip>
+          <Tooltip title={routeMode ? t('Stop drawing the route (Esc)') : t('Draw the route: click the nodes in the order of the talk — each becomes a beat (Shift+click: into the selected beat)')}>
+            <span><IconButton size="small" disabled={mapEmpty || st.busy || !editable} onClick={() => setRouteMode(!routeMode)} aria-label={t('Draw the route')} aria-pressed={routeMode} className={routeMode ? 'mdp-story-btn-on' : ''} data-act="route"><RouteIcon sx={{ fontSize: 17 }} /></IconButton></span>
+          </Tooltip>
           <Tooltip title={t('The beat of the slide in the preview')}>
             <span><IconButton size="small" disabled={!currentBeat} onClick={() => { if (currentBeat) { setSel({ kind: 'beat', id: currentBeat }); showNodes(beatKeys(currentBeat)); } }} aria-label={t('Show the current slide\'s beat')}><MyLocationIcon sx={{ fontSize: 16 }} /></IconButton></span>
           </Tooltip>
@@ -310,12 +522,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
           </IconButton>
         </Tooltip>
       )}
-      <Menu anchorEl={aiMenu} open={!!aiMenu} onClose={() => setAiMenu(null)} transitionDuration={0} slotProps={{ paper: storyMenuPaper }}>
-        <ListSubheader sx={{ lineHeight: 1.5, py: 0.5, fontSize: 11.5, maxWidth: 300, whiteSpace: 'normal', bgcolor: 'transparent', color: 'var(--app-text-muted)' }}>{t('An AI job — MDP asks first, then claude -p or your AI client does it (AI Jobs panel).')}</ListSubheader>
-        <MenuItem dense onClick={() => askAi('build')} data-job="storyBuild">{t('Build the story from the slides…')}</MenuItem>
-        <MenuItem dense onClick={() => askAi('suggest')} data-job="storySuggest">{t('Suggest improvements…')}</MenuItem>
-        <MenuItem dense onClick={() => askAi('reorganize')} data-job="storyReorganize">{t('Reorganize the slides to the story…')}</MenuItem>
-      </Menu>
+      <StoryAiMenu actions={actions} onAction={runAction} anchorEl={aiMenu} onClose={() => setAiMenu(null)} />
     </div>
   );
 
@@ -359,6 +566,13 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
         }
         const b = s.b;
         const on = sel?.kind === 'beat' && sel.id === b.id;
+        // a beat the newest check does not cover (added since) shows as not judged
+        const ck = checkOf.get(b.id) || (sc ? { rec: null, changed: false } : undefined);
+        const sk = storyOf.get(b.id) || (stc ? { rec: null, changed: false } : undefined);
+        const lows = b.slides.flatMap((x) => shortAt.get(x)?.short || []);
+        const ckText = ck ? `${t('Slide check')}: ${ck.rec ? `${VERDICT_WORD(ck.rec.verdict)}${ck.rec.line ? ` — ${ck.rec.line}` : ''}${ck.changed ? ` (${t('changed since the check')})` : ''}` : t('not in the slide check')}` : '';
+        const skText = sk ? `${t('Story check')}: ${sk.rec ? `${STORY_WORD(sk.rec.verdict)}${sk.rec.line ? ` — ${sk.rec.line}` : ''}${sk.changed ? ` (${t('changed since the check')})` : ''}` : t('not in the story check')}` : '';
+        const lowText = lows.length ? t('Below target: {who}', { who: [...new Set(lows.map((x) => `${x.name} ${x.value}/${x.target}`))].join(', ') }) : '';
         return (
           <button key={b.id} type="button" draggable={editable}
             className={`mdp-story-stop${on ? ' sel' : ''}${b.id === currentBeat ? ' cur' : ''}${b.skeleton ? ' skel' : ''}${last}`}
@@ -380,8 +594,11 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
               void apply([{ op: 'moveBeat', id, after }], t('move {name}', { name: moving?.title || id }));
             }}
             onDragEnd={() => { dragState.current = null; }}
-            title={`${b.n}. ${b.title}${b.slides.length ? ` · ${pagesLabel(v, b.slides)}` : ''}`}>
+            title={[`${b.n}. ${b.title}${b.slides.length ? ` · ${pagesLabel(v, b.slides)}` : ''}`, skText, ckText, lowText].filter(Boolean).join('\n')}>
             <span className="n">{b.n}</span>
+            {sk && <span className={`sk ${sk.rec?.verdict || 'none'}${sk.changed ? ' changed' : ''}`} data-story-verdict={sk.rec?.verdict || 'none'} aria-label={skText} />}
+            {ck && <span className={`ck ${ck.rec?.verdict || 'none'}${ck.changed ? ' changed' : ''}`} data-verdict={ck.rec?.verdict || 'none'} aria-label={ckText}>{VERDICT_MARK[ck.rec?.verdict || 'none']}</span>}
+            {lows.length > 0 && <span className="low" aria-label={lowText}>▼</span>}
             <span className="ttl">{b.title || t('(untitled)')}</span>
             {b.slides.length > 0 && <span className="pg">{pagesLabel(v, b.slides)}</span>}
           </button>
@@ -440,7 +657,9 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
               showLinks={showLinks}
               wide={wide}
               canAdd={canAdd}
-              onSelect={setSel}
+              onSelect={onMapSelect}
+              routeMode={routeMode}
+              knowledgeChecks={res.knowledgeChecks}
               onGoto={goto}
               onAddNode={(pos, from) => void addNode(pos, from)}
               onLink={(s, tg) => void link(s, tg)}
@@ -455,7 +674,15 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
           </div>
         )}
         {emptyOverlay}
-        {wide && !mapEmpty && <div className="mdp-story-hint">{canAdd ? t('Double-click: a new node · drag a node\'s right dot: a link · click the route: its beat · Delete · Ctrl+Z') : t('Click the route: its beat · drag a node to move it')}</div>}
+        {routeMode && !mapEmpty && (
+          <div className="mdp-story-route-hint" data-part="route-hint">
+            <span>{routeAfter
+              ? t('Drawing the route: click a node — a new beat visits it after {beat}. Shift+click: into that beat.', { beat: routeAfter })
+              : t('Drawing the route: click a node — the first beat visits it.')}</span>
+            <button type="button" className="mdp-ai-link" onClick={() => setRouteMode(false)}>{t('Done (Esc)')}</button>
+          </div>
+        )}
+        {wide && !mapEmpty && !routeMode && <div className="mdp-story-hint">{canAdd ? t('Double-click: a new node · drag a node\'s right dot: a link · click the route: its beat · Delete · Ctrl+Z') : t('Click the route: its beat · drag a node to move it')}</div>}
       </div>
     )
     : (
@@ -470,6 +697,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     <div className={`mdp-story${wide ? '' : ' mdp-story-narrow'}`} ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} data-deck={res.deck}
       onPointerOver={peek.onPointerOver} onPointerOut={peek.onPointerOut}>
       {bar}
+      {res.flow && <StoryFlowBar flow={res.flow} actions={actions} onAction={runAction} narrow={!wide} />}
       {banners}
       {peek.layer}
       <div className="mdp-story-main">
@@ -479,6 +707,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
             res={res} view={v} sel={sel} currentSlide={currentSlide} currentBeat={currentBeat} busy={st.busy || !editable}
             apply={apply} applyKg={applyKg} onSelect={setSel} onGoto={goto} onShow={showNodes} onFinding={pickFinding}
             onOpenFile={(path) => ai.openFile(path)} kgFiles={kgFiles} titleFocus={titleFocus} narrow={!wide}
+            onRouteTo={(key) => void routeTo(key, false)} kgFinding={st.kgFinding} onAction={runAction}
           />
         </div>
       </div>
@@ -504,6 +733,11 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     </div>
   );
 };
+
+type AskKind = 'build' | 'reorganize' | 'suggest' | 'knowledge' | 'kgCheck' | 'kgFix' | 'route' | 'storyCheck' | 'storyCheckChanged' | 'routeFix' | 'generate' | 'generateBeat' | 'fix' | 'check' | 'checkChanged';
+const VERDICT_MARK: Record<string, string> = { met: '✓', partly: '△', unmet: '✗', none: '○' };
+const STORY_WORD = (v: string) => (v === 'sound' ? t('the beat holds in the story') : v === 'weak' ? t('the beat holds, but the audience will stumble') : t('the story breaks at this beat'));
+const VERDICT_WORD = (v: string) => (v === 'met' ? t('the slides carry it') : v === 'partly' ? t('the slides carry part of it') : t('the slides do not carry it'));
 
 /** The beat being dragged along the strip (one at a time in the whole app). */
 const dragState: { current: string | null } = { current: null };

@@ -6,7 +6,9 @@
 // writeDeckBack), edits a graph file (keeping its BOM and line endings; undo / redo by
 // whole texts, never over a change made meanwhile), keeps the map's layout of the
 // deck's own entries (`.ai.json` story.positions — inside the deck's records block),
-// and moves a retired flow file (`<deck>.flow.md`) into the deck.
+// moves a retired flow file (`<deck>.flow.md`) into the deck, and keeps the KNOWLEDGE
+// CHECKS a graph carries (app/knowledgeChecks.cjs — written into the graph file, under its
+// lock, like any other change of it).
 //
 // One service for every caller — the desktop's IPC `storyCompute` (app/main.cjs), the
 // web's POST /api/story (server.cjs) and the MCP tools (app/storyTools.cjs) — each
@@ -15,6 +17,12 @@
 const story = require('./story.cjs');
 const kgLib = require('./knowledge.cjs');
 const review = require('./review.cjs');
+const storyChecks = require('./storyChecks.cjs');
+const slideChecks = require('./slideChecks.cjs');
+const knowledgeChecks = require('./knowledgeChecks.cjs');
+const personaChecks = require('./personaChecks.cjs');
+const strategy = require('./strategy.cjs');
+const { flowStatus } = require('./storyFlow.cjs');
 
 const BOM = '\uFEFF';
 /** A lock key for a resolved target (app/mdplink.cjs resolve): its local path, or the
@@ -148,9 +156,11 @@ function createStoryService(io) {
     const model = story.parseDeckStory(text);
     const written = model.knowledge ? model.knowledge.paths : [];
     const { kgs, fresh } = await readGraphs(deckPath, written, opts.known || {});
-    const positions = opts.positions && typeof opts.positions === 'object' ? opts.positions : await positionsOf(deckPath);
+    const ai = await readAi(deckPath);
+    const stored = ai.story && ai.story.positions && typeof ai.story.positions === 'object' ? ai.story.positions : {};
+    const positions = opts.positions && typeof opts.positions === 'object' ? opts.positions : stored;
     const legacy = opts.legacy === false ? null : await legacyFlowOf(deckPath, model);
-    return {
+    const out = {
       deck: deckPath,
       deckTitle: titleOf(text),
       view: story.storyView(text, kgs, positions),
@@ -159,6 +169,29 @@ function createStoryService(io) {
       positions,
       ...(legacy ? { legacyFlow: { path: legacy.path, steps: legacy.steps } } : {}),
     };
+    // the checks that bear on the story (the newest of each kind, placed in the deck — or the
+    // graph — as it is now) and where the deck stands on the author's four steps (app/storyFlow.cjs)
+    out.knowledgeChecks = kgs.filter((k) => k.ok && k.model).map((k) => {
+      const kr = knowledgeChecks.runsOf(k.model);
+      return { path: k.path, written: k.written, label: k.model.graph.label || '', runs: kr.map(knowledgeChecks.summary), check: kr[0] ? knowledgeChecks.view(kr[0], k.model) : null };
+    });
+    const lastStory = storyChecks.runsOf(ai)[0] || null;
+    const lastSlides = slideChecks.runsOf(ai)[0] || null;
+    const pc = personaChecks.checksOf(ai);
+    const stc = lastStory ? storyChecks.view(lastStory, text) : null;
+    const sc = lastSlides ? slideChecks.view(lastSlides, text) : null;
+    const aud = pc.audience[0] ? personaChecks.view(pc.audience[0], text) : null;
+    const pres = pc.presenter[0] ? personaChecks.view(pc.presenter[0], text) : null;
+    const runs = strategy.runsOf(ai);
+    out.storyCheck = stc;
+    out.slideCheck = sc;
+    // per slide (as it is now) who falls short in the newest audience check — the strip and a beat show it
+    out.audienceShort = aud ? aud.metrics.perSlide.filter((x) => x.short.length).map((x) => {
+      const l = aud.located.find((y) => y.slide === x.slide);
+      return l && l.now ? { slide: l.now, short: x.short, ...(l.changed ? { changed: true } : {}) } : null;
+    }).filter(Boolean) : [];
+    out.flow = flowStatus({ view: out, knowledgeChecks: out.knowledgeChecks, storyCheck: stc, slideCheck: sc, audience: aud, presenter: pres, strategy: runs[0] ? strategy.runSummary(runs[0]) : null });
+    return out;
   }
 
   /** What the review's readiness check and the presenter need, without the map: the
@@ -197,7 +230,7 @@ function createStoryService(io) {
       } else ops.push(op);
     }
     const r = story.applyStoryOps(before, ops);
-    const out = { deck: deckPath, before, text: r.text, changed: r.text !== before, edit: story.diffEdit(before, r.text), created: r.created || [], ...(r.report ? { report: r.report } : {}) };
+    const out = { deck: deckPath, before, text: r.text, changed: r.text !== before, edit: story.diffEdit(before, r.text), created: r.created || [], ...(r.report ? { report: r.report } : {}), ...(r.written ? { written: r.written } : {}) };
     if (opts.view !== false) {
       const model = story.parseDeckStory(r.text);
       const { kgs, fresh } = await readGraphs(deckPath, model.knowledge ? model.knowledge.paths : [], opts.known || {});
@@ -287,6 +320,119 @@ function createStoryService(io) {
     });
   }
 
+  // ---- knowledge checks: kept in the graph file (graph.metadata.checks), written under its
+  // lock with the file's BOM / line endings, like any change of the graph
+
+  /** The graph read for a check (refused when it cannot be read: it is never written over). */
+  async function kgForCheck(path) {
+    const fmt = await readFmt(path);
+    if (!fmt) throw Object.assign(new Error(`No knowledge graph "${path}".`), { status: 404 });
+    const model = kgLib.parseKnowledge(fmt.text);
+    if (!model.ok) throw new Error(`"${path}" cannot be read (${model.error}) — fix it by hand first; it was not changed.`);
+    return { fmt, model };
+  }
+  async function kgPut(path, fmt, model, beforeWrite) {
+    const text = kgLib.serializeKnowledge(model);
+    if (text !== fmt.text) {
+      if (beforeWrite) await beforeWrite(path);
+      await io.write(path, withFormat(text, fmt));
+    }
+    return text;
+  }
+  const runOfKg = (model, path, id) => {
+    const run = knowledgeChecks.findRun(model, String(id || ''));
+    if (!run) throw Object.assign(new Error(`No knowledge check "${id}" in ${path} (get_knowledge_checks lists them).`), { status: 404 });
+    return run;
+  };
+
+  /** A new knowledge check of one graph: the run (written into the graph) and the procedure.
+   *  `deck` / `goals` = the deck it was started from. */
+  async function kgCheckStart(path0, opts = {}) {
+    const path = kgRel(path0);
+    return withLock(key(path), async () => {
+      const { fmt, model } = await kgForCheck(path);
+      const run = knowledgeChecks.newRun({ path, model, by: opts.by, job: opts.job, lang: opts.lang, deck: opts.deck, goals: opts.goals });
+      knowledgeChecks.putRun(model, run);
+      await kgPut(path, fmt, model);
+      return { path, run: knowledgeChecks.summary(run), ...knowledgeChecks.instructionsOf(run, path, model) };
+    });
+  }
+  /** Results of a knowledge check (findings, decisions, overall, done) and, with `apply`
+   *  (finding numbers), their operations applied to the graph — one write. */
+  async function kgCheckRecord(path0, runId, input = {}, opts = {}) {
+    const path = kgRel(path0);
+    return withLock(key(path), async () => {
+      const g = await kgForCheck(path);
+      const { fmt } = g;
+      let { model } = g;
+      const run = runOfKg(model, path, runId);
+      const r = knowledgeChecks.record(run, input, model);
+      const applied = [];
+      const failed = [];
+      const created = [];
+      const renamed = [];
+      for (const i of Array.isArray(input.apply) ? input.apply : (input.apply != null ? [input.apply] : [])) {
+        try {
+          const a = knowledgeChecks.applyFinding(model, run.id, i, opts.by);
+          model = a.model;
+          applied.push(Number(i));
+          created.push(...a.created);
+          renamed.push(...a.renamed);
+        } catch (e) { failed.push(`finding ${i}: ${e.message}`); }
+      }
+      await kgPut(path, fmt, model, applied.length ? opts.beforeWrite : null);
+      const now = knowledgeChecks.findRun(model, run.id);
+      return {
+        path, run: run.id, ...r, ...(applied.length ? { applied } : {}), ...(failed.length ? { applyFailed: failed } : {}),
+        ...(created.length ? { created } : {}), ...(renamed.length ? { renamed } : {}),
+        metrics: knowledgeChecks.summary(now).metrics,
+      };
+    });
+  }
+  /** The person's (or an AI's) decision on one finding: open | dismissed | applied. */
+  async function kgCheckDecide(path0, runId, i, status, note, by) {
+    const path = kgRel(path0);
+    return withLock(key(path), async () => {
+      const { fmt, model } = await kgForCheck(path);
+      const run = runOfKg(model, path, runId);
+      const before = fmt.text;
+      const r = knowledgeChecks.record(run, { decisions: [{ finding: i, status, note, by }] }, model);
+      if (r.errors) throw new Error(r.errors.join(' '));
+      const text = await kgPut(path, fmt, model);
+      return { path, before, text, changed: text !== before, view: kgLib.knowledgeView(model, path), check: knowledgeChecks.view(run, model) };
+    });
+  }
+  /** A finding's operations applied to the graph, the finding marked applied — one change
+   *  the panel's undo takes back whole (the text before and after, like a graph edit). */
+  async function kgCheckApply(path0, runId, i, by, beforeWrite) {
+    const path = kgRel(path0);
+    return withLock(key(path), async () => {
+      const { fmt, model } = await kgForCheck(path);
+      runOfKg(model, path, runId);
+      const a = knowledgeChecks.applyFinding(model, runId, i, by);
+      const before = fmt.text;
+      const text = await kgPut(path, fmt, a.model, beforeWrite);
+      return { path, before, text, changed: text !== before, ids: a.created, renamed: a.renamed, view: kgLib.knowledgeView(a.model, path), check: knowledgeChecks.view(a.run, a.model) };
+    });
+  }
+  async function kgCheckRemove(path0, runId) {
+    const path = kgRel(path0);
+    return withLock(key(path), async () => {
+      const { fmt, model } = await kgForCheck(path);
+      const removed = knowledgeChecks.removeRun(model, String(runId || ''));
+      if (removed) await kgPut(path, fmt, model);
+      return { path, removed };
+    });
+  }
+  /** A graph's knowledge checks: the runs (newest first) and one in full (`run`, else the newest). */
+  async function kgChecks(path0, runId) {
+    const path = kgRel(path0);
+    const { model } = await kgForCheck(path);
+    const runs = knowledgeChecks.runsOf(model);
+    const one = runId ? runOfKg(model, path, runId) : runs[0] || null;
+    return { path, label: model.graph.label || '', runs: runs.map(knowledgeChecks.summary), check: one ? knowledgeChecks.view(one, model) : null };
+  }
+
   /** The map's layout of the deck's own entries (`local:<name>` → {x, y}; null forgets
    *  one; `replace` = the given map is the whole layout) in `.ai.json` story.positions.
    *  Everything else of the record is kept. */
@@ -326,11 +472,18 @@ function createStoryService(io) {
       case 'kgApply': return kgApply(r.path, r.ops, { expect: r.expect, create: !!r.create, label: r.label, lang: r.lang });
       case 'kgWrite': return kgWrite(r.path, r.text, r.expect);
       case 'kgRelative': return { path: story.relativeKgPath(deckRel(r.deckPath), kgRel(r.path)) };
-      default: throw new Error(`storyCompute: unknown fn "${r.fn}" — view, summary, apply, retireFlow, positions, kgView, kgApply, kgWrite, kgRelative.`);
+      case 'kgChecks': return kgChecks(r.path, r.run);
+      case 'kgCheckDecide': return kgCheckDecide(r.path, r.run, r.finding, r.status, r.note, 'person');
+      case 'kgCheckApply': return kgCheckApply(r.path, r.run, r.finding, 'person');
+      case 'kgCheckRemove': return kgCheckRemove(r.path, r.run);
+      default: throw new Error(`storyCompute: unknown fn "${r.fn}" — view, summary, apply, retireFlow, positions, kgView, kgApply, kgWrite, kgRelative, kgChecks, kgCheckDecide, kgCheckApply, kgCheckRemove.`);
     }
   }
 
-  return { view, summary, apply, retireFlow, setPositions, positionsOf, readAi, kgView, kgApply, kgWrite, readGraphs, compute };
+  return {
+    view, summary, apply, retireFlow, setPositions, positionsOf, readAi, kgView, kgApply, kgWrite, readGraphs, compute,
+    kgCheckStart, kgCheckRecord, kgCheckDecide, kgCheckApply, kgCheckRemove, kgChecks,
+  };
 }
 
 module.exports = { createStoryService, aiPathFor, formatOf, withFormat, targetKey, withLock };

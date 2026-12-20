@@ -5,13 +5,13 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from '../story/storyStyles';
 import type { CmpOp, StepType, StrategyDef, StrategyMeta, StrategyProblem, StrategyStep, UseKind } from './strategyTypes';
-import { TYPE_COLORS, TYPE_ORDER, stepLabel, typeName } from './strategyTypes';
+import { TYPE_COLORS, TYPE_ORDER, USES_TYPES, stepLabel, typeName, usesOf } from './strategyTypes';
 import { moveStep, removeStep, renameStep, setField, setType } from './strategyEdit';
 import { N_, translate, useLang } from '../../../i18n';
 
 const menuProps = { slotProps: { paper: { sx: { ...storyMenuPaper.sx, maxHeight: 360 } } } };
-const USE_NAMES: Record<UseKind, string> = { audienceCheck: N_('Audience check'), presenterCheck: N_('Presenter check'), review: N_('Review findings'), ask: N_('The person\'s answers') };
-const SOURCE_NAMES: Record<string, string> = { audience: N_('Audience check'), presenter: N_('Presenter check'), story: N_('Story'), review: N_('Review') };
+const USE_NAMES: Record<UseKind, string> = { knowledgeCheck: N_('Knowledge check'), storyCheck: N_('Story check'), slideCheck: N_('Slide check'), audienceCheck: N_('Audience check'), presenterCheck: N_('Presenter check'), review: N_('Review findings'), ask: N_('The person\'s answers') };
+const SOURCE_NAMES: Record<string, string> = { audience: N_('Audience check'), presenter: N_('Presenter check'), knowledgeCheck: N_('Knowledge check'), storyCheck: N_('Story check'), slideCheck: N_('Slide check'), story: N_('Story'), review: N_('Review') };
 
 /** A text written when it loses the focus — Enter in a one-line field, Ctrl+Enter in a
  *  longer one; Escape puts it back. */
@@ -202,11 +202,11 @@ export const StrategyInspector: React.FC<Props> = ({ def, meta, sel, problems, r
         </>
       )}
 
-      {(t === 'story' || t === 'generate') && (
+      {USES_TYPES.includes(t) && (
         <Row label={translate('Reflects')} hint={Array.isArray(step.use) ? translate('The results this step is given to work from.') : translate('Default: the latest checks and the person\'s answers.')}>
           <div className="mdp-strat-uses-edit">
             {(meta?.useKinds || (Object.keys(USE_NAMES) as UseKind[])).map((u) => {
-              const list = Array.isArray(step.use) ? step.use : meta?.defaultUse || [];
+              const list = usesOf(meta, step);
               const on = list.includes(u);
               return (
                 <FormControlLabel key={u} disabled={readOnly}
@@ -217,6 +217,12 @@ export const StrategyInspector: React.FC<Props> = ({ def, meta, sel, problems, r
             {Array.isArray(step.use) && !readOnly && <button type="button" className="mdp-strat-link" onClick={() => set('use', undefined, 'reflects')}>{translate('use the default')}</button>}
           </div>
         </Row>
+      )}
+
+      {(t === 'storyCheck' || t === 'slideCheck') && (
+        <FormControlLabel disabled={readOnly}
+          control={<Checkbox size="small" checked={!!step.onlyChanged} onChange={(e) => set('onlyChanged', e.target.checked || undefined, 'only changed')} sx={{ p: 0.4, color: 'var(--app-text-muted)' }} />}
+          label={t === 'storyCheck' ? translate('Only the beats changed since the last story check') : translate('Only the beats whose slides changed since the last slide check')} sx={{ m: 0, mt: 0.5, '& .MuiFormControlLabel-label': { fontSize: 12.5, color: 'var(--app-text-secondary)' } }} />
       )}
 
       {(t === 'audienceCheck' || t === 'presenterCheck') && (

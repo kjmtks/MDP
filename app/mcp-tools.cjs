@@ -121,7 +121,7 @@ const TOOLS = [
   {
     name: 'read_deck',
     description: 'Read a deck\'s markdown source (the live editor content when it is open, else the file; an open tab WITHOUT unsaved edits is first reloaded when the file changed on disk, and one WITH them returns `diskChanged`). TOKEN-SAVER: pass `slides:[n,…]` (1-based; 0 = meta page) to read ONLY those slides instead of the whole deck — use get_deck_outline first to pick which. Embedded base64 images are SHORTENED to MDP_ELIDED_… placeholders (binaryElided); AUTO-RESTORED on write if kept verbatim, so images are never lost — patch_deck / replace_slide are still cheaper for edits.',
-    inputSchema: S({ path: str('Workspace-relative deck path, e.g. "talks/intro.slide.md"'), slides: { type: 'array', items: { type: 'number' }, description: 'Read only these 1-based slides (0 = meta). Omit for the whole deck.' } }, ['path']),
+    inputSchema: S({ path: str('Workspace-relative deck path, e.g. "talks/intro.slide.md"'), slides: { type: 'array', items: { type: 'number' }, description: 'Read only these 1-based slides (0 = meta), e.g. [4, 5, 6] (a range "4-6" is read too). Omit for the whole deck.' }, story: { type: 'boolean', description: 'false = leave out the story\'s marks (@knowledge, @story, @beat, @branch) — read the slides as the audience meets them, without the design behind them (a reviewer\'s first read). Default true.' } }, ['path']),
   },
   {
     name: 'write_deck',
@@ -475,18 +475,73 @@ const TOOLS = [
   },
   {
     name: 'get_story',
-    description: 'The deck\'s STORY — written IN the deck: the KNOWLEDGE GRAPHS it routes through (`<!-- @knowledge x.kg.json -->` on the meta page; .kg.json files anywhere in the workspace — get_knowledge), the story SHEET (`<!-- @story: … -->`: goals, what the audience already knows), the ROUTE = the BEATS in order (`<!-- @beat: title {id}` on a slide: its slides, the knowledge it visits — a graph node #id or the deck\'s own words —, the audience\'s question, what lands, the link to the next, dashed SIDE PATHS off the route), BRANCHES (slides off the route: backup, appendix), the slides in no beat, and the ANALYSIS (knowledge used before what it needs, goals never reached, something used again long after it was shown, flat stretches with no question, ids no graph has…). The person sees the same map and findings in the Story panel. A deck whose story is still in a retired flow file → `legacyFlow` and how to move it in. Returns the notation.',
+    description: 'The deck\'s STORY — written IN the deck: the KNOWLEDGE GRAPHS it routes through (`<!-- @knowledge x.kg.json -->` on the meta page; .kg.json files anywhere in the workspace — get_knowledge), the story SHEET (`<!-- @story: … -->`: goals, what the audience already knows), the ROUTE = the BEATS in order (`<!-- @beat: title {id}` on a slide: its slides, the knowledge it visits — a graph node #id or the deck\'s own words —, the audience\'s question, what lands, the link to the next, dashed SIDE PATHS off the route), BRANCHES (slides off the route: backup, appendix), the slides in no beat, and the ANALYSIS (knowledge used before what it needs, goals never reached, something used again long after it was shown, flat stretches with no question, ids no graph has…). The person sees the same map and findings in the Story panel. A deck whose story is still in a retired flow file → `legacyFlow` and how to move it in. Returns the notation. `flow` = where the deck stands on the four steps of making it — ① knowledge graph (then the knowledge check) → ② route = the story (then the story check, without the slides) → ③ slides made beat by beat (then the slide check: do they carry the story) → ④ trial and error (persona checks, strategies) — with `next` and what to do there; `checks` = the newest knowledge, story and slide check in a few numbers.',
     inputSchema: S({ path: str('Deck path (default: the active deck)') }),
   },
   {
     name: 'patch_story',
-    description: 'Edit the deck\'s story by OPERATIONS (in order, all or nothing), written into the deck like patch_deck (the editor\'s unsaved text when the deck is open — save_deck writes it —, else the file, its previous version in .mdp/mcp-backups); only the directives an operation touches change: addBeat {title, id?, kind?, knowledge?:[entries], fields?:{問い: …}, sidePaths?:[{path:[entries], label?}], slide?: N (on that slide) | after?: beat id | null (a NEW slide after that beat; null = before the first)}; setBeat {id, title?, kind?, knowledge?, fields? (null removes one), sidePaths?, newId?}; removeBeat {id}; setBeatSlide {id, slide}; moveBeat {id, after} (its slides move too); visit {beat, entry, index?} / unvisit {beat, key}; addSidePath {beat, path, label?} / removeSidePath {beat, index}; addBranch {title, from?, purpose?, knowledge?, slide?|after?} / setBranch / removeBranch {id}; setSheet {text}; setSheetField {field: goal|assumed, entries}; setKnowledgeFiles {paths}; renameRef {from, to}; promote {name, to}; importFlow {replace?} (the retired `<deck>.flow.md` → beats; the file goes to .mdp/mcp-backups once the deck on disk has the story); clearStory. An entry = "#id" (a graph node), "#id（note）" or the deck\'s own words. `retireFlow: true` (no ops) = move a flow file already taken in out of the way after save_deck. Returns the beats, `created` ids and the analysis\'s errors and warnings.',
+    description: 'Edit the deck\'s story by OPERATIONS (in order, all or nothing), written into the deck like patch_deck (the editor\'s unsaved text when the deck is open — save_deck writes it —, else the file, its previous version in .mdp/mcp-backups); only the directives an operation touches change: addBeat {title, id?, kind?, knowledge?:[entries], fields?:{問い: …}, sidePaths?:[{path:[entries], label?}], slide?: N (on that slide) | after?: beat id | null (a NEW slide after that beat; null = before the first)}; setBeat {id, title?, kind?, knowledge?, fields? (null removes one), sidePaths?, newId?}; removeBeat {id}; setBeatSlide {id, slide}; setBeatSlides {beat, slides: [markdown, …]} (the beat\'s slides written anew, one text per slide — no `---`, no story marks; the beat\'s mark stays on the first: how slides are made beat by beat after the route is drawn); moveBeat {id, after} (its slides move too); visit {beat, entry, index?} / unvisit {beat, key}; addSidePath {beat, path, label?} / removeSidePath {beat, index}; addBranch {title, from?, purpose?, knowledge?, slide?|after?} / setBranch / removeBranch {id}; setSheet {text}; setSheetField {field: goal|assumed, entries}; setKnowledgeFiles {paths}; renameRef {from, to}; promote {name, to}; importFlow {replace?} (the retired `<deck>.flow.md` → beats; the file goes to .mdp/mcp-backups once the deck on disk has the story); clearStory. An entry = "#id" (a graph node), "#id（note）" or the deck\'s own words. `retireFlow: true` (no ops) = move a flow file already taken in out of the way after save_deck. Returns the beats, `created` ids and the analysis\'s errors and warnings.',
     inputSchema: S({ path: str('Deck path'), ops: { type: 'array', description: 'Edit operations, e.g. [{"op":"setKnowledgeFiles","paths":["../stat.kg.json"]}, {"op":"addBeat","title":"…","slide":3,"knowledge":["#se","#clt"],"fields":{"問い":"…","腹落ち":"…"}}]', items: { type: 'object' } }, retireFlow: { type: 'boolean', description: 'Move the deck\'s retired flow file into .mdp/mcp-backups (after its story is saved in the deck)' } }, ['path']),
   },
   {
     name: 'analyze_story',
     description: 'Only the analysis of the deck\'s story (get_story has it too): `summary` (beats, branches, slides in beats, graphs, nodes visited, the deck\'s own entries, goals reached, counts), `findings` (level error / warn / info, the beats, nodes and slides each is about), the route in order and the slides in no beat. Use it after patch_story or a revision of the slides, and tell the person what it says in their words.',
     inputSchema: S({ path: str('Deck path (default: the active deck)') }),
+  },
+  {
+    name: 'start_story_check',
+    description: 'Start a STORY CHECK (step ② of making a deck, after the route is drawn): an AI walks the deck\'s story AS ITS AUDIENCE, beat by beat, WITHOUT the slides — the sheet\'s goals and what it assumes known, each beat\'s question, the knowledge it visits (and what that needs first in the graphs), the device, the insight, the link to the next beat — and records per beat sound (it holds) / weak (it holds, but the audience will stumble) / broken (the chain breaks here: a question nothing answers, an insight that needs what comes later, a jump) with the issues and a suggestion; the sheet too (does the route reach its goals? is what it assumes known really known by this audience?). Creates the run (in the deck\'s records; the person sees the verdicts on the Story panel\'s beats) and returns its id, the beats to judge and the procedure. Then record_story_check as you go. Read the story with get_story, not the slides; do not change the deck during the check.',
+    inputSchema: S({
+      path: str('Deck path (default: the active deck)'),
+      beats: { description: 'Only these beats: ids, numbers, "2-5" (default: all; the others keep the last check\'s verdict when their story did not change)' },
+      onlyChanged: { type: 'boolean', description: 'Judge only the beats whose story changed since the last story check (a beat\'s neighbours count: the chain runs through them); the others keep its verdicts' },
+      job: str('The AI job this check belongs to (its id), when it is one'),
+      lang: str('ja | en: the language of what you record (default: the deck\'s)'),
+    }),
+  },
+  {
+    name: 'record_story_check',
+    description: 'Record results of a story check (start_story_check): `beats` = [{beat (id or number), verdict: "sound" | "weak" | "broken", line (ONE short sentence, the gist — about 40 full-width characters), issues: ["knowledge: #se is used before #var", …] (each starting with its aspect: chain, question, knowledge, device, insight, link, order, time), suggestion (what to change in the story; Markdown, formulas as \\(…\\))}]; `sheet` = {verdict, line, issues (aspects goal, assumed, conclusion, punchline, scene), suggestion}; a beat recorded again replaces its record. End with overall {line, retelling: the story in three sentences as the audience would retell it} and done: true. Returns what is still to record.',
+    inputSchema: S({
+      path: str('Deck path'),
+      run: str('The story check\'s run id'),
+      beats: { type: 'array', items: { type: 'object' }, description: 'One entry per beat (see the description)' },
+      sheet: { type: 'object', description: '{verdict, line, issues, suggestion}: the story sheet' },
+      overall: { type: 'object', description: '{line: one sentence on the story as a whole, retelling: three sentences}' },
+      done: { type: 'boolean', description: 'The check has finished' },
+    }, ['path', 'run']),
+  },
+  {
+    name: 'get_story_checks',
+    description: 'A deck\'s story checks: without `run`, the runs (newest first) and the newest in a few numbers with the sheet\'s verdict and the beats that do not hold (verdict, line, issues, suggestion — beats as the story is now; stale = the story changed since, `changedBeats` / `unchecked` = what that check does not cover now); with `run`, every record of that run.',
+    inputSchema: S({ path: str('Deck path (default: the active deck)'), run: str('One run (its id)') }),
+  },
+  {
+    name: 'start_slide_check',
+    description: 'Start a SLIDE CHECK (step ③, after the slides are made): do the deck\'s slides carry its story? For each beat (get_story), its slides are read against what the beat says — the knowledge it visits, the audience\'s question, the device, the insight, the link — and recorded as met / partly / unmet with what is missing, what the slides do that the beat does not say (drift) and what to change. Creates the run (kept in the deck\'s records; the person sees the verdicts on the Story panel\'s beats) and returns its id, the beats to read (from … to slides; a beat with no slides yet is recorded as unmet by MDP) and the procedure. Then read and record_slide_check as you go. Do not change the deck during the check.',
+    inputSchema: S({
+      path: str('Deck path (default: the active deck)'),
+      beats: { description: 'Only these beats: ids, numbers, "2-5" (default: all; the others keep the last check\'s verdict when their slides did not change)' },
+      onlyChanged: { type: 'boolean', description: 'Read only the beats whose slides changed since the last slide check (the others keep its verdicts)' },
+      job: str('The AI job this check belongs to (its id), when it is one'),
+      lang: str('ja | en: the language of what you record (default: the deck\'s)'),
+    }),
+  },
+  {
+    name: 'record_slide_check',
+    description: 'Record results of a slide check (start_slide_check): `beats` = [{beat (id or number), verdict: "met" | "partly" | "unmet", line (ONE short sentence, the gist — about 40 full-width characters), missing: ["knowledge:#id …", "question: …", "device", "insight: …", "link"], drift: ["what the slides do that the beat does not say"], suggestion (what to change — the slides or the beat; Markdown, formulas as \\(…\\))}]; a beat recorded again replaces its record. End with overall {line} and done: true. Returns what is still to record.',
+    inputSchema: S({
+      path: str('Deck path'),
+      run: str('The slide check\'s run id'),
+      beats: { type: 'array', items: { type: 'object' }, description: 'One entry per beat (see the description)' },
+      overall: { type: 'object', description: '{line: one sentence on how well the slides carry the story}' },
+      done: { type: 'boolean', description: 'The check has finished' },
+    }, ['path', 'run']),
+  },
+  {
+    name: 'get_slide_checks',
+    description: 'A deck\'s slide checks: without `run`, the runs (newest first) and the newest in a few numbers with the beats it found short (verdict, line, missing, drift, suggestion — slides as the deck is now; stale = the deck changed since, `changedBeats` / `unchecked` = what that check does not cover now); with `run`, every record of that run.',
+    inputSchema: S({ path: str('Deck path (default: the active deck)'), run: str('One run (its id)') }),
   },
   {
     name: 'get_knowledge',
@@ -497,6 +552,33 @@ const TOOLS = [
     name: 'patch_knowledge',
     description: 'Edit a knowledge graph by OPERATIONS (in order, all or nothing; its layout and unknown fields kept; the previous version in .mdp/mcp-backups): addNode {label, id?, kind?, summary?, content?, sources?, x?, y?}; setNode {id, label?, kind?, summary?, content?, sources?, newId?} (a renamed id: the decks that name it need patch_story renameRef); removeNode {id} (its edges go); addEdge {source, target, relation?} / setEdge {source, target, relation?, newRelation?, newSource?, newTarget?} / removeEdge {source, target, relation?}; moveNodes {positions: {id: {x, y}}}; setGraph {label?, description?, lang?}. `create: true` makes a missing file (`label`, `lang` for it). Put a graph where the decks that share it can reach it (a course folder, a research topic\'s folder); a deck names it with patch_story setKnowledgeFiles. Returns the ids made, renames and the graph\'s problems.',
     inputSchema: S({ path: str('The .kg.json file (workspace-relative)'), ops: { type: 'array', description: 'Edit operations, e.g. [{"op":"addNode","label":"標準誤差","kind":"定義","summary":"…"}, {"op":"addEdge","source":"var","target":"se","relation":"前提"}]', items: { type: 'object' } }, create: { type: 'boolean', description: 'Make the file when it does not exist' }, label: str('A new graph\'s title'), lang: str('A new graph\'s language (ja, en…)'), expect: str('The text the file must still have (else nothing is written: a conflict)') }, ['path']),
+  },
+  {
+    name: 'start_knowledge_check',
+    description: 'Start a KNOWLEDGE CHECK (step ① of making a deck, after the graph is built up): an AI reads a knowledge graph whole and records what is wrong or missing — content that is wrong or unclear, knowledge the deck\'s goals need that the graph lacks, links that are wrong or missing (prerequisites above all), nodes too coarse or too fine, twins, missing sources, notation that differs between nodes —, each finding with the nodes or the link it is about, a severity and, where graph operations can fix it, those operations (`ops`, as patch_knowledge takes them) for the person to apply with one click in the Story panel. `path` = one graph (.kg.json), or a deck (default: the active deck) = one run for each graph it names (its goals and story are the context). The run lives IN the graph file (the newest 4 kept; every deck of that graph sees it). Returns the run ids, the procedure and the graphs\' sizes; then get_knowledge {path, content: true} and record_knowledge_check as you go. Do not change the graph during the check.',
+    inputSchema: S({
+      path: str('A .kg.json, or a deck (default: the active deck) — then each graph it names'),
+      job: str('The AI job this check belongs to (its id), when it is one'),
+      lang: str('ja | en: the language of what you record (default: the graph\'s)'),
+    }),
+  },
+  {
+    name: 'record_knowledge_check',
+    description: 'Record results of a knowledge check (start_knowledge_check) in its graph: `findings` = [{kind: content | missing | relation | granularity | duplicate | source | notation | other, severity: major | minor | nit, line (ONE short sentence, the gist — about 40 full-width characters), nodes: ["id", …], edge: {source, target, relation?} (when it is about a link), detail (Markdown, formulas as \\(…\\)), suggestion, ops: [patch_knowledge operations that make the fix — checked now: one that would fail is dropped with a warning]}] (an entry with `finding: n` replaces finding n; at most 40 a run); `decisions` = [{finding, status: open | applied | dismissed, note}] (applied = the change is made, e.g. by your own patch_knowledge); `apply` = finding numbers whose ops to apply NOW (one write; the previous version in .mdp/mcp-backups; the findings marked applied). End with overall {line, summary} and done: true.',
+    inputSchema: S({
+      path: str('The graph (.kg.json) the run lives in'),
+      run: str('The knowledge check\'s run id'),
+      findings: { type: 'array', items: { type: 'object' }, description: 'Findings (see the description)' },
+      decisions: { type: 'array', items: { type: 'object' }, description: '[{finding, status: open | applied | dismissed, note}]' },
+      apply: { description: 'Finding numbers (a number or a list) whose ops to apply to the graph now' },
+      overall: { type: 'object', description: '{line: one sentence on the graph, summary: a few lines (Markdown)}' },
+      done: { type: 'boolean', description: 'The check has finished' },
+    }, ['path', 'run']),
+  },
+  {
+    name: 'get_knowledge_checks',
+    description: 'Knowledge checks: `path` = a graph (.kg.json) → its runs (newest first) and the newest (or `run`) in full — every finding with its status (open / applied / dismissed), `changed` = a node it names changed since, `stale` = the graph changed since; a deck (default: the active deck) → for each graph it names the newest run in a few numbers with its open findings.',
+    inputSchema: S({ path: str('A .kg.json, or a deck (default: the active deck)'), run: str('One run of that graph (its id)') }),
   },
   {
     name: 'absorb_deck_files',
@@ -664,7 +746,7 @@ const TOOLS = [
   },
   {
     name: 'start_ai_job',
-    description: 'Start an AI job and get its PROCEDURE (`instructions` — follow them; what is good comes from the folder\'s skills and paradigms they point to). `id` = a queued job from get_ai_jobs (the person asked for it in MDP); or `kind` + `path` = record work you start on your own, so the person sees it in MDP\'s Jobs panel (kinds: storyBuild, storyReorganize, storySuggest, personaIcon, audienceCheck, presenterCheck, strategyRun, custom — custom takes params.prompt, strategyRun params.strategy). Then update_ai_job as you go, finish_ai_job at the end.',
+    description: 'Start an AI job and get its PROCEDURE (`instructions` — follow them; what is good comes from the folder\'s skills and paradigms they point to). `id` = a queued job from get_ai_jobs (the person asked for it in MDP); or `kind` + `path` = record work you start on your own, so the person sees it in MDP\'s Jobs panel (kinds: knowledgeBuild, knowledgeCheck, storyRoute, storyCheck, storyGenerate, slideCheck — the author\'s four steps, each made and then checked —, storyBuild, storyReorganize, storySuggest, personaIcon, audienceCheck, presenterCheck, strategyRun, custom — custom takes params.prompt, strategyRun params.strategy, storyGenerate / storyCheck / slideCheck params.beats, knowledgeCheck params.graph, knowledgeBuild / storyRoute / storyGenerate params.fix = answer their check\'s findings). Then update_ai_job as you go, finish_ai_job at the end.',
     inputSchema: S({ id: str('A queued job'), kind: str('A new job\'s kind'), path: str('The deck (a kind that needs one)'), params: { type: 'object', description: 'The kind\'s parameters (personaIcon: {name, kind}; strategyRun: {strategy, brief?}; custom: {prompt})' }, title: str('A short title for the Jobs panel'), lang: str('ja | en: the language of what you write for the person (default ja)') }),
   },
   {

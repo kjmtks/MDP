@@ -4,10 +4,10 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { RichText } from '../../review/RichText';
 import { apiClient } from '../../../api/apiClient';
 import type {
-  KgApplyResult, KgOp, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
+  KgApplyResult, KgCheckChangeResult, KgFinding, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
 } from './storyTypes';
 import { BEAT_FIELDS, fieldOf, kindColor } from './storyTypes';
-import { FIELD_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath } from './storyText';
+import { FIELD_NAMES, KG_KIND_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath, whenText } from './storyText';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from './storyStyles';
 import { SlidePicture } from './SlidePicture';
 import { t, tRich, useLang } from '../../../i18n';
@@ -34,6 +34,12 @@ export interface StoryInspectorProps {
   titleFocus: number;
   /** The panel is narrow: the analysis is listed here (there is no list under the map). */
   narrow?: boolean;
+  /** A node put on the route: a new beat that visits it (after the selected or last beat). */
+  onRouteTo?(key: string): void;
+  /** A knowledge check's finding applied (its operations) or decided — a graph change. */
+  kgFinding(path: string, run: string, finding: number, act: 'apply' | 'dismissed' | 'open', label: string): Promise<KgCheckChangeResult | null>;
+  /** One of the steps' actions (an AI job asks first) — by its key, as the steps bar runs it. */
+  onAction?(key: string): void;
 }
 
 /** The last "put the title in edit" request carried out — an inspector made again later
@@ -166,6 +172,192 @@ const DeleteButton: React.FC<{ label: string; confirm: string; onDelete(): void;
   );
 };
 
+// ---- the checks: ① a knowledge check's findings, ② the story check's verdicts ------------
+
+const SEV_ORDER: Record<string, number> = { major: 0, minor: 1, nit: 2 };
+/** A graph operation in a few words (what Apply will do). */
+function opText(op: KgOp, labelOf: (id: string) => string): string {
+  switch (op.op) {
+    case 'addNode': return t('add the node “{label}”', { label: op.label });
+    case 'setNode': return t('change “{node}”', { node: labelOf(op.id) });
+    case 'removeNode': return t('remove “{node}”', { node: labelOf(op.id) });
+    case 'addEdge': return t('link {source} → {target}', { source: labelOf(op.source), target: labelOf(op.target) });
+    case 'setEdge': return t('change the link {source} → {target}', { source: labelOf(op.source), target: labelOf(op.target) });
+    case 'removeEdge': return t('remove the link {source} → {target}', { source: labelOf(op.source), target: labelOf(op.target) });
+    case 'moveNodes': return t('move nodes');
+    case 'setGraph': return t('change the graph\'s name or description');
+    default: return String((op as { op?: string }).op || '');
+  }
+}
+
+/** One finding of a knowledge check: what it says, and Apply (its operations) / Dismiss / Open again. */
+const KgFindingRow: React.FC<{ f: KgFinding; path: string; run: string; p: StoryInspectorProps }> = ({ f, path, run, p }) => {
+  useLang();
+  const { view, busy } = p;
+  const ops = f.ops || [];
+  // a node the finding's own operations add has no place on the map yet: its label from the operation
+  const added = new Map(ops.filter((o) => o.op === 'addNode').map((o) => [(o as { id: string }).id, (o as { label?: string }).label || '']));
+  const labelOf = (id: string) => view.map.nodes.find((n) => n.key === `#${id}`)?.label || added.get(id) || id;
+  const applyTitle = ops.length ? `${t('Applies to the graph:')}\n${ops.map((o) => `· ${opText(o, labelOf)}`).join('\n')}` : '';
+  return (
+    <div className={`mdp-story-kgf ${f.severity} ${f.status}`} data-finding={f.i} data-status={f.status} data-severity={f.severity}>
+      <div className="head">
+        <span className={`sev ${f.severity}`}>{t(SEVERITY_NAMES[f.severity] || f.severity)}</span>
+        <span className="kind">{t(KG_KIND_NAMES[f.kind] || f.kind)}</span>
+        {f.changed && <span className="chg" title={t('A node it names changed since the check')}>✎</span>}
+        <span style={{ flex: 1 }} />
+        {f.status !== 'open' && <span className="st">{f.status === 'applied' ? t('applied') : t('dismissed')}</span>}
+      </div>
+      <div className="line">{f.line}</div>
+      {((f.nodes && f.nodes.length > 0) || f.edge) && (
+        <div className="about">
+          {(f.nodes || []).map((id) => (
+            <button key={id} type="button" className="mdp-story-chip-btn" onClick={() => { p.onSelect({ kind: 'node', key: `#${id}` }); p.onShow([`#${id}`]); }}>{labelOf(id)}</button>
+          ))}
+          {f.edge && <span className="edge">{labelOf(f.edge.source)} → {labelOf(f.edge.target)}{f.edge.relation ? `（${f.edge.relation}）` : ''}</span>}
+        </div>
+      )}
+      {(f.detail || f.suggestion || f.note || ops.length > 0) && (
+        <details className="more">
+          <summary>{t('Details')}</summary>
+          {f.detail && <div className="txt"><RichText text={f.detail} block /></div>}
+          {f.suggestion && <div className="txt"><b>{t('Suggestion')}</b> <RichText text={f.suggestion} /></div>}
+          {ops.length > 0 && <div className="txt"><b>{t('Apply does')}</b> {ops.map((o) => opText(o, labelOf)).join(' · ')}</div>}
+          {f.note && <div className="txt"><b>{t('Note')}</b> {f.note}</div>}
+        </details>
+      )}
+      <div className="acts">
+        {f.status === 'open' && ops.length > 0 && (
+          <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{applyTitle}</span>}>
+            <span><Button size="small" variant="outlined" disabled={busy} sx={{ textTransform: 'none', minWidth: 0, py: 0, px: 1 }} data-act="kgf-apply"
+              onClick={() => void p.kgFinding(path, run, f.i, 'apply', t('apply a finding'))}>{t('Apply')}</Button></span>
+          </Tooltip>
+        )}
+        {f.status === 'open' && (
+          <Button size="small" disabled={busy} sx={{ textTransform: 'none', minWidth: 0, py: 0, px: 1 }} data-act="kgf-dismiss"
+            onClick={() => void p.kgFinding(path, run, f.i, 'dismissed', t('dismiss a finding'))}>{t('Dismiss')}</Button>
+        )}
+        {f.status !== 'open' && (
+          <Button size="small" disabled={busy} sx={{ textTransform: 'none', minWidth: 0, py: 0, px: 1 }} data-act="kgf-reopen"
+            onClick={() => void p.kgFinding(path, run, f.i, 'open', t('open a finding again'))}>{t('Open again')}</Button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/** ① The newest knowledge check of one graph: when, its numbers, the findings still open. */
+const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps }> = ({ kc, p }) => {
+  useLang();
+  const [showClosed, setShowClosed] = useState(false);
+  const c = kc.check;
+  if (!c) {
+    return (
+      <div className="mdp-story-kgcheck none" data-part="kg-check" data-state="none">
+        <span className="mdp-ai-muted">{t('Not checked yet.')}</span>
+        {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-check')} data-act="kg-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check it with AI…')}</button>}
+      </div>
+    );
+  }
+  const open = c.findings.filter((f) => f.status === 'open').sort((a, b) => (SEV_ORDER[a.severity] ?? 3) - (SEV_ORDER[b.severity] ?? 3) || a.i - b.i);
+  const closed = c.findings.filter((f) => f.status !== 'open');
+  const m = c.metrics;
+  const state = c.status === 'running' ? t('recording…') : open.length ? (m.major ? t('{open} open, {major} major', { open: m.open, major: m.major }) : t('{open} open', { open: m.open })) : t('nothing open');
+  return (
+    <div className={`mdp-story-kgcheck ${c.status}${m.major ? ' major' : ''}`} data-part="kg-check" data-run={c.id} data-state={c.status} data-stale={c.stale ? '1' : undefined}>
+      <div className="head">
+        <span>{t('Knowledge check {when}', { when: whenText(c.updatedAt || c.at) })} · {state}</span>
+        {c.stale && <span className="stale" title={t('The graph changed after this check: check it again.')}>✎ {t('changed since')}</span>}
+      </div>
+      {c.overall?.line && <div className="line">「{c.overall.line}」</div>}
+      {c.overall?.summary && <details className="more"><summary>{t('Summary')}</summary><div className="txt"><RichText text={c.overall.summary} block /></div></details>}
+      {open.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} p={p} />)}
+      {closed.length > 0 && (
+        <button type="button" className="mdp-ai-link" onClick={() => setShowClosed(!showClosed)} data-act="kg-closed">
+          {showClosed ? t('Hide the applied and dismissed') : t('{n} applied or dismissed', { n: closed.length })}
+        </button>
+      )}
+      {showClosed && closed.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} p={p} />)}
+      {p.onAction && c.status === 'done' && (
+        <div className="mdp-story-row">
+          {open.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-fix')} data-act="kg-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Fix them with AI…')}</button>}
+          <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-check')} data-act="kg-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check again…')}</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const STORY_MARK: Record<string, string> = { sound: '✓', weak: '△', broken: '✗' };
+/** ② A story check's verdict on a beat or on the story sheet. */
+const StoryVerdictBox: React.FC<{ rec: StoryCheckRecord | null; what: 'beat' | 'sheet'; note?: string; running?: boolean }> = ({ rec, what, note, running }) => {
+  useLang();
+  const v = rec ? rec.verdict : 'none';
+  const head = !rec
+    ? (running ? t('Not judged yet (the story check is running)') : t('Not in the newest story check'))
+    : what === 'sheet'
+      ? (rec.verdict === 'sound' ? t('The story sheet holds') : rec.verdict === 'weak' ? t('The story sheet holds, with weak points') : t('The story sheet does not hold'))
+      : (rec.verdict === 'sound' ? t('This beat holds in the story') : rec.verdict === 'weak' ? t('This beat holds, but the audience will stumble') : t('The story breaks at this beat'));
+  return (
+    <div className={`mdp-story-verdict story ${v}`} data-verdict={v} data-check="story">
+      <div className="head"><span className="mk">{rec ? STORY_MARK[rec.verdict] : '○'}</span><span className="v">{head}</span></div>
+      {rec?.line && <div className="line">「{rec.line}」</div>}
+      {rec?.issues && rec.issues.length > 0 && <div className="row"><b>{t('Issues')}</b>{rec.issues.map((x, i) => <span key={i} className="chip">{aspectText(x)}</span>)}</div>}
+      {rec?.suggestion && <div className="sug"><RichText text={rec.suggestion} /></div>}
+      {note && <div className="when">{note}</div>}
+    </div>
+  );
+};
+
+/** ② The newest story check in the overview: its numbers, the sheet, the beats that do not hold. */
+const StoryCheckBox: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const sc = p.res.storyCheck || null;
+  const v = p.view;
+  if (!v.beats.length) return null;
+  if (!sc) {
+    return (
+      <div data-part="story-check" data-state="none">
+        <Label>{t('Story check')}</Label>
+        <div className="mdp-ai-muted">{t('Not checked yet — an AI walks the route as the audience, beat by beat, without the slides.')}</div>
+        {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('story-check')} data-act="story-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check the story with AI…')}</button>}
+      </div>
+    );
+  }
+  const m = sc.metrics;
+  const nowOf = new Map(sc.located.filter((l) => l.now).map((l) => [l.id, l.now as string]));
+  const short = sc.beats.filter((b) => sc.records[b.id] && sc.records[b.id].verdict !== 'sound' && nowOf.has(b.id));
+  const notCovered = sc.changedBeats.length + sc.unchecked.length + (sc.sheetChanged ? 1 : 0);
+  return (
+    <div data-part="story-check" data-run={sc.id} data-state={sc.status}>
+      <Label>{t('Story check')}</Label>
+      <div className="mdp-ai-muted">
+        {whenText(sc.updatedAt || sc.at)} · {sc.status === 'running' ? t('recording…') : t('{sound} of {beats} beats hold · {weak} weak · {broken} broken', { sound: m.sound, beats: m.beats, weak: m.weak, broken: m.broken })}
+        {notCovered > 0 && <> · <span title={t('The story changed after this check: these beats were judged in an older form, or not at all.')}>✎ {t('{n} not covered', { n: notCovered })}</span></>}
+      </div>
+      {sc.withSheet && <StoryVerdictBox rec={sc.sheet} what="sheet" running={sc.status === 'running'} note={sc.sheetChanged ? t('the sheet changed since') : sc.sheet?.carried ? t('carried from the check before') : undefined} />}
+      {sc.overall?.line && <div className="mdp-story-quote">「{sc.overall.line}」</div>}
+      {sc.overall?.retelling && <div className="mdp-story-retelling"><b>{t('As the audience would retell it')}</b><RichText text={sc.overall.retelling} block /></div>}
+      {short.map((b) => {
+        const rec = sc.records[b.id];
+        const id = nowOf.get(b.id) as string;
+        const beat = v.beats.find((x) => x.id === id);
+        return (
+          <button key={b.id} type="button" className={`mdp-story-shortbeat ${rec.verdict}`} data-beat={id} onClick={() => p.onSelect({ kind: 'beat', id })}>
+            <span className="mk">{STORY_MARK[rec.verdict]}</span><span className="n">{beat?.n ?? b.n}.</span><span className="ttl">{beat?.title || b.title}</span><span className="ln">{rec.line}</span>
+          </button>
+        );
+      })}
+      {p.onAction && sc.status === 'done' && (
+        <div className="mdp-story-row">
+          {short.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('route-fix')} data-act="route-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Mend these beats with AI…')}</button>}
+          <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.(notCovered ? 'story-check-changed' : 'story-check')} data-act="story-check-again"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{notCovered ? t('Check the changed beats again…') : t('Check again…')}</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const StoryInspector: React.FC<StoryInspectorProps> = (p) => {
   const { view, sel } = p;
   if (sel?.kind === 'beat') { const b = view.beats.find((x) => x.id === sel.id); if (b) return <BeatInspector {...p} beat={b} key={b.id} />; }
@@ -225,6 +417,7 @@ const Overview: React.FC<StoryInspectorProps> = (p) => {
       <EntryAdder view={view} listId="mdp-story-assumed-list" disabled={busy} placeholder={t('Assumed known: #id or words')} onAdd={(e) => setEntries('assumed', [...assumed.map((x) => x.raw), e])} />
 
       <Graphs {...p} />
+      <StoryCheckBox {...p} />
 
       {(big.length > 0 || notes.length > 0) && (
         <div data-part="analysis">
@@ -281,6 +474,7 @@ const Graphs: React.FC<StoryInspectorProps> = (p) => {
           </div>
           <div className="mdp-ai-muted">{k.ok ? `${k.written} · ${t('{nodes} nodes, {edges} links', { nodes: k.nodes ?? 0, edges: k.edges ?? 0 })}` : `${k.written} · ${k.error || t('cannot be read')}`}</div>
           {(k.problems || []).map((pr, j) => <div key={j} className="mdp-story-kg-problem">{pr}</div>)}
+          {k.ok && <KgCheckBox kc={(res.knowledgeChecks || []).find((x) => x.path === k.path) || { path: k.path, written: k.written, label: k.label || '', runs: [], check: null }} p={p} />}
         </div>
       ))}
       <div className="mdp-story-row">
@@ -367,6 +561,7 @@ const BeatInspector: React.FC<StoryInspectorProps & { beat: StoryBeat }> = (p) =
         {t('Slides')}{b.slides.length ? ` · ${pagesLabel(view, b.slides)}` : ''}
       </Label>
       {b.skeleton && <div className="mdp-ai-hint">{t('No slide made yet — only the beat is there.')}</div>}
+      <BeatCheck {...p} beat={b} />
       <div className="mdp-story-chips">
         {b.slides.map((s) => (
           <button key={s} type="button" className={`mdp-story-page${s === cur ? ' cur' : ''}`} data-peek-slide={s} data-peek-caption={`${pageLabel(view, s)} — ${view.slides[s - 1]?.heading || t('(no heading)')}`} onClick={() => p.onGoto(s)}>{pageLabel(view, s)}</button>
@@ -413,6 +608,55 @@ const BeatInspector: React.FC<StoryInspectorProps & { beat: StoryBeat }> = (p) =
       <SlidePics slides={b.slides} view={view} currentSlide={cur} onGoto={p.onGoto} />
       <DeleteButton label={t('Remove the beat')} confirm={t('The beat goes; its slides stay (a slide that held only the beat goes too).')} disabled={busy}
         onDelete={() => { void apply([{ op: 'removeBeat', id: b.id }], t('remove {name}', { name: beatName(b) })); p.onSelect(null); }} />
+    </div>
+  );
+};
+
+/** What the newest checks said of a beat: the story check (②, its place in the route: does
+ *  it hold for the audience) and the slide check (③, its slides: do they carry it) — and who
+ *  fell short on its slides in the newest audience check. */
+const BeatCheck: React.FC<StoryInspectorProps & { beat: StoryBeat }> = (p) => {
+  useLang();
+  const { beat: b, res, view } = p;
+  const stc = res.storyCheck || null;
+  const sc = res.slideCheck || null;
+  const sloc = stc ? stc.located.find((l) => l.now === b.id) : null;
+  const srec = stc && sloc ? stc.records[sloc.id] || null : null;
+  const loc = sc ? sc.located.find((l) => l.now === b.id) : null;
+  const rec = sc && loc ? sc.records[loc.id] : null;
+  const lows = (res.audienceShort || []).filter((x) => b.slides.includes(x.slide));
+  if (!stc && !sc && !lows.length) return null;
+  const storyNote = stc ? [
+    t('Story check {when}', { when: whenText(stc.updatedAt || stc.at) }),
+    sloc?.changed ? t('the story changed since') : '',
+    srec?.carried ? t('carried from the check before') : '',
+  ].filter(Boolean).join(' · ') : '';
+  return (
+    <div className="mdp-story-checkbox" data-part="beat-check">
+      {stc && <StoryVerdictBox rec={srec} what="beat" running={stc.status === 'running'} note={storyNote} />}
+      {sc && (
+        <div className={`mdp-story-verdict ${rec ? rec.verdict : 'none'}`} data-verdict={rec ? rec.verdict : 'none'} data-check="slides">
+          <div className="head">
+            <span className="mk">{rec ? (rec.verdict === 'met' ? '✓' : rec.verdict === 'partly' ? '△' : '✗') : '○'}</span>
+            <span className="v">{rec ? (rec.verdict === 'met' ? t('The slides carry this beat') : rec.verdict === 'partly' ? t('The slides carry part of this beat') : t('The slides do not carry this beat')) : sc.status === 'running' ? t('Not checked yet (the slide check is running)') : t('Not in the newest slide check')}</span>
+          </div>
+          {rec?.line && <div className="line">「{rec.line}」</div>}
+          {rec?.missing && rec.missing.length > 0 && <div className="row"><b>{t('Missing')}</b>{rec.missing.map((m, i) => <span key={i} className="chip">{aspectText(m)}</span>)}</div>}
+          {rec?.drift && rec.drift.length > 0 && <div className="row"><b>{t('Besides the beat')}</b><span>{rec.drift.join(' · ')}</span></div>}
+          {rec?.suggestion && <div className="sug"><RichText text={rec.suggestion} /></div>}
+          <div className="when">{t('Slide check {when}', { when: whenText(sc.updatedAt || sc.at) })}{loc?.changed ? ` · ${t('the slides changed since')}` : ''}{rec?.carried ? ` · ${t('carried from the check before')}` : ''}</div>
+        </div>
+      )}
+      {lows.length > 0 && (
+        <div className="mdp-story-lows" data-part="beat-lows">
+          {lows.map((x) => (
+            <div key={x.slide} className="row">
+              <button type="button" className="mdp-story-page" onClick={() => p.onGoto(x.slide)}>{pageLabel(view, x.slide)}</button>
+              <span>▼ {x.short.map((s) => `${s.name} ${s.value} / ${s.target}`).join(', ')}{x.changed ? ` (${t('changed since the check')})` : ''}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -473,6 +717,11 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
   const labelOf = (k: string) => view.map.nodes.find((x) => x.key === k)?.label || entryRaw(k);
   const kgSet = (patch: Omit<Extract<KgOp, { op: 'setNode' }>, 'op' | 'id'>, label: string) => (n.kg && n.ref ? applyKg(n.kg, [{ op: 'setNode', id: n.ref, ...patch }], label) : Promise.resolve(null));
   const kgName = (path: string) => res.knowledge.find((k) => k.path === path)?.label || baseName(path);
+  // the open findings of the graph's newest knowledge check that name this node (or a link of it)
+  const nodeChecks = n.kg ? (res.knowledgeChecks || []).find((x) => x.path === n.kg && x.check) || null : null;
+  const nodeFindings = nodeChecks?.check && n.ref
+    ? nodeChecks.check.findings.filter((f) => f.status === 'open' && ((f.nodes || []).includes(n.ref as string) || (f.edge && (f.edge.source === n.ref || f.edge.target === n.ref))))
+    : [];
 
   const route = (
     <>
@@ -491,6 +740,13 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
           <button type="button" className="to" onClick={() => p.onSelect({ kind: 'beat', id: b.id })}>{t('side path of beat {n}', { n: b.n })}</button>
         </div>
       ))}
+      {p.onRouteTo && (
+        <div className="mdp-story-row">
+          <Button size="small" variant="outlined" disabled={busy} sx={{ textTransform: 'none' }} data-act="route-to"
+            onClick={() => p.onRouteTo?.(n.key)}>{t('A new beat for it')}</Button>
+          <span className="mdp-ai-muted" style={{ fontSize: 11.5 }}>{t('after {beat}', { beat: p.currentBeat ? beatName(view.beats.find((x) => x.id === p.currentBeat) || view.beats[view.beats.length - 1] || { n: 0, title: '' }) : view.beats.length ? beatName(view.beats[view.beats.length - 1]) : t('(the first beat)') })}</span>
+        </div>
+      )}
       {visitable.length > 0 && (
         <div className="mdp-story-row">
           <Select size="small" value={target} disabled={busy} onChange={(e) => setToBeat(String(e.target.value))} sx={{ ...selectSx, flex: 1, minWidth: 0 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Beat') }}>
@@ -550,6 +806,12 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
         <span className="t">{n.label}</span>
       </div>
       <div className="mdp-ai-muted">#{ref} · <button type="button" className="mdp-ai-link" onClick={() => p.onOpenFile(kg)} title={kg}>{kgName(kg)}</button></div>
+      {nodeChecks && nodeFindings.length > 0 && (
+        <div className="mdp-story-kgcheck" data-part="node-findings">
+          <div className="head"><span>{t('The knowledge check says')}</span></div>
+          {nodeFindings.map((f) => <KgFindingRow key={f.i} f={f} path={nodeChecks.path} run={nodeChecks.check!.id} p={p} />)}
+        </div>
+      )}
       <Label>{t('Name')}</Label>
       <FieldEdit value={n.label} multiline={false} disabled={busy} label={t('Name')} autoFocusToken={p.titleFocus} onCommit={(v) => { if (v) void kgSet({ label: v }, t('name')); }} />
       <Label>{t('Kind')}</Label>

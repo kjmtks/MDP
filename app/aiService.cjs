@@ -2,7 +2,10 @@
 // The file side of the AI panels (2026-12-17): personas (app/personas.cjs), slide
 // paradigms (skills.cjs listGuides — `<cdir>/paradigm/<name>/PARADIGM.md`), the
 // deck's plan directives (app/deckPlan.cjs), the persona checks' runs (app/personaChecks.cjs,
-// in `<deck minus .md>.ai.json` → checks), the generation strategies (app/strategy.cjs:
+// in `<deck minus .md>.ai.json` → checks), the story checks (app/storyChecks.cjs, → checks.story:
+// does the route hold?) and the slide checks (app/slideChecks.cjs, → checks.slides: do the
+// slides carry it?) — the knowledge checks live in the graphs (app/storyService.cjs) —,
+// the generation strategies (app/strategy.cjs:
 // `<cdir>/strategy/<name>.json` + the built-ins; their runs in the .ai.json → strategy)
 // and the AI jobs (app/aiJobs.cjs). ONE implementation for every caller —
 // the desktop's IPC `aiCompute` (app/main.cjs), the web's POST /api/ai (server.cjs)
@@ -23,6 +26,9 @@ const skills = require('./skills.cjs');
 const jobsLib = require('./aiJobs.cjs');
 const jobKinds = require('./aiJobKinds.cjs');
 const checks = require('./personaChecks.cjs');
+const storyChecks = require('./storyChecks.cjs');
+const slideChecks = require('./slideChecks.cjs');
+const knowledgeChecks = require('./knowledgeChecks.cjs');
 const strategy = require('./strategy.cjs');
 const story = require('./story.cjs');
 const knowledge = require('./knowledge.cjs');
@@ -520,11 +526,66 @@ function createAiService(io) {
         const c = checks.checksOf(ai);
         const id = String(req.run || '');
         const before = c.audience.length + c.presenter.length;
-        ai.checks = { audience: c.audience.filter((r) => r.id !== id), presenter: c.presenter.filter((r) => r.id !== id) };
+        ai.checks = { ...(ai.checks && typeof ai.checks === 'object' ? ai.checks : {}), audience: c.audience.filter((r) => r.id !== id), presenter: c.presenter.filter((r) => r.id !== id) };
         return { removed: ai.checks.audience.length + ai.checks.presenter.length < before };
       });
     },
   };
+
+  // ---- the story check (app/storyChecks.cjs: does the route hold for its audience?) and the
+  // slide check (app/slideChecks.cjs: do the slides carry the story?) — both in the deck's
+  // records (checks.story / checks.slides), the same operations
+  const deckCheckOps = (lib, what, listTool, recordTool) => {
+    const runOfLib = (ai, id, deck) => {
+      const run = lib.findRun(ai, String(id || ''));
+      if (!run) throw Object.assign(new Error(`No ${what} "${id}" for ${deck} (${listTool} lists them).`), { status: 404 });
+      return run;
+    };
+    return {
+      // the runs (newest first) and the newest in full
+      async list(req) {
+        const deck = deckOk(req.deck);
+        const [ai, text] = await Promise.all([readAiJson(aiPathFor(deck), false), deckTextOf(req, deck)]);
+        const runs = lib.runsOf(ai);
+        return {
+          deck, aiPath: aiPathFor(deck),
+          runs: runs.map(lib.summary),
+          latest: runs[0] ? lib.view(runs[0], text) : null,
+          ...(ai.problem ? { problem: ai.problem } : {}),
+        };
+      },
+      async get(req) {
+        const deck = deckOk(req.deck);
+        const [ai, text] = await Promise.all([readAiJson(aiPathFor(deck), false), deckTextOf(req, deck)]);
+        return lib.view(runOfLib(ai, req.run, deck), text);
+      },
+      // a new run (the AI's start_…): the beats to read and the procedure
+      async start(req) {
+        const deck = deckOk(req.deck);
+        const text = await deckTextOf(req, deck);
+        return mutateAi(deck, (ai) => {
+          const previous = lib.runsOf(ai)[0] || null;
+          const run = lib.newRun({ deck, text, beats: req.beats, by: req.by, job: req.job, lang: req.lang, onlyChanged: !!req.onlyChanged, previous });
+          lib.putRun(ai, run);
+          return { run: lib.summary(run), ...lib.instructionsOf(run) };
+        });
+      },
+      async record(req) {
+        const deck = deckOk(req.deck);
+        return mutateAi(deck, (ai) => {
+          const run = runOfLib(ai, req.run, deck);
+          const r = lib.record(run, { beats: req.beats, sheet: req.sheet, overall: req.overall, done: !!req.done });
+          return { run: run.id, ...r, metrics: lib.summary(run).metrics, ...(r.errors ? { recordWith: recordTool } : {}) };
+        });
+      },
+      async remove(req) {
+        const deck = deckOk(req.deck);
+        return mutateAi(deck, (ai) => ({ removed: lib.removeRun(ai, String(req.run || '')) }));
+      },
+    };
+  };
+  const storyCheckOps = deckCheckOps(storyChecks, 'story check', 'get_story_checks', 'record_story_check');
+  const slideCheckOps = deckCheckOps(slideChecks, 'slide check', 'get_slide_checks', 'record_slide_check');
 
   // ---- generation strategies (app/strategy.cjs) -------------------------------------
   // The files: `<cdir>/strategy/<name>.json` over the chain (a nearer .mdp's file of the
@@ -573,21 +634,23 @@ function createAiService(io) {
     ...strategyBrief(x), def: x.def, problems: x.problems, edges: x.def ? strategy.edgesOf(x.def) : [],
     ...(text != null ? { text } : {}),
   });
-  // the numbers a branch reads besides the checks: the story's analysis, the review's counts
+  // the numbers a branch reads besides the checks: the story's analysis, the review's counts;
+  // and the graphs the deck names (`kg`: their knowledge checks — a step reads them)
   async function liveOf(deck, text) {
     const live = {};
     const blocks = splitBlocks(String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
     try {
       // the deck's story (@story / @beat) with the graphs it routes through
       const model = story.parseDeckStory(String(text || ''));
+      const kgs = [];
+      for (const w of (model.knowledge ? model.knowledge.paths : [])) {
+        const p = story.resolveKgPath(deck, w);
+        let m = null;
+        try { m = p ? knowledge.parseKnowledge(await readText(p)) : null; } catch { m = null; }
+        kgs.push(m && m.ok ? { written: w, path: p, ok: true, model: m } : { written: w, path: p, ok: false, error: 'unreadable' });
+      }
+      live.kg = kgs.filter((k) => k.ok).map((k) => ({ path: k.path, written: k.written, model: k.model }));
       if (model.sheet || model.beats.length || model.branches.length) {
-        const kgs = [];
-        for (const w of (model.knowledge ? model.knowledge.paths : [])) {
-          const p = story.resolveKgPath(deck, w);
-          let m = null;
-          try { m = p ? knowledge.parseKnowledge(await readText(p)) : null; } catch { m = null; }
-          kgs.push(m && m.ok ? { written: w, path: p, ok: true, model: m } : { written: w, path: p, ok: false, error: 'unreadable' });
-        }
         const a = story.analyzeStory(model, kgs, review.slideFacts(model.blocks.map((b) => b.text)));
         live.story = { errors: a.summary.errors, warnings: a.summary.warnings };
       }
@@ -622,6 +685,19 @@ function createAiService(io) {
       if (!h && Array.isArray(step.use) && step.use.includes(key)) full = checks.checksOf(ai)[kind][0] || null;
       if (full) parts[kind] = checks.view(full, text);
       else if (h) parts[kind] = { id: h.check.id, metrics: h.check.metrics, personas: {}, targets: [], located: [] };
+    }
+    // the story check / the slide check: the one this run made, else (named in `use`) the newest
+    for (const [key, kind, lib] of [['storyCheck', 'story', storyChecks], ['slideCheck', 'slides', slideChecks]]) {
+      if (!uses.includes(key)) continue;
+      const h = strategy.lastCheckOf(run, kind);
+      let full = h ? lib.findRun(ai, h.check.id) : null;
+      if (!h && Array.isArray(step.use) && step.use.includes(key)) full = lib.runsOf(ai)[0] || null;
+      if (full) parts[key] = lib.view(full, text);
+    }
+    // the knowledge check: each graph's newest (they live in the graphs, read into `live`)
+    if (uses.includes('knowledgeCheck') && live && live.kg) {
+      const list = live.kg.map((g) => { const r = knowledgeChecks.runsOf(g.model)[0]; return r ? { path: g.path, view: knowledgeChecks.view(r, g.model) } : null; }).filter(Boolean);
+      if (list.length) parts.knowledgeCheck = list;
     }
     if (uses.includes('review') && live && live.reviewItems) parts.review = live.reviewItems;
     if (uses.includes('ask')) {
@@ -666,7 +742,7 @@ function createAiService(io) {
       return {
         types: Object.fromEntries(Object.entries(strategy.TYPES).map(([k, v]) => [k, { label: v.label, help: v.help, ...(v.check ? { check: v.check } : {}) }])),
         metrics: Object.fromEntries(Object.entries(strategy.METRICS).map(([k, v]) => [k, { label: v.label, unit: v.unit }])),
-        ops: Object.keys(strategy.OPS), useKinds: strategy.USE_KINDS, defaultUse: strategy.DEFAULT_USE, maxLoops: strategy.MAX_LOOPS,
+        ops: Object.keys(strategy.OPS), useKinds: strategy.USE_KINDS, defaultUse: strategy.DEFAULT_USE, defaultUses: strategy.DEFAULT_USES, maxLoops: strategy.MAX_LOOPS,
       };
     },
     async list(req) {
@@ -782,7 +858,45 @@ function createAiService(io) {
         const step = strategy.stepById(run.def, run.current);
         const t = step && strategy.TYPES[step.type];
         let check = null;
-        if (run.status === 'running' && t && t.check) {
+        const since = Date.parse(run.stepStartedAt || run.startedAt) - 120000;
+        if (run.status === 'running' && t && t.check === 'knowledge') {
+          // one run per graph the deck names, kept in the graphs (read into `live` just before)
+          const graphs = (live.kg || []).filter((g) => g.model);
+          let picked = [];
+          if (req.check) {
+            for (const id of String(req.check).split(/[,\s]+/).filter(Boolean)) {
+              const g = graphs.find((x) => knowledgeChecks.findRun(x.model, id));
+              if (!g) throw Object.assign(new Error(`No knowledge check "${id}" in the graphs this deck names.`), { status: 404 });
+              picked.push({ g, r: knowledgeChecks.findRun(g.model, id) });
+            }
+          } else {
+            picked = graphs.map((g) => ({ g, r: knowledgeChecks.runsOf(g.model).find((r) => Date.parse(r.at) >= since) || null })).filter((x) => x.r);
+          }
+          if (!graphs.length && !req.force) throw new Error(`Step "${step.id}" checks the knowledge graphs, but the deck names none that can be read — attach one (patch_story setKnowledgeFiles), or pass force: true to go on without it.`);
+          if (!picked.length && graphs.length && !req.force) throw new Error(`Step "${step.id}" is the knowledge check: none was started since the step began — start_knowledge_check {path: "${deck}"${run.job ? `, job: "${run.job}"` : ''}} (one run per graph), record each graph's findings (record_knowledge_check … done: true), then finish the step with check: <the run ids, comma-separated>.`);
+          const open = picked.filter((x) => x.r.status !== 'done');
+          if (open.length && !req.force) throw new Error(`The knowledge check ${open.map((x) => x.r.id).join(', ')} is not finished (record_knowledge_check … done: true). Pass force: true to go on with what is recorded.`);
+          const m = { graphs: picked.length, findings: 0, open: 0, major: 0, minor: 0, nit: 0 };
+          for (const x of picked) { const mm = knowledgeChecks.metrics(x.r); for (const k of ['findings', 'open', 'major', 'minor', 'nit']) m[k] += mm[k]; }
+          check = { id: picked.map((x) => x.r.id).join(',') || 'none', kind: 'knowledge', status: open.length ? 'running' : 'done', metrics: m };
+        } else if (run.status === 'running' && t && (t.check === 'story' || t.check === 'slides')) {
+          const lib = t.check === 'story' ? storyChecks : slideChecks;
+          const what = t.check === 'story' ? 'story check' : 'slide check';
+          const tool = t.check === 'story' ? 'story' : 'slide';
+          let c = null;
+          if (req.check) {
+            c = lib.findRun(ai, String(req.check));
+            if (!c) throw Object.assign(new Error(`No ${what} "${req.check}" on this deck.`), { status: 404 });
+          } else {
+            c = lib.runsOf(ai).find((r) => Date.parse(r.at) >= since) || null;
+            if (!c) throw new Error(`Step "${step.id}" is the ${what}: none was started since the step began — start_${tool}_check {path: "${deck}"${run.job ? `, job: "${run.job}"` : ''}}, record every beat (record_${tool}_check … done: true), then finish the step with check: <its run id>.`);
+          }
+          if (c.status !== 'done' && !req.force) {
+            const left = c.beats.filter((b) => !b.skipped && !c.records[b.id]).map((b) => b.id);
+            throw new Error(`The ${what} ${c.id} is not finished${left.length ? `: beat(s) ${left.join(', ')} still to record` : ''} (record_${tool}_check … done: true). Pass force: true to go on with what is recorded.`);
+          }
+          check = { id: c.id, kind: t.check, status: c.status, metrics: lib.summary(c).metrics };
+        } else if (run.status === 'running' && t && t.check) {
           const list = checks.checksOf(ai)[t.check];
           let c = null;
           if (req.check) {
@@ -791,7 +905,6 @@ function createAiService(io) {
             if (c.kind !== t.check) throw new Error(`"${req.check}" is a ${c.kind} check; this step needs a ${t.check} check.`);
           } else {
             // the newest of that kind started since the step began
-            const since = Date.parse(run.stepStartedAt || run.startedAt) - 120000;
             c = list.find((r) => Date.parse(r.at) >= since) || null;
             if (!c) throw new Error(`Step "${step.id}" is ${t.label.toLowerCase()}: no ${t.check} check was started since the step began — start_persona_check {path: "${deck}", kind: "${t.check}"${run.job ? `, job: "${run.job}"` : ''}}, record every persona, then finish the step with check: <its run id>.`);
           }
@@ -926,7 +1039,7 @@ function createAiService(io) {
     },
   };
 
-  const AREAS = { personas: personaOps, paradigms: paradigmOps, plan: planOps, checks: checkOps, strategy: strategyOps, jobs: jobOps };
+  const AREAS = { personas: personaOps, paradigms: paradigmOps, plan: planOps, checks: checkOps, storyChecks: storyCheckOps, slideChecks: slideCheckOps, strategy: strategyOps, jobs: jobOps };
   async function compute(req) {
     const r = req || {};
     const area = AREAS[r.area];
@@ -936,7 +1049,7 @@ function createAiService(io) {
     return op(r);
   }
 
-  return { compute, listAll, listParadigms, listStrategies, personaOps, paradigmOps, planOps, checkOps, strategyOps, personaPathParts, strategyPathParts };
+  return { compute, listAll, listParadigms, listStrategies, personaOps, paradigmOps, planOps, checkOps, storyCheckOps, slideCheckOps, strategyOps, personaPathParts, strategyPathParts };
 }
 
 module.exports = { createAiService, paradigmTemplate };

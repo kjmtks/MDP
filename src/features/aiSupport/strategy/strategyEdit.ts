@@ -22,7 +22,7 @@ export function materialize(def: StrategyDef): StrategyDef {
 
 /** A free id for a new step of `type` (aud, aud2, …). */
 export function freeId(def: StrategyDef, type: string): string {
-  const base = ({ story: 'story', generate: 'gen', audienceCheck: 'aud', presenterCheck: 'pres', review: 'review', deckCheck: 'deck', ask: 'ask', branch: 'if', done: 'done' } as Record<string, string>)[type] || 'step';
+  const base = ({ knowledge: 'kg', knowledgeCheck: 'kc', story: 'story', storyCheck: 'stc', generate: 'gen', slideCheck: 'slc', audienceCheck: 'aud', presenterCheck: 'pres', review: 'review', deckCheck: 'deck', ask: 'ask', branch: 'if', done: 'done' } as Record<string, string>)[type] || 'step';
   const taken = new Set(def.steps.map((s) => s.id.toLowerCase()));
   if (!taken.has(base)) return base;
   for (let k = 2; ; k++) if (!taken.has(`${base}${k}`)) return `${base}${k}`;
@@ -112,8 +112,9 @@ export function setType(def: StrategyDef, id: string, type: StepType): StrategyD
     for (const k of ['if', 'then', 'else', 'maxLoops', 'onLimit']) delete s[k];
   }
   if (type === 'done') delete s.next;
-  if (type !== 'story' && type !== 'generate') delete s.use;
-  if (type !== 'audienceCheck' && type !== 'presenterCheck') { delete s.personas; delete s.onlyChanged; }
+  if (type !== 'knowledge' && type !== 'story' && type !== 'generate') delete s.use;
+  if (type !== 'audienceCheck' && type !== 'presenterCheck') delete s.personas;
+  if (!['storyCheck', 'slideCheck', 'audienceCheck', 'presenterCheck'].includes(type)) delete s.onlyChanged;
   if (type !== 'ask') delete s.question;
   return d;
 }

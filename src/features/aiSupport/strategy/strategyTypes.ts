@@ -4,8 +4,13 @@
 // regular, its problems and its arrows.
 import { N_, t } from '../../../i18n';
 
-export type StepType = 'story' | 'generate' | 'audienceCheck' | 'presenterCheck' | 'review' | 'deckCheck' | 'ask' | 'branch' | 'done';
-export type UseKind = 'audienceCheck' | 'presenterCheck' | 'review' | 'ask';
+export type StepType = 'knowledge' | 'knowledgeCheck' | 'story' | 'storyCheck' | 'generate' | 'slideCheck' | 'audienceCheck' | 'presenterCheck' | 'review' | 'deckCheck' | 'ask' | 'branch' | 'done';
+export type UseKind = 'knowledgeCheck' | 'storyCheck' | 'slideCheck' | 'audienceCheck' | 'presenterCheck' | 'review' | 'ask';
+/** The kinds of check a run records: ① the knowledge check, ② the story check, ③ the slide
+ *  check, and the persona checks. */
+export type CheckKind = 'knowledge' | 'story' | 'slides' | 'audience' | 'presenter';
+/** The checks that steps of these types reflect when the step names none (`use`). */
+export type DefaultUses = Partial<Record<string, UseKind[]>>;
 export type CmpOp = '>=' | '>' | '<=' | '<' | '==' | '!=';
 
 export interface StrategyStep {
@@ -62,18 +67,27 @@ export interface StrategyFull extends StrategyBrief {
 export interface StrategyCheck { def: StrategyDef | null; problems: StrategyProblem[]; edges: StrategyEdge[] }
 
 export interface StrategyMeta {
-  types: Record<string, { label: string; help: string; check?: 'audience' | 'presenter' }>;
+  types: Record<string, { label: string; help: string; check?: CheckKind }>;
   metrics: Record<string, { label: string; unit: 'share' | 'points' | 'count' }>;
   ops: CmpOp[];
   useKinds: UseKind[];
   defaultUse: UseKind[];
+  /** Per step type (knowledge, story, generate): the checks it reflects by default. */
+  defaultUses?: DefaultUses;
   maxLoops: number;
 }
 
 // ---- runs ---------------------------------------------------------------------------
-export interface CheckSnapshot { cells?: number; planned?: number; met?: number; metShare?: number; weightedMet?: number; meanShortfall?: number; mean?: number; mastery?: number | null; lowMastery?: number[]; prepMinutes?: number }
+export interface CheckSnapshot {
+  cells?: number; planned?: number; met?: number; metShare?: number; weightedMet?: number; meanShortfall?: number; mean?: number; mastery?: number | null; lowMastery?: number[]; prepMinutes?: number;
+  /** the story check and the slide check count beats */
+  beats?: number; recorded?: number; partly?: number; unmet?: number; short?: number;
+  sound?: number; weak?: number; broken?: number; soundShare?: number;
+  /** the knowledge check counts findings */
+  graphs?: number; findings?: number; open?: number; major?: number;
+}
 export type RunHistoryEntry =
-  | { kind: 'step'; step: string; type: string; round: number; startedAt: string; endedAt: string; summary?: string; answer?: string; check?: { id: string; kind: 'audience' | 'presenter'; status: string; metrics: CheckSnapshot }; by?: string }
+  | { kind: 'step'; step: string; type: string; round: number; startedAt: string; endedAt: string; summary?: string; answer?: string; check?: { id: string; kind: CheckKind; status: string; metrics: CheckSnapshot }; by?: string }
   | { kind: 'branch'; step: string; at: string; round: number; metric: string; op: CmpOp; target: number; value: number | null; from?: string; note?: string; result: boolean | null; took: 'then' | 'else' | 'limit'; to: string; back?: boolean; loops?: number; maxLoops?: number }
   | { kind: 'end'; step: string; at: string; round: number }
   | { kind: 'stopped'; at: string; round: number; reason?: string; by?: string };
@@ -91,7 +105,7 @@ export interface StrategyRunSummary {
   job?: string;
   current?: { id: string; type: string; label: string };
   steps: number;
-  lastCheck?: { kind: 'audience' | 'presenter'; metrics: CheckSnapshot };
+  lastCheck?: { kind: CheckKind; metrics: CheckSnapshot };
   error?: string;
   orphaned?: boolean;
   jobStatus?: string;
@@ -117,7 +131,7 @@ export interface StrategyRunView {
   edges: StrategyEdge[];
   currentStep?: { id: string; type: string; label: string };
   trend: {
-    checks: { round: number; kind: 'audience' | 'presenter'; id: string; metrics: CheckSnapshot }[];
+    checks: { round: number; kind: CheckKind; id: string; metrics: CheckSnapshot }[];
     branches: { round: number; step: string; metric: string; value: number | null; target: number; op: CmpOp; took: string; to: string; back?: boolean }[];
   };
   lines: string[];
@@ -131,8 +145,12 @@ export interface StrategyRuns { deck: string; aiPath: string; runs: StrategyRunS
 /** Each type's colour band (one family per kind of work; the branch and the end are
  *  neutral). Text never takes these colours. */
 export const TYPE_COLORS: Record<string, string> = {
+  knowledge: '#9333ea',
+  knowledgeCheck: '#a855f7',
   story: '#7c3aed',
+  storyCheck: '#6366f1',
   generate: '#2563eb',
+  slideCheck: '#4f46e5',
   audienceCheck: '#0891b2',
   presenterCheck: '#059669',
   review: '#d97706',
@@ -141,7 +159,15 @@ export const TYPE_COLORS: Record<string, string> = {
   branch: '#94a3b8',
   done: '#475569',
 };
-export const TYPE_ORDER: StepType[] = ['story', 'generate', 'audienceCheck', 'presenterCheck', 'review', 'deckCheck', 'ask', 'branch', 'done'];
+export const TYPE_ORDER: StepType[] = ['knowledge', 'knowledgeCheck', 'story', 'storyCheck', 'generate', 'slideCheck', 'audienceCheck', 'presenterCheck', 'review', 'deckCheck', 'ask', 'branch', 'done'];
+
+/** The checks a step reflects: its own `use`, else its type's default. */
+export function usesOf(meta: StrategyMeta | null | undefined, s: { type: string; use?: UseKind[] }): UseKind[] {
+  if (Array.isArray(s.use)) return s.use;
+  return meta?.defaultUses?.[s.type] || (s.type === 'story' || s.type === 'generate' ? meta?.defaultUse || [] : []);
+}
+/** The step types that reflect checks (`use`). */
+export const USES_TYPES = ['knowledge', 'story', 'generate'];
 
 /** A number as its unit says (a share as %). */
 export function fmtMetric(unit: string | undefined, v: number | null | undefined): string {
@@ -155,8 +181,12 @@ export function fmtMetric(unit: string | undefined, v: number | null | undefined
  *  'meta', in English): marked here for the dictionary, shown through t().
  *  KEEP IN STEP with TYPES and METRICS in app/strategy.cjs. */
 export const META_WORDS = [
+  N_('Knowledge graph'), N_('Build up the knowledge graphs the deck routes through: the nodes it needs (content, sources) and the prerequisite links.'),
+  N_('Knowledge check'), N_('An AI checks the knowledge graphs themselves: wrong content, missing knowledge, links, granularity, sources.'),
   N_('Story'), N_('Build or revise the deck\'s story (its route through the knowledge graphs), reflecting the checks\' results.'),
+  N_('Story check'), N_('An AI walks the story as its audience, without the slides: does each beat hold (its question, knowledge, insight, link), are the goals reached.'),
   N_('Make the slides'), N_('Make or revise the slides so that they follow the story.'),
+  N_('Slide check'), N_('Do the slides carry the story: for each beat, the knowledge, question, device, insight and link it names.'),
   N_('Audience check'), N_('Each audience persona the deck is for predicts how it takes each slide.'),
   N_('Presenter check'), N_('The presenter persona: can they give each slide comfortably, and what must they learn first.'),
   N_('Review round'), N_('One round of the reviewer and the reviser (the review findings on the slides).'),
@@ -172,6 +202,14 @@ export const META_WORDS = [
   N_('Presenter: comfortable, weighted by the targets'),
   N_('Presenter: mean mastery'),
   N_('Presenter: slides below ready (mastery < 60)'),
+  N_('Knowledge check: open findings'),
+  N_('Knowledge check: open major findings'),
+  N_('Story check: beats that hold'),
+  N_('Story check: beats that are weak or broken'),
+  N_('Story check: beats where the chain breaks'),
+  N_('Slide check: beats whose slides carry them'),
+  N_('Slide check: beats not fully carried (partly or unmet)'),
+  N_('Slide check: beats not carried (no slides yet, or slides that do something else)'),
   N_('Story: errors in its analysis'),
   N_('Story: warnings in its analysis'),
   N_('Review: open findings'),

@@ -5,7 +5,7 @@ import { refreshTreeFor } from '../../fileTree/treeEvents';
 import { notify, reportError } from '../../../components/error/errorReporter';
 import { AI_CHANGED_EVENT } from '../aiEvents';
 import type { AiSupportShared } from '../../../pages/EditorPage/dock/DockContext';
-import type { KgApplyResult, KgOp, StoryApplyResult, StoryOp, StoryPositions, StoryViewResult } from './storyTypes';
+import type { KgApplyResult, KgCheckChangeResult, KgOp, StoryApplyResult, StoryOp, StoryPositions, StoryViewResult } from './storyTypes';
 import { diffEdit } from './storyTypes';
 import { t, useLang } from '../../../i18n';
 
@@ -176,6 +176,27 @@ export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
     } finally { setBusy(false); }
   }, [load, record]);
 
+  /** A knowledge check's finding (① — the run is in the graph file): its operations applied
+   *  and the finding marked applied, or the person's decision (dismissed / open again) — a
+   *  change of the graph's file, one step of the panel's undo like a graph edit. */
+  const kgFinding = useCallback(async (path: string, run: string, finding: number, act: 'apply' | 'dismissed' | 'open', label: string): Promise<KgCheckChangeResult | null> => {
+    setBusy(true);
+    try {
+      const r = await apiClient.storyCompute<KgCheckChangeResult>(act === 'apply'
+        ? { fn: 'kgCheckApply', path, run, finding }
+        : { fn: 'kgCheckDecide', path, run, finding, status: act });
+      if (r.changed && typeof r.before === 'string') {
+        record({ kind: 'kg', path, before: r.before, after: r.text, label });
+        known.current = { ...known.current, [path]: r.text };
+      }
+      void load(false);
+      return r;
+    } catch (e) {
+      reportError(t('Knowledge graph: {message}', { message: msgOf(e) }), { severity: 'warning' });
+      return null;
+    } finally { setBusy(false); }
+  }, [load, record]);
+
   const step = useCallback(async (dir: 'undo' | 'redo') => {
     const from = dir === 'undo' ? undoRef.current : redoRef.current;
     const to = dir === 'undo' ? redoRef.current : undoRef.current;
@@ -263,7 +284,7 @@ export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
 
   return {
     res, error, busy,
-    apply, applyKg, undo: () => step('undo'), redo: () => step('redo'), canUndo: hist.undo, canRedo: hist.redo,
+    apply, applyKg, kgFinding, undo: () => step('undo'), redo: () => step('redo'), canUndo: hist.undo, canRedo: hist.redo,
     savePositions, importLegacy, reload: () => load(true),
   };
 }

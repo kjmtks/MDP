@@ -13,7 +13,7 @@ import '@xyflow/react/dist/style.css';
 import dagre from '@dagrejs/dagre';
 import { appThemeVariant } from '../../../styles/appThemes';
 import type { RunStatus, StrategyDef, StrategyEdge, StrategyMeta, StrategyStep } from './strategyTypes';
-import { TYPE_COLORS, fmtMetric } from './strategyTypes';
+import { TYPE_COLORS, USES_TYPES, fmtMetric, usesOf } from './strategyTypes';
 import { N_, t, tFor, useLang } from '../../../i18n';
 import { useFlowAriaLabels } from '../flowAria';
 
@@ -58,8 +58,9 @@ function estHeight(s: StrategyStep): number {
   if (s.type === 'branch') h += 20 + (s.maxLoops != null ? 16 : 0);
   if (s.type === 'ask' && s.question) h += 18;
   if (s.note) h += 17;
-  if ((s.type === 'story' || s.type === 'generate')) h += 16;
+  if (s.type === 'knowledge' || s.type === 'story' || s.type === 'generate') h += 16;
   if ((s.type === 'audienceCheck' || s.type === 'presenterCheck') && (s.personas?.length || s.onlyChanged)) h += 16;
+  if ((s.type === 'storyCheck' || s.type === 'slideCheck') && s.onlyChanged) h += 16;
   return s.type === 'done' ? 30 : h;
 }
 
@@ -118,7 +119,7 @@ type NodeData = {
 };
 type FlowNode = Node<NodeData, 'step'>;
 
-const USE_LABEL: Record<string, string> = { audienceCheck: N_('audience'), presenterCheck: N_('presenter'), review: N_('review'), ask: N_('answers') };
+const USE_LABEL: Record<string, string> = { knowledgeCheck: N_('knowledge check'), storyCheck: N_('story check'), slideCheck: N_('slide check'), audienceCheck: N_('audience'), presenterCheck: N_('presenter'), review: N_('review'), ask: N_('answers') };
 
 const StepNode: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
   useLang();
@@ -153,6 +154,7 @@ const StepNode: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
       {(s.type === 'audienceCheck' || s.type === 'presenterCheck') && (s.personas?.length || s.onlyChanged) ? (
         <div className="mdp-strat-uses">{s.personas?.length ? s.personas.join(', ') : t('planned personas')}{s.onlyChanged ? ` · ${t('changed slides')}` : ''}</div>
       ) : null}
+      {(s.type === 'storyCheck' || s.type === 'slideCheck') && s.onlyChanged ? <div className="mdp-strat-uses">{t('changed beats')}</div> : null}
       {!done && !branch && <Handle type="source" position={Position.Bottom} id="next" className="mdp-strat-h src" isConnectable={data.editable} title={t('Drag: where this step goes on to')} />}
       {branch && <Handle type="source" position={Position.Bottom} id="then" className="mdp-strat-h src yes" isConnectable={data.editable} style={{ left: '30%' }} title={t('Drag: where it goes when the condition holds')} />}
       {branch && <Handle type="source" position={Position.Bottom} id="else" className="mdp-strat-h src no" isConnectable={data.editable} style={{ left: '70%' }} title={t('Drag: where it goes otherwise')} />}
@@ -222,8 +224,8 @@ const Inner = forwardRef<StrategyGraphHandle, StrategyGraphProps>(function Inner
   const builtNodes = useMemo<FlowNode[]>(() => def.steps.map((s) => {
     const m = s.type === 'branch' && s.if ? meta?.metrics[s.if.metric] : null;
     const cond = s.type === 'branch' && s.if ? `${s.if.metric} ${s.if.op} ${fmtMetric(m?.unit, s.if.value)}` : null;
-    const use = s.type === 'story' || s.type === 'generate'
-      ? { kinds: [...(Array.isArray(s.use) ? s.use : meta?.defaultUse || [])], isDefault: !Array.isArray(s.use) }
+    const use = USES_TYPES.includes(s.type)
+      ? { kinds: [...usesOf(meta, s)], isDefault: !Array.isArray(s.use) }
       : null;
     return {
       id: s.id,

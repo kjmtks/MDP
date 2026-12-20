@@ -10,6 +10,16 @@
 //   get_knowledge / patch_knowledge — a knowledge graph (.kg.json, anywhere)
 //   absorb_deck_files — move a folder's per-deck side files (review, rehearsals, AI
 //               records, and on request retired flow files) into their decks
+//   the three checks of the author's flow — each of ① the graph, ② the story, ③ the slides
+//   is made, then checked:
+//   start_knowledge_check / record_knowledge_check / get_knowledge_checks — is the graph right
+//               and whole? (app/knowledgeChecks.cjs; the runs IN the graph file)
+//   start_story_check / record_story_check / get_story_checks — does the route hold for its
+//               audience? (app/storyChecks.cjs; the deck's records, `checks.story`)
+//   start_slide_check / record_slide_check / get_slide_checks — do the slides carry the
+//               story? (app/slideChecks.cjs; the deck's records, `checks.slides`)
+// get_story also says where the deck stands on the author's four steps (app/storyFlow.cjs:
+// knowledge graph → route → slides → trial and error) and what to do next.
 // The bridge passes its helpers in (file access through .mdplink, the renderer relay,
 // the editor's text of an open deck), so this file has no state of its own.
 
@@ -18,14 +28,24 @@ const kgLib = require('./knowledge.cjs');
 const review = require('./review.cjs');
 const records = require('./deckRecords.cjs');
 const { createStoryService, targetKey } = require('./storyService.cjs');
+const { createAiService } = require('./aiService.cjs');
+const jobsLib = require('./aiJobs.cjs');
 
-const METHODS = new Set(['get_story', 'patch_story', 'analyze_story', 'get_knowledge', 'patch_knowledge', 'absorb_deck_files']);
+const METHODS = new Set([
+  'get_story', 'patch_story', 'analyze_story', 'get_knowledge', 'patch_knowledge', 'absorb_deck_files',
+  'start_knowledge_check', 'record_knowledge_check', 'get_knowledge_checks',
+  'start_story_check', 'record_story_check', 'get_story_checks',
+  'start_slide_check', 'record_slide_check', 'get_slide_checks',
+]);
+
+// The author's four steps (2026-12-20), as get_story says them.
+const FLOW_NOTE = 'The way a deck is made (the author\'s four steps), each of the first three made and then CHECKED by an AI: ① build up the KNOWLEDGE GRAPH (get_knowledge / patch_knowledge) and check it (start_knowledge_check: is it right and whole?) → ② draw this deck\'s ROUTE on it: the story sheet and the beats, side paths for what to keep in mind off the route (patch_story; a beat without slides gets an empty slide), and check the story itself, without the slides (start_story_check: does each beat hold for the audience?) → ③ make the SLIDES beat by beat (patch_story setBeatSlides), and check that they carry the story (start_slide_check) → ④ TRIAL AND ERROR with the personas (start_persona_check) and the strategies (start_strategy). `flow` says where this deck stands and what comes next.';
 
 const FORMAT_NOTE = 'A deck\'s STORY is written IN the deck (MDP 1.6; the old `<deck>.flow.md` is retired — get_story says when a deck still has one, and patch_story {ops: [{op: "importFlow"}]} moves it in). On the meta page (slide 0): `<!-- @knowledge path.kg.json[, other.kg.json] -->` = the KNOWLEDGE GRAPHS the deck routes through (relative to the deck\'s folder; `/x` = from the workspace root), and `<!-- @story: … -->` = the story sheet (free Markdown — the scene, the conclusion said first, the deeper point… — with `- ゴール: #id, …` the goals and `- 前提: #id（前回の授業で扱った）, …` what the audience already knows: kept in mind, needs no slide). On a slide: `<!-- @beat: title {id}` + field lines + `-->` = a BEAT of the ROUTE (the one path the talk takes through the knowledge, never branching), from that slide to the slide before the next beat or branch. Its fields: `- 知識: #id, #id（note）, words of this deck` (what it visits, in order — `#id` = a graph node, plain words = something of this deck only), `- 問い:` (the audience\'s question at that point), `- 仕掛け:`, `- 腹落ち:` (what they come to hold), `- つなぎ:` (the question it leaves for the next beat), `- 時間:`, `- 種類:` (free words), and `- 枝: #a → #b（label）` = a dashed SIDE PATH off the route, one per line, its label free words (what it is for — 質疑で聞かれたら, 余談…). `<!-- @branch: title {id}` with `- から: <beat id>`, `- 用途: …`, `- 知識: …` marks slides OFF the route (backup, appendix). English labels work too (knowledge, question, device, insight, link, time, kind, branch; goal, assumes; from, purpose). Write a `-->` inside a value as `--&gt;`. Beats have no numbers to keep: they are counted in order.';
 
 const KG_NOTE = 'A KNOWLEDGE GRAPH is a `.kg.json` file anywhere in the workspace (JSON Graph Format: {"graph": {"label", "directed": true, "metadata": {"version": 1, "lang"}, "nodes": {"<id>": {"label", "metadata": {"kind", "summary", "content", "sources", "x", "y"}}}, "edges": [{"source", "target", "relation"}]}}) — what a field knows, shared by every deck that routes through it (the more it holds, the faster decks are made from it). Ids: letters, digits, `_ . -`. `relation` is free words; one that starts with 前提 / prerequisite / requires / needs / depends on means the source must be understood before the target (the story\'s analysis checks the route against those). `kind` is free words. `content` = Markdown + TeX \\( \\): the material slides are made from; `sources` = where it comes from. Edit it with patch_knowledge (never write_file: the layout and unknown fields are kept).';
 
-const OPS_NOTE = 'ops (in order, all or nothing): {op:"addBeat", title, id?, kind?, knowledge?:[entries], fields?:{label: value}, sidePaths?:[{path:[entries], label?}], slide?:N | after?:beatId|null} (slide = on that slide; else on a NEW slide after that beat\'s slides — after:null = before the first beat; neither = a new slide at the end) · {op:"setBeat", id, title?, kind?, knowledge?, fields?:{label: value, or null to remove}, sidePaths?, newId?} · {op:"removeBeat", id} (a slide it leaves blank goes too) · {op:"setBeatSlide", id, slide} · {op:"moveBeat", id, after: beatId|null} (its slides move with it) · {op:"visit", beat, entry, index?} · {op:"unvisit", beat, key} (key = "#id" or "local:words") · {op:"addSidePath", beat, path:[entries], label?} · {op:"removeSidePath", beat, index} · {op:"addBranch", title, id?, from?, purpose?, knowledge?, slide? | after?} · {op:"setBranch", id, title?, from?, purpose?, knowledge?, fields?} · {op:"removeBranch", id} · {op:"setSheet", text} · {op:"setSheetField", field:"goal"|"assumed", entries} · {op:"setKnowledgeFiles", paths} · {op:"renameRef", from, to} (a graph id renamed: every #from in the deck) · {op:"promote", name, to} (the deck\'s own words → #to, once the graph has it) · {op:"importFlow", replace?} (the retired flow file → beats; a step without slides gets a new slide) · {op:"clearStory"}. An entry = "#id", "#id（note）" or plain words; fields take the labels above or their roles (question, insight, link, device, time). Titles and fields: one line, Markdown + TeX \\( \\).';
+const OPS_NOTE = 'ops (in order, all or nothing): {op:"addBeat", title, id?, kind?, knowledge?:[entries], fields?:{label: value}, sidePaths?:[{path:[entries], label?}], slide?:N | after?:beatId|null} (slide = on that slide; else on a NEW slide after that beat\'s slides — after:null = before the first beat; neither = a new slide at the end) · {op:"setBeat", id, title?, kind?, knowledge?, fields?:{label: value, or null to remove}, sidePaths?, newId?} · {op:"removeBeat", id} (a slide it leaves blank goes too) · {op:"setBeatSlide", id, slide} · {op:"setBeatSlides", beat, slides:[markdown, …]} (the beat\'s slides written anew, one Markdown text per slide without `---` and without story marks; the beat\'s mark stays on the first — how slides are made beat by beat) · {op:"moveBeat", id, after: beatId|null} (its slides move with it) · {op:"visit", beat, entry, index?} · {op:"unvisit", beat, key} (key = "#id" or "local:words") · {op:"addSidePath", beat, path:[entries], label?} · {op:"removeSidePath", beat, index} · {op:"addBranch", title, id?, from?, purpose?, knowledge?, slide? | after?} · {op:"setBranch", id, title?, from?, purpose?, knowledge?, fields?} · {op:"removeBranch", id} · {op:"setSheet", text} · {op:"setSheetField", field:"goal"|"assumed", entries} · {op:"setKnowledgeFiles", paths} · {op:"renameRef", from, to} (a graph id renamed: every #from in the deck) · {op:"promote", name, to} (the deck\'s own words → #to, once the graph has it) · {op:"importFlow", replace?} (the retired flow file → beats; a step without slides gets a new slide) · {op:"clearStory"}. An entry = "#id", "#id（note）" or plain words; fields take the labels above or their roles (question, insight, link, device, time). Titles and fields: one line, Markdown + TeX \\( \\).';
 
 const KG_OPS_NOTE = 'ops (in order, all or nothing): {op:"addNode", label, id?, kind?, summary?, content?, sources?, x?, y?} (id from the label when not given) · {op:"setNode", id, label?, kind?, summary?, content?, sources?, newId?} (newId renames it and its edges — decks that name #old need patch_story renameRef) · {op:"removeNode", id} (its edges go) · {op:"addEdge", source, target, relation?} · {op:"setEdge", source, target, relation?, newRelation?, newSource?, newTarget?} · {op:"removeEdge", source, target, relation?} · {op:"moveNodes", positions:{id:{x,y}|null}} · {op:"setGraph", label?, description?, lang?}.';
 
@@ -44,6 +64,13 @@ function createStoryTools(h) {
     },
   });
   const deckPathOf = async (p, baseDir) => (p.path ? requireDeckPath(p.path) : activeDeckPath(baseDir));
+  // the story checks' records go through the AI service (the same as the app's)
+  const aiFor = (baseDir) => createAiService({
+    resolve: (rel, mode) => vres(baseDir, rel, mode),
+    vfs: mdplink,
+    changed: (paths) => changed(baseDir, paths),
+    backup: (paths) => backupFiles(baseDir, paths),
+  });
   // the open deck's Story view and the tree hear of it
   const changed = (baseDir, paths) => {
     rly(baseDir, 'aiChanged', { paths }, 5000).catch(() => {});
@@ -72,6 +99,50 @@ function createStoryTools(h) {
       slidesInNoBeat: v.slides.filter((s) => !s.hidden && !s.cover && !s.beat && !s.branch).map((s) => ({ slide: s.slide, ...(s.page ? { page: s.page } : {}), heading: s.heading })),
       analysis: v.analysis,
     };
+  }
+
+  // The newest check of each kind, in a few numbers (get_story, check_deck).
+  function checksOut(r) {
+    const kc = (r.knowledgeChecks || []).map((k) => {
+      const v = k.check;
+      if (!v) return { graph: k.path, check: 'none yet (start_knowledge_check)' };
+      const m = v.metrics;
+      return { graph: k.path, id: v.id, at: v.at, status: v.status, findings: m.findings, open: m.open, major: m.major, ...(v.stale ? { stale: 'the graph changed since' } : {}) };
+    });
+    const st = r.storyCheck;
+    const sc = r.slideCheck;
+    // the beats a check found short, by id (as the deck is now)
+    const shortOf = (v, good) => v.beats.filter((b) => v.records[b.id] && v.records[b.id].verdict !== good).map((b) => b.id);
+    return {
+      ...(kc.length ? { knowledge: kc } : {}),
+      story: st ? {
+        id: st.id, at: st.at, status: st.status, holds: `${st.metrics.sound} of ${st.metrics.beats} beats`, weak: st.metrics.weak, broken: st.metrics.broken,
+        ...(st.metrics.soundShare != null ? { soundShare: st.metrics.soundShare } : {}), shortBeats: shortOf(st, 'sound'),
+        ...(st.metrics.sheet ? { sheet: st.metrics.sheet } : {}),
+        ...(st.changedBeats.length || st.unchecked.length || st.sheetChanged ? { notCovered: { changedBeats: st.changedBeats, unchecked: st.unchecked, ...(st.sheetChanged ? { sheetChanged: true } : {}) } } : {}),
+      } : 'none yet (start_story_check)',
+      slides: sc ? {
+        id: sc.id, at: sc.at, status: sc.status, carried: `${sc.metrics.met} of ${sc.metrics.beats} beats`, partly: sc.metrics.partly, unmet: sc.metrics.unmet,
+        ...(sc.metrics.metShare != null ? { metShare: sc.metrics.metShare } : {}), shortBeats: shortOf(sc, 'met'),
+        ...(sc.changedBeats.length || sc.unchecked.length ? { notCovered: { changedBeats: sc.changedBeats, unchecked: sc.unchecked } } : {}),
+      } : 'none yet (start_slide_check)',
+      note: 'get_knowledge_checks / get_story_checks / get_slide_checks have every finding and verdict.',
+    };
+  }
+  // who ran a check: the job's runner when it is one of this workspace's jobs
+  const byOf = (baseDir, jobId) => {
+    if (!jobId) return 'ai-client';
+    try { if (jobsLib.sharedStore().get(wsKeyOf(baseDir), jobId).runner === 'claude-p') return 'claude-p'; } catch { /* not a job of this workspace */ }
+    return 'ai-client';
+  };
+  // the graphs a check names: one .kg.json, or those of a deck (default: the active deck)
+  async function graphsFor(baseDir, p, svc) {
+    const target = String(p.path || p.graph || '').replace(/\\/g, '/');
+    if (target && kgLib.KG_RE.test(target)) return { deck: p.deck ? requireDeckPath(p.deck) : null, graphs: [{ path: target }], goals: [] };
+    const deckPath = target ? requireDeckPath(target) : await activeDeckPath(baseDir);
+    const r = await svc.view(deckPath, { legacy: false });
+    const goals = r.view.sheet ? r.view.sheet.goals.filter((e) => e.ref).map((e) => ({ ref: e.ref, kg: e.kg })) : [];
+    return { deck: deckPath, graphs: r.knowledge.map((k) => ({ path: k.path, written: k.written, ok: k.ok, error: k.error })), goals };
   }
 
   // the deck's story computed and written back: the editor's unsaved text when the deck
@@ -106,6 +177,8 @@ function createStoryTools(h) {
         }
         if (empty && !r.legacyFlow) out.note = `No story yet. ${FORMAT_NOTE} Build it with patch_story — first {op:"setKnowledgeFiles"} (a graph the folder already has: list_files {glob: "**/*.kg.json"}; or make one with patch_knowledge {create: true}), the sheet with its goals, then {op:"addBeat"} per beat. The folder's skills and paradigms say what a good story is.`;
         else out.note = `${FORMAT_NOTE} Edit with patch_story; the graphs with patch_knowledge (get_knowledge reads one). The analysis is the list the person sees in the Story panel.`;
+        out.flow = { ...r.flow, note: FLOW_NOTE };
+        out.checks = checksOut(r);
         return out;
       }
 
@@ -132,7 +205,7 @@ function createStoryTools(h) {
         const { r, res, cur } = await writeStory(baseDir, deckPath, ops);
         const a = forAi({ ...r, deck: deckPath }, true);
         const out = {
-          path: deckPath, changed: r.changed, ...(r.created.length ? { created: r.created } : {}), ...(r.report ? { imported: r.report } : {}),
+          path: deckPath, changed: r.changed, ...(r.created.length ? { created: r.created } : {}), ...(r.report ? { imported: r.report } : {}), ...(r.written ? { written: r.written } : {}),
           ...(res || {}),
           beats: a.beats, summary: r.view.analysis.summary,
           findings: r.view.analysis.findings.filter((f) => f.level !== 'info'),
@@ -270,12 +343,166 @@ function createStoryTools(h) {
           note: 'A deck keeps its review, rehearsals and AI records in a hidden block at its end (`<!-- @mdp-records … -->`; MDP reads and writes it, the slides never show it). An MDP older than 1.6 shows that block as text at the end of the deck and still writes the old side files — MDP 1.6 takes those in again when it reads the deck.',
         };
       }
+      // ---- ① is the graph right and whole? (app/knowledgeChecks.cjs; the runs in the graph) -----
+      case 'start_knowledge_check': {
+        const { deck, graphs, goals } = await graphsFor(baseDir, p, svc);
+        if (!graphs.length) throw new Error(`The deck ${deck} names no knowledge graph (<!-- @knowledge … --> on its meta page; patch_story setKnowledgeFiles). Graphs in the workspace: list_files {"glob": "**/*.kg.json"}; or give one graph as path.`);
+        const by = byOf(baseDir, p.job);
+        const runs = [];
+        let procedure = null;
+        for (const g of graphs) {
+          if (g.ok === false) { runs.push({ graph: g.path, error: `cannot be read (${g.error || 'unreadable'}) — fix it first` }); continue; }
+          try {
+            const r = await svc.kgCheckStart(g.path, { by, job: p.job ? String(p.job) : null, lang: p.lang, deck, goals: goals.filter((x) => !x.kg || x.kg === g.path).map((x) => x.ref) });
+            procedure = r.procedure;
+            runs.push({ graph: g.path, run: r.run, label: r.graph.label, nodes: r.graph.nodes, edges: r.graph.edges, ...(r.goals ? { goals: r.goals } : {}) });
+            changed(baseDir, [g.path]);
+          } catch (e) { runs.push({ graph: g.path, error: String(e.message || e) }); }
+        }
+        const started = runs.filter((x) => x.run);
+        return {
+          ...(deck ? { deck } : {}), runs, ...(procedure ? { procedure } : {}),
+          note: started.length
+            ? `Check each graph in turn: get_knowledge {path: <graph>, content: true}, then record_knowledge_check {path: <graph>, run: <its id>, findings: [...]} as you go and end it with overall and done: true. Runs: ${started.map((x) => `${x.graph} → ${x.run.id}`).join('; ')}.`
+            : 'No graph could be checked (see runs).',
+        };
+      }
+      case 'record_knowledge_check': {
+        const path = String(p.path || p.graph || '').replace(/\\/g, '/');
+        if (!kgLib.KG_RE.test(path)) throw new Error('Give the graph\'s path (.kg.json) — the check lives in the graph — and its `run`.');
+        if (!p.run) throw new Error('Give the check\'s `run` id (start_knowledge_check returned it).');
+        const applying = p.apply != null && !(Array.isArray(p.apply) && !p.apply.length);
+        let backedUp = null;
+        const r = await svc.kgCheckRecord(path, p.run, { findings: p.findings, decisions: p.decisions, overall: p.overall, done: !!p.done, apply: p.apply }, {
+          by: 'ai',
+          // a graph changed by applied operations: the previous version kept in .mdp/mcp-backups
+          beforeWrite: applying ? async (x) => { backedUp = (await backupFiles(baseDir, [x]).catch(() => []))[0] || null; } : null,
+        });
+        changed(baseDir, [path]);
+        return {
+          ...r,
+          ...(r.errors ? { note: 'Some entries were not recorded (errors): fix them and record those again.' } : r.runStatus !== 'done' ? { note: 'Go on, and end with overall and done: true.' } : {}),
+          ...(backedUp ? { backup: backedUp } : {}),
+        };
+      }
+      case 'get_knowledge_checks': {
+        const target = String(p.path || '').replace(/\\/g, '/');
+        if (target && kgLib.KG_RE.test(target)) {
+          const v = await svc.kgChecks(target, p.run);
+          return {
+            ...v,
+            note: 'Findings: kind (content, missing, relation, granularity, duplicate, source, notation), severity, status (open / applied / dismissed — the person decides in the Story panel), changed = a node it names changed since. record_knowledge_check {path, run, apply: [n]} applies a finding\'s operations; {decisions: [{finding, status, note}]} records a decision. A new check: start_knowledge_check.',
+          };
+        }
+        const { deck, graphs } = await graphsFor(baseDir, { path: target }, svc);
+        const out = [];
+        for (const g of graphs) {
+          if (g.ok === false) { out.push({ graph: g.path, error: g.error || 'unreadable' }); continue; }
+          try {
+            const v = await svc.kgChecks(g.path);
+            const c = v.check;
+            out.push({
+              graph: g.path, label: v.label, runs: v.runs,
+              latest: c ? {
+                id: c.id, at: c.at, status: c.status, metrics: c.metrics, ...(c.stale ? { stale: true } : {}),
+                open: c.findings.filter((x) => x.status === 'open').map((x) => ({ finding: x.i, kind: x.kind, severity: x.severity, line: x.line, ...(x.nodes ? { nodes: x.nodes.map((id) => `#${id}`) } : {}), ...(x.suggestion ? { suggestion: x.suggestion } : {}), ...(x.ops ? { ops: true } : {}), ...(x.changed ? { changed: true } : {}) })),
+                ...(c.overall ? { overall: c.overall.line } : {}),
+              } : null,
+            });
+          } catch (e) { out.push({ graph: g.path, error: String(e.message || e) }); }
+        }
+        return { deck, graphs: out, note: 'get_knowledge_checks {path: <graph>, run} has every finding in full (detail, ops).' };
+      }
+
+      // ---- ② does the route hold? (app/storyChecks.cjs) and ③ do the slides carry it?
+      // (app/slideChecks.cjs) — both in the deck's records ------------------------------------------
+      case 'start_story_check':
+      case 'start_slide_check': {
+        const story2 = method === 'start_story_check';
+        const deckPath = await deckPathOf(p, baseDir);
+        const cur = await currentDeckText(baseDir, deckPath);
+        if (cur.missing) throw new Error(`No deck at ${deckPath}.`);
+        const r = await aiFor(baseDir).compute({
+          area: story2 ? 'storyChecks' : 'slideChecks', op: 'start', deck: deckPath, text: cur.text, beats: p.beats, onlyChanged: !!p.onlyChanged,
+          job: p.job ? String(p.job) : null, by: byOf(baseDir, p.job), lang: p.lang || undefined,
+        });
+        const toRead = r.beats.filter((b) => !b.skeleton && !b.carried && !b.skipped).length;
+        return {
+          path: deckPath, ...r,
+          note: story2
+            ? `Walk the route in order (${toRead} beat${toRead === 1 ? '' : 's'} to judge${r.sheet && /judge/.test(r.sheet) ? ', and the sheet' : ''}), record with record_story_check {path, run: "${r.run.id}", beats: [...], sheet} every few beats, end with overall (line, retelling) and done: true. get_story_checks {path, run} gives the numbers.`
+            : `Read the beats in order (${toRead} to read), record with record_slide_check {path, run: "${r.run.id}", beats: [...]} every few beats, end with overall and done: true. get_slide_checks {path, run} gives the numbers.`,
+        };
+      }
+      case 'record_story_check':
+      case 'record_slide_check': {
+        const story2 = method === 'record_story_check';
+        const deckPath = await deckPathOf(p, baseDir);
+        if (!p.run) throw new Error(`Give the check's \`run\` id (${story2 ? 'start_story_check' : 'start_slide_check'} returned it).`);
+        const r = await aiFor(baseDir).compute({ area: story2 ? 'storyChecks' : 'slideChecks', op: 'record', deck: deckPath, run: p.run, beats: p.beats, sheet: p.sheet, overall: p.overall, done: !!p.done });
+        return {
+          path: deckPath, ...r,
+          ...(r.errors ? { note: 'Some entries were not recorded (errors): fix them and record those again.' } : (r.missing && r.missing.length) || r.sheetLeft ? (r.runStatus !== 'done' ? { note: `Still to record: ${[...(r.missing || []).map((x) => `beat ${x}`), ...(r.sheetLeft ? ['the sheet'] : [])].join(', ')}; end with overall and done: true.` } : {}) : {}),
+        };
+      }
+      case 'get_story_checks':
+      case 'get_slide_checks': {
+        const story2 = method === 'get_story_checks';
+        const area = story2 ? 'storyChecks' : 'slideChecks';
+        const deckPath = await deckPathOf(p, baseDir);
+        const cur = await currentDeckText(baseDir, deckPath);
+        const text = cur.missing ? '' : cur.text;
+        const svc2 = aiFor(baseDir);
+        if (p.run) {
+          const v = await svc2.compute({ area, op: 'get', deck: deckPath, text, run: p.run });
+          return { path: deckPath, ...v, ...(v.stale ? { staleNote: story2 ? 'The story changed after this check: the beats in changedBeats were judged in an older form.' : 'The deck changed after this check: the beats in changedBeats were read in an older form.' } : {}) };
+        }
+        const l = await svc2.compute({ area, op: 'list', deck: deckPath, text });
+        const v = l.latest;
+        const good = story2 ? 'sound' : 'met';
+        return {
+          path: deckPath, runs: l.runs,
+          latest: v ? {
+            id: v.id, at: v.at, status: v.status, metrics: { ...v.metrics, perBeat: undefined },
+            ...(story2 && v.sheet ? { sheet: v.sheet } : {}),
+            short: v.beats.filter((b) => v.records[b.id] && v.records[b.id].verdict !== good).map((b) => {
+              const rec = v.records[b.id];
+              const loc = v.located.find((x) => x.id === b.id) || {};
+              return {
+                beat: b.id, n: loc.n || b.n, title: b.title,
+                ...(loc.now ? (story2 ? {} : { slides: loc.from === loc.to ? [loc.from] : [loc.from, loc.to] }) : { gone: true }),
+                verdict: rec.verdict, line: rec.line,
+                ...(rec.issues ? { issues: rec.issues } : {}), ...(rec.missing ? { missing: rec.missing } : {}), ...(rec.drift ? { drift: rec.drift } : {}),
+                ...(rec.suggestion ? { suggestion: rec.suggestion } : {}),
+              };
+            }),
+            ...(v.overall ? { overall: v.overall.line, ...(v.overall.retelling ? { retelling: v.overall.retelling } : {}) } : {}),
+            ...(v.stale ? { stale: true } : {}),
+            ...(v.changedBeats.length ? { changedBeats: v.changedBeats } : {}),
+            ...(v.unchecked.length ? { unchecked: v.unchecked } : {}),
+          } : null,
+          ...(l.problem ? { problem: l.problem } : {}),
+          note: story2
+            ? 'A story check walks the route as its audience, without the slides: per beat sound (it holds) / weak (the audience will stumble) / broken (the chain breaks), with its issues and a suggestion; the sheet too (goals reached, what is assumed). A new check: start_story_check (onlyChanged: true judges only the beats changed since).'
+            : 'A slide check reads each beat\'s slides against what the beat says (the knowledge it visits, the question, the device, the insight, the link): met = carried, partly, unmet (a beat without slides is unmet). A new check: start_slide_check (onlyChanged: true reads only the beats changed since).',
+        };
+      }
       default:
         throw new Error(`storyTools: ${method}?`);
     }
   }
 
-  return { handles: (m) => METHODS.has(m), handle, OPS_NOTE, FORMAT_NOTE, KG_NOTE, KG_OPS_NOTE };
+  // For check_deck: the newest check of each kind in a few numbers (null when the deck has
+  // no story and no check).
+  async function storyCheckReview(baseDir, deckPath, text) {
+    const r = await serviceFor(baseDir).view(deckPath, { deckText: text, legacy: false });
+    if (!r.storyCheck && !r.slideCheck && !(r.knowledgeChecks || []).some((k) => k.check)) return null;
+    const c = checksOut(r);
+    delete c.note;
+    return c;
+  }
+
+  return { handles: (m) => METHODS.has(m), handle, storyCheckReview, OPS_NOTE, FORMAT_NOTE, KG_NOTE, KG_OPS_NOTE, FLOW_NOTE };
 }
 
-module.exports = { createStoryTools, METHODS, FORMAT_NOTE, KG_NOTE, OPS_NOTE, KG_OPS_NOTE };
+module.exports = { createStoryTools, METHODS, FORMAT_NOTE, KG_NOTE, OPS_NOTE, KG_OPS_NOTE, FLOW_NOTE };

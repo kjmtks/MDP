@@ -173,6 +173,11 @@
 .mdp-strat-line.p { stroke: var(--app-text-secondary); }
 .mdp-strat-mk-a { fill: var(--app-accent); stroke: var(--app-bg-panel); stroke-width: 2; }
 .mdp-strat-mk-p { fill: var(--app-text-secondary); stroke: var(--app-bg-panel); stroke-width: 2; }
+/* the story check: violet, a triangle (shape and end label tell it apart, never the colour alone) */
+.mdp-strat-line.s { stroke: #8b5cf6; }
+.mdp-strat-mk-s { fill: #8b5cf6; stroke: var(--app-bg-panel); stroke-width: 1.5; stroke-linejoin: round; }
+.mdp-strat-line.l { stroke: #0d9488; }
+.mdp-strat-mk-l { fill: #0d9488; stroke: var(--app-bg-panel); stroke-width: 1.5; stroke-linejoin: round; }
 .mdp-strat-endlabel { font-size: 10.5px; fill: var(--app-text-secondary); font-variant-numeric: tabular-nums; }
 .mdp-strat-tip {
   position: absolute; z-index: 3; pointer-events: none; min-width: 180px; max-width: 280px;

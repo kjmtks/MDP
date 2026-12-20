@@ -569,7 +569,7 @@ function findRun(ai, id) {
 function putRun(ai, run) {
   const c = checksOf(ai);
   const list = [run, ...c[run.kind].filter((r) => r.id !== run.id)].slice(0, KEEP[run.kind]);
-  ai.checks = { ...c, [run.kind]: list };
+  ai.checks = { ...(ai.checks && typeof ai.checks === 'object' ? ai.checks : {}), ...c, [run.kind]: list };   // the story checks (app/storyChecks.cjs) stay
   return ai;
 }
 
@@ -578,7 +578,7 @@ const PROCEDURE = {
   audience: [
     'You read this deck AS ONE audience persona — their file says who they are: what they know and do not, what surprises them, how much they can keep in mind, what they care about. Predict how satisfied THEY leave each slide, as they would live the talk — not as a reviewer who knows where it goes.',
     '1. get_persona {file} — read the whole file, and take their point of view from now on.',
-    '2. Read the deck IN ORDER, two or three slides at a time (read_deck {path, slides: "1-3"}: the slide, its script and notes), WITHOUT looking ahead — the persona does not know what comes next. The script (@script) is what they hear; the slide is what they see; render_slide_image when the look matters (a figure, a formula, a crowded slide). Keep what was said before as they would — and lose what they would lose (their file says how much they keep).',
+    '2. Read the deck IN ORDER, two or three slides at a time (read_deck {path, slides: [1, 2, 3], story: false}: the slide, its script and notes — story: false leaves out the deck\'s story marks, the plan the audience never sees), WITHOUT looking ahead — the persona does not know what comes next. The script (@script) is what they hear; the slide is what they see; render_slide_image when the look matters (a figure, a formula, a crowded slide). Keep what was said before as they would — and lose what they would lose (their file says how much they keep).',
     '3. For each slide planned for this persona (`yourSlides`), record:',
     '   - predicted: 0–100 on the scale — how satisfied the persona is when the slide ends.',
     '   - line: what they would say or think, in their own voice, ONE short sentence (about 40 full-width characters at most) — the gist of the opinion; the person sees it first.',

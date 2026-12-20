@@ -15,6 +15,7 @@ const skillsLib = require('./skills.cjs');
 const glossaryLib = require('./glossary.cjs');
 const { createReviewTools } = require('./reviewTools.cjs');
 const { createStoryTools } = require('./storyTools.cjs');
+const storyLib = require('./story.cjs');
 const { createAiTools } = require('./aiTools.cjs');
 const { createJobTools } = require('./jobTools.cjs');
 const { createStrategyTools } = require('./strategyTools.cjs');
@@ -1243,7 +1244,7 @@ async function verifyDeck(baseDir, deckPath) {
   // a toggle left on "hide" turned every cue inside an answer into a "not visible"
   // warning (19 of them on 2026-10-28) and the measure into the handout's.
   const asDeck = 'deck';
-  const [validate, lint, measure, skills, focus, imageWarn, glossary, reviewed, planned, checked] = await Promise.all([
+  const [validate, lint, measure, skills, focus, imageWarn, glossary, reviewed, planned, checked, storyChecked] = await Promise.all([
     rly(baseDir, 'validateDeck', { path: deckPath }, 30000).catch((e) => ({ error: String((e && e.message) || e) })),
     slideStepsOf(baseDir, text).then((steps) => lintDeck(text, steps)),
     rly(baseDir, 'measureSlides', { path: deckPath, answers: asDeck }, 120000).catch((e) => ({ error: String((e && e.message) || e) })),
@@ -1254,6 +1255,7 @@ async function verifyDeck(baseDir, deckPath) {
     reviewTools.summary(baseDir, deckPath, text).catch(() => null),
     aiTools.planReview(baseDir, deckPath, text).catch(() => null),
     aiTools.checksReview(baseDir, deckPath, text).catch(() => null),
+    storyTools.storyCheckReview(baseDir, deckPath, text).catch(() => null),
   ]);
   // One line about the answers when the editor shows them otherwise than the deck says
   // (the checks above did not follow the editor).
@@ -1276,7 +1278,8 @@ async function verifyDeck(baseDir, deckPath) {
     ...(glossary ? { glossary } : {}),
     ...(skills ? { skills } : {}),
     ...(planned ? { plan: planned } : {}),
-    ...(checked ? { checks: checked } : {}),
+    // the persona checks (audience, presenter) and the knowledge / story / slide checks
+    ...(checked || storyChecked ? { checks: { ...(checked || {}), ...(storyChecked || {}) } } : {}),
     ...(reviewed || {}),
     note: `validate = syntax/unknown modules/params/structure (errors block rendering); lint = design advisories (use judgment); measure = overflow/empty issues only (all clear when \`issues\` is empty); ${focus ? 'focus = each focus cue\'s targets on the slide as it is when the cue acts (error = nothing drawn; warn = drawn somewhere unintended or not visible then) — the cues\' text-level notes are in validate; ' : ''}${glossary ? 'glossary = the folder\'s glossaries as this deck reads them (needless rubies, unread rows, conflicting readings); ' : ''}skills = the checklists of this folder\'s slide skills — review the deck against them. ${reviewed && reviewed.review ? 'review = the findings beside the deck (get_review lists them: the person\'s own comments first); ' : ''}${reviewed && reviewed.story ? 'story = the deck\'s story: beats, errors, warnings, slides in no beat (get_story / analyze_story for the findings); ' : ''}severity: warn = likely issue, info = style nudge.`,
   };
@@ -1373,8 +1376,24 @@ async function callToolInner(method, p, baseDir) {
     }
 
     case 'read_deck': {
+      // `slides` as the AIs write it: [1, 2, 3], "1-3", "2, 5", 4 (a procedure said "1-3";
+      // a string used to read the WHOLE deck — the persona saw what came next)
+      const slideNumbersOf = (v) => {
+        const out = [];
+        for (const x of (Array.isArray(v) ? v : v == null ? [] : String(v).split(','))) {
+          const m = /^\s*(\d+)\s*(?:[-–〜~]\s*(\d+))?\s*$/.exec(String(x));
+          if (!m) continue;
+          const a = Number(m[1]); const b = m[2] != null ? Number(m[2]) : a;
+          for (let n = Math.min(a, b); n <= Math.max(a, b) && out.length < 400; n++) out.push(n);
+        }
+        return out;
+      };
       const deckPath = requireDeckPath(p.path);
-      const cur = await currentDeckText(baseDir, deckPath);
+      const cur0 = await currentDeckText(baseDir, deckPath);
+      // story: false = without the story's marks (a reviewer reads as the audience first);
+      // every slide stays, so the numbers are the deck's
+      const hideStory = p.story === false;
+      const cur = hideStory ? { ...cur0, text: storyLib.withoutStory(cur0.text) } : cur0;
       const blocks = splitBlocks(cur.text);
       const slideCount = Math.max(0, blocks.length - 1);
       const encWarn = {
@@ -1385,13 +1404,15 @@ async function callToolInner(method, p, baseDir) {
       // TOKEN-SAVER: `slides` (1-based; 0 = meta page) returns ONLY those blocks,
       // not the whole deck — for editing one slide of a long deck. Use
       // get_deck_outline first to pick which.
-      if (Array.isArray(p.slides) && p.slides.length) {
-        const want = [...new Set(p.slides.map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n < blocks.length).sort((a, b) => a - b);
+      const asked = slideNumbersOf(p.slides);
+      if (asked.length) {
+        const want = [...new Set(asked)].filter((n) => Number.isInteger(n) && n >= 0 && n < blocks.length).sort((a, b) => a - b);
         let elided = 0;
         const out = want.map((n) => { const e = elideBinary(blocks[n]); elided += e.elided; return { slide: n, content: e.text }; });
         return {
           path: deckPath, openInEditor: cur.open, slideCount, ...encWarn,
           ...(elided ? { binaryElided: 'Embedded images shortened to MDP_ELIDED_… placeholders (auto-restored on write; keep verbatim).' } : {}),
+          ...(hideStory ? { storyHidden: 'The story\'s marks are left out (story: false) — do not write this text back; edit slides with patch_deck / replace_slide on what read_deck gives without it.' } : {}),
           slides: out,
         };
       }
@@ -1401,6 +1422,7 @@ async function callToolInner(method, p, baseDir) {
         path: deckPath, openInEditor: cur.open, slideCount, ...encWarn,
         ...(elided ? { binaryElided: `${elided} embedded image(s) were shortened to MDP_ELIDED_… placeholders to save tokens. They are auto-restored on write, so the images are NOT lost even if you write_deck this content back — but keep each placeholder EXACTLY as-is. Prefer patch_deck / replace_slide / append_slide for edits (cheaper and safer).` } : {}),
         ...(content.length > 40000 ? { sizeHint: 'Large deck — pass `slides:[n]` to read just the slides you need, or use get_deck_outline.' } : {}),
+        ...(hideStory ? { storyHidden: 'The story\'s marks are left out (story: false) — never write this text back with write_deck: the story would be lost.' } : {}),
         content,
       };
     }

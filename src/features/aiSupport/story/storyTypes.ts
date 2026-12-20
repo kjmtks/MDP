@@ -96,6 +96,115 @@ export interface StoryView {
   analysis: { summary: StorySummary; findings: StoryFinding[] };
 }
 export interface StoryKgInfo { written: string; path: string; ok: boolean; error?: string; label?: string; nodes?: number; edges?: number; problems?: string[] }
+
+// ---- the author's four steps (app/storyFlow.cjs) and their checks: the knowledge check
+// (app/knowledgeChecks.cjs), the story check (app/storyChecks.cjs), the slide check
+// (app/slideChecks.cjs) ----
+export type FlowState = 'todo' | 'doing' | 'warn' | 'done';
+export interface FlowCheckSlim { id: string; at: string; status: string; stale?: boolean; cells?: number; met?: number; metShare?: number; weightedMet?: number; mastery?: number | null }
+export interface FlowPhaseKnowledge {
+  key: 'knowledge'; state: FlowState; graphs: number; nodes: number; edges: number; unreadable: number; kgErrors: number; kgWarnings: number; visited: number;
+  /** The graphs' newest knowledge checks together: `fresh` = done and the graph unchanged since. */
+  check: { graphs: number; checked: number; fresh: number; running: number; open: number; major: number; at?: string } | null;
+}
+export interface FlowPhaseRoute {
+  key: 'route'; state: FlowState; beats: number; branches: number; sheet: boolean; errors: number; warnings: number; goals: number; goalsReached: number; inNoBeat: number;
+  check: { id: string; at: string; status: string; beats: number; recorded: number; sound: number; weak: number; broken: number; soundShare?: number; sheet?: StoryVerdict; stale?: boolean; changed: number; unchecked: number } | null;
+}
+export interface FlowPhaseSlides {
+  key: 'slides'; state: FlowState; beats: number; skeletons: number; contentSlides: number;
+  check: { id: string; at: string; status: string; beats: number; recorded: number; met: number; partly: number; unmet: number; metShare?: number; stale?: boolean; changed: number; unchecked: number } | null;
+}
+export interface FlowPhaseIterate {
+  key: 'iterate'; state: FlowState;
+  audience: FlowCheckSlim | null; presenter: FlowCheckSlim | null;
+  strategy: { id: string; title: string; status: string; round: number; current?: string } | null;
+}
+export type FlowPhase = FlowPhaseKnowledge | FlowPhaseRoute | FlowPhaseSlides | FlowPhaseIterate;
+export interface StoryFlow {
+  phases: [FlowPhaseKnowledge, FlowPhaseRoute, FlowPhaseSlides, FlowPhaseIterate];
+  next: FlowPhase['key'];
+  nextKey: string;
+  nextText: string;
+}
+/** ② The story check: the route walked as its audience, without the slides. */
+export type StoryVerdict = 'sound' | 'weak' | 'broken';
+export interface StoryCheckRecord { verdict: StoryVerdict; line: string; issues?: string[]; suggestion?: string; carried?: boolean }
+export interface StoryCheckView {
+  id: string; kind: 'story'; at: string; updatedAt?: string; by?: string; job?: string; status: 'running' | 'done';
+  beats: { id: string; n: number; title: string; carried?: boolean; skipped?: boolean }[];
+  records: Record<string, StoryCheckRecord>;
+  /** The story sheet's verdict (null: none recorded; the deck may have no sheet — `withSheet`). */
+  sheet: (StoryCheckRecord & { carried?: boolean }) | null;
+  withSheet: boolean;
+  overall: { line: string; retelling?: string } | null;
+  metrics: { beats: number; recorded: number; sound: number; weak: number; broken: number; short: number; skipped: number; soundShare?: number; sheet: StoryVerdict | null };
+  /** Where each checked beat is now: `now` = its id now (null: gone), `changed` = its story changed since. */
+  located: { id: string; now: string | null; n?: number; changed: boolean }[];
+  stale: boolean;
+  sheetChanged: boolean;
+  changedBeats: string[];
+  /** Beats of the story now that this check has no verdict for (not asked, or added since). */
+  unchecked: string[];
+  missing?: string[];
+}
+/** ③ The slide check: does each beat's stretch of slides carry it. */
+export type SlideVerdict = 'met' | 'partly' | 'unmet';
+export interface SlideCheckRecord { verdict: SlideVerdict; line: string; missing?: string[]; drift?: string[]; suggestion?: string; carried?: boolean; auto?: boolean }
+export interface SlideCheckView {
+  id: string; kind: 'slides'; at: string; updatedAt?: string; by?: string; job?: string; status: 'running' | 'done';
+  beats: { id: string; n: number; title: string; explicitId?: boolean; from: number; to: number; skeleton?: boolean; carried?: boolean; skipped?: boolean }[];
+  records: Record<string, SlideCheckRecord>;
+  overall: { line: string } | null;
+  metrics: { beats: number; recorded: number; met: number; partly: number; unmet: number; short: number; skeletons: number; skipped: number; metShare?: number };
+  /** Where each checked beat is now: `now` = its id now (null: gone), `changed` = its slides changed since. */
+  located: { id: string; now: string | null; n?: number; from?: number; to?: number; changed: boolean }[];
+  stale: boolean;
+  changedBeats: string[];
+  unchecked: string[];
+  missing?: string[];
+}
+/** ① The knowledge check: a graph read whole by an AI; its runs live in the graph file. */
+export type KgFindingKind = 'content' | 'missing' | 'relation' | 'granularity' | 'duplicate' | 'source' | 'notation' | 'other';
+export interface KgFinding {
+  /** Its number in the run (1-based). */
+  i: number;
+  kind: KgFindingKind;
+  severity: 'major' | 'minor' | 'nit';
+  line: string;
+  nodes?: string[];
+  edge?: { source: string; target: string; relation?: string };
+  detail?: string;
+  suggestion?: string;
+  /** The graph operations that make the fix (applied with one click). */
+  ops?: KgOp[];
+  status: 'open' | 'applied' | 'dismissed';
+  note?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  /** A node it names changed since the check / every node it names is gone. */
+  changed?: boolean;
+  gone?: boolean;
+}
+export interface KnowledgeCheckView {
+  id: string; kind: 'knowledge'; at: string; updatedAt?: string; by?: string; job?: string; status: 'running' | 'done';
+  deck?: string; goals?: string[];
+  nodes: number; edges: number;
+  findings: KgFinding[];
+  overall: { line: string; summary?: string } | null;
+  metrics: { findings: number; open: number; major: number; minor: number; nit: number; applied: number; dismissed: number; withOps: number };
+  /** The graph changed since the check. */
+  stale: boolean;
+  changedNodes: string[];
+  newNodes: string[];
+}
+export interface KnowledgeChecksOfGraph {
+  path: string; written: string; label: string;
+  runs: { id: string; at: string; status: string; metrics: { findings: number; open: number; major: number } }[];
+  check: KnowledgeCheckView | null;
+}
+/** A slide (as it is now) where the newest audience check found personas below their target. */
+export interface AudienceShort { slide: number; short: { name: string; target: number; value: number; shortfall: number }[]; changed?: boolean }
 export type StoryPositions = Record<string, { x: number; y: number }>;
 
 export interface StoryViewResult {
@@ -109,7 +218,18 @@ export interface StoryViewResult {
   positions: StoryPositions;
   /** The deck's story is still in its retired flow file. */
   legacyFlow?: { path: string; steps: number };
+  /** Where the deck stands on the four steps: knowledge graph → route → slides → trial and error. */
+  flow?: StoryFlow;
+  /** The newest check of each graph the deck names (① — kept in the graphs). */
+  knowledgeChecks?: KnowledgeChecksOfGraph[];
+  /** The newest story check (②), its beats placed in the story as it is now. */
+  storyCheck?: StoryCheckView | null;
+  /** The newest slide check (③), its beats placed in the deck as it is now. */
+  slideCheck?: SlideCheckView | null;
+  audienceShort?: AudienceShort[];
 }
+/** A knowledge check's finding decided or applied in the panel: the graph's text before and after (the panel's undo). */
+export interface KgCheckChangeResult { path: string; before: string; text: string; changed: boolean; ids?: string[]; check: KnowledgeCheckView }
 export interface StoryApplyResult extends Partial<Omit<StoryViewResult, 'deck'>> {
   deck: string;
   before: string;
@@ -138,6 +258,7 @@ export type StoryOp =
   | { op: 'setBeat'; id: string; title?: string; kind?: string; knowledge?: string[]; fields?: Record<string, string | null>; sidePaths?: { path: string[]; label?: string }[]; newId?: string }
   | { op: 'removeBeat'; id: string }
   | { op: 'setBeatSlide'; id: string; slide: number }
+  | { op: 'setBeatSlides'; beat: string; slides: string[] }
   | { op: 'moveBeat'; id: string; after: string | null }
   | { op: 'visit'; beat: string; entry: string; index?: number }
   | { op: 'unvisit'; beat: string; key: string }
@@ -172,7 +293,10 @@ export type StoryRequest =
   | { fn: 'positions'; deckPath: string; positions: Record<string, { x: number; y: number } | null>; replace?: boolean }
   | { fn: 'kgApply'; path: string; ops: KgOp[]; expect?: string; create?: boolean; label?: string; lang?: string }
   | { fn: 'kgWrite'; path: string; text: string; expect: string }
-  | { fn: 'kgRelative'; deckPath: string; path: string };
+  | { fn: 'kgRelative'; deckPath: string; path: string }
+  | { fn: 'kgChecks'; path: string; run?: string }
+  | { fn: 'kgCheckDecide'; path: string; run: string; finding: number; status: KgFinding['status']; note?: string }
+  | { fn: 'kgCheckApply'; path: string; run: string; finding: number };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type StoryResult = any;
 

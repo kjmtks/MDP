@@ -10,7 +10,8 @@
 // cascading like the other assets (a nearer .mdp's file of the same name replaces a
 // parent's, and a built-in). MDP keeps a run's state (`<deck minus .md>.ai.json` →
 // `strategy.runs`), decides every branch from numbers IT computes (the persona checks'
-// metrics, the story's analysis, the review's counts) and counts the loops; the AI does
+// metrics, the knowledge / story / slide checks' counts, the story's analysis, the review's
+// counts) and counts the loops; the AI does
 // one step at a time (start_strategy → finish_strategy_step → …). The instructions are
 // procedure only: what makes a story, a slide or a check good comes from the folder's
 // skills, paradigms and personas, which they tell the AI to read.
@@ -26,10 +27,17 @@ const MAX_HISTORY = 240;        // entries in a run — one that goes on longer 
 const MAX_LOOPS = 20;
 const NOTE_MAX = 2000;
 
-// The kinds of step. `check` = the persona check it makes; `work` = the AI does it.
+// The kinds of step. `check` = the kind of check run it makes (its numbers feed the
+// branches); `work` = the AI does it. The author's flow (2026-12-20) makes and checks each of
+// the knowledge graph, the story and the slides: knowledge → knowledgeCheck, story →
+// storyCheck, generate → slideCheck.
 const TYPES = {
+  knowledge: { label: 'Knowledge graph', work: true, help: 'Build up the knowledge graphs the deck routes through: the nodes it needs (content, sources) and the prerequisite links.' },
+  knowledgeCheck: { label: 'Knowledge check', work: true, check: 'knowledge', help: 'An AI checks the knowledge graphs themselves: wrong content, missing knowledge, links, granularity, sources.' },
   story: { label: 'Story', work: true, help: 'Build or revise the deck\'s story (its route through the knowledge graphs), reflecting the checks\' results.' },
+  storyCheck: { label: 'Story check', work: true, check: 'story', help: 'An AI walks the story as its audience, without the slides: does each beat hold (its question, knowledge, insight, link), are the goals reached.' },
   generate: { label: 'Make the slides', work: true, help: 'Make or revise the slides so that they follow the story.' },
+  slideCheck: { label: 'Slide check', work: true, check: 'slides', help: 'Do the slides carry the story: for each beat, the knowledge, question, device, insight and link it names.' },
   audienceCheck: { label: 'Audience check', work: true, check: 'audience', help: 'Each audience persona the deck is for predicts how it takes each slide.' },
   presenterCheck: { label: 'Presenter check', work: true, check: 'presenter', help: 'The presenter persona: can they give each slide comfortably, and what must they learn first.' },
   review: { label: 'Review round', work: true, help: 'One round of the reviewer and the reviser (the review findings on the slides).' },
@@ -39,9 +47,16 @@ const TYPES = {
   done: { label: 'Done', help: 'The end: the AI reports to the person.' },
 };
 const TYPE_BY_LC = Object.fromEntries(Object.keys(TYPES).map((t) => [t.toLowerCase(), t]));
-// what a story / generate step reflects (`use`)
-const USE_KINDS = ['audienceCheck', 'presenterCheck', 'review', 'ask'];
-const DEFAULT_USE = ['audienceCheck', 'presenterCheck', 'ask'];
+// what a knowledge / story / generate step reflects (`use`), and what each reflects when it
+// does not say
+const USE_KINDS = ['knowledgeCheck', 'storyCheck', 'slideCheck', 'audienceCheck', 'presenterCheck', 'review', 'ask'];
+const DEFAULT_USES = {
+  knowledge: ['knowledgeCheck', 'ask'],
+  story: ['storyCheck', 'slideCheck', 'audienceCheck', 'presenterCheck', 'ask'],
+  generate: ['slideCheck', 'audienceCheck', 'presenterCheck', 'ask'],
+};
+const DEFAULT_USE = DEFAULT_USES.story;
+const USES_STEP = Object.keys(DEFAULT_USES);
 
 // The numbers a branch can test. share = 0–1 (a value written as 80 is read as 80 %).
 const METRICS = {
@@ -53,6 +68,15 @@ const METRICS = {
   'presenter.weightedMet': { label: 'Presenter: comfortable, weighted by the targets', unit: 'share', source: 'presenter', key: 'weightedMet' },
   'presenter.mastery': { label: 'Presenter: mean mastery', unit: 'points', source: 'presenter', key: 'mastery' },
   'presenter.lowMastery': { label: 'Presenter: slides below ready (mastery < 60)', unit: 'count', source: 'presenter', key: 'lowMastery' },
+  // the three checks of the author's flow: `check` is the kind of check run a metric reads
+  'knowledgeCheck.open': { label: 'Knowledge check: open findings', unit: 'count', source: 'knowledgeCheck', check: 'knowledge', key: 'open' },
+  'knowledgeCheck.major': { label: 'Knowledge check: open major findings', unit: 'count', source: 'knowledgeCheck', check: 'knowledge', key: 'major' },
+  'storyCheck.soundShare': { label: 'Story check: beats that hold', unit: 'share', source: 'storyCheck', check: 'story', key: 'soundShare' },
+  'storyCheck.short': { label: 'Story check: beats that are weak or broken', unit: 'count', source: 'storyCheck', check: 'story', key: 'short' },
+  'storyCheck.broken': { label: 'Story check: beats where the chain breaks', unit: 'count', source: 'storyCheck', check: 'story', key: 'broken' },
+  'slideCheck.metShare': { label: 'Slide check: beats whose slides carry them', unit: 'share', source: 'slideCheck', check: 'slides', key: 'metShare' },
+  'slideCheck.short': { label: 'Slide check: beats not fully carried (partly or unmet)', unit: 'count', source: 'slideCheck', check: 'slides', key: 'short' },
+  'slideCheck.unmet': { label: 'Slide check: beats not carried (no slides yet, or slides that do something else)', unit: 'count', source: 'slideCheck', check: 'slides', key: 'unmet' },
   'story.errors': { label: 'Story: errors in its analysis', unit: 'count', source: 'story', key: 'errors' },
   'story.warnings': { label: 'Story: warnings in its analysis', unit: 'count', source: 'story', key: 'warnings' },
   'review.open': { label: 'Review: open findings', unit: 'count', source: 'review', key: 'open' },
@@ -64,6 +88,8 @@ const METRICS = {
 const METRIC_ALIASES = {
   'audience.met': 'audience.metShare', 'audience.weighted': 'audience.weightedMet', 'audience.shortfall': 'audience.meanShortfall',
   'presenter.met': 'presenter.metShare', 'presenter.comfort': 'presenter.metShare', 'presenter.weighted': 'presenter.weightedMet',
+  'knowledgeCheck.findings': 'knowledgeCheck.open', 'storyCheck.sound': 'storyCheck.soundShare', 'storyCheck.holds': 'storyCheck.soundShare',
+  'slideCheck.met': 'slideCheck.metShare', 'story.carried': 'slideCheck.metShare', 'slides.carried': 'slideCheck.metShare',
 };
 const OPS = {
   '>=': (a, b) => a >= b - 1e-9,
@@ -89,6 +115,32 @@ const BUILTINS = {
       { id: 'pres', type: 'presenterCheck', next: 'pres?' },
       { id: 'pres?', type: 'branch', if: { metric: 'presenter.metShare', op: '>=', value: 0.8 }, then: 'done', else: 'story2' },
       { id: 'story2', type: 'story', use: ['presenterCheck', 'audienceCheck'], next: 'gen2' },
+      { id: 'gen2', type: 'generate', next: 'done' },
+      { id: 'done', type: 'done' },
+    ],
+  },
+  // 2026-12-20, the author: 知識グラフの作り込み → ストーリーの経路を引く → スライド作成
+  // （作られたスライドがストーリーを満たすか？をチェック）→ 試行錯誤（ペルソナ、ストラテジー）;
+  // then 「先に、知識グラフとストーリーのチェックを実装しよう」: each is made, then checked
+  知識グラフから: {
+    version: 1,
+    title: '知識グラフから',
+    description: '知識グラフ → そのチェック（大きな指摘がなくなるまで，2 回まで直す）→ 道筋（ストーリー）→ そのチェック（8 割の段が成り立つまで，2 回まで直す）→ スライド → スライドが道筋を満たすか（8 割に届くまで，2 回まで作り直す）→ 聴衆チェック（重み付きで 8 割に届くまで，3 回まで道筋に戻る）→ 発表者チェック（8 割に届かなければ，チェックを反映してもう一度直す）→ 完了',
+    steps: [
+      { id: 'kg', type: 'knowledge', next: 'kc' },
+      { id: 'kc', type: 'knowledgeCheck', next: 'kc?' },
+      { id: 'kc?', type: 'branch', if: { metric: 'knowledgeCheck.major', op: '<=', value: 0 }, then: 'story', else: 'kg', maxLoops: 2, onLimit: 'story' },
+      { id: 'story', type: 'story', next: 'stc' },
+      { id: 'stc', type: 'storyCheck', next: 'stc?' },
+      { id: 'stc?', type: 'branch', if: { metric: 'storyCheck.soundShare', op: '>=', value: 0.8 }, then: 'gen', else: 'story', maxLoops: 2, onLimit: 'gen' },
+      { id: 'gen', type: 'generate', next: 'slc' },
+      { id: 'slc', type: 'slideCheck', next: 'slc?' },
+      { id: 'slc?', type: 'branch', if: { metric: 'slideCheck.metShare', op: '>=', value: 0.8 }, then: 'aud', else: 'gen', maxLoops: 2, onLimit: 'aud' },
+      { id: 'aud', type: 'audienceCheck', next: 'aud?' },
+      { id: 'aud?', type: 'branch', if: { metric: 'audience.weightedMet', op: '>=', value: 0.8 }, then: 'pres', else: 'story', maxLoops: 3, onLimit: 'pres' },
+      { id: 'pres', type: 'presenterCheck', next: 'pres?' },
+      { id: 'pres?', type: 'branch', if: { metric: 'presenter.metShare', op: '>=', value: 0.8 }, then: 'done', else: 'story2' },
+      { id: 'story2', type: 'story', use: ['presenterCheck', 'audienceCheck', 'slideCheck'], next: 'gen2' },
       { id: 'gen2', type: 'generate', next: 'done' },
       { id: 'done', type: 'done' },
     ],
@@ -172,7 +224,7 @@ function normalizeDef(raw, name) {
       const known = list.map((u) => USE_KINDS.find((k) => lc(k) === lc(u)) || null);
       list.forEach((u, j) => { if (!known[j]) warn(`"use" names "${u}" — one of ${USE_KINDS.join(', ')}.`, step.id); });
       step.use = [...new Set(known.filter(Boolean))];
-      if (type && type !== 'story' && type !== 'generate') warn('"use" only matters on a story or a generate step.', step.id);
+      if (type && !USES_STEP.includes(type)) warn('"use" only matters on a knowledge, story or generate step.', step.id);
     }
     if (step.personas != null) {
       step.personas = (Array.isArray(step.personas) ? step.personas : String(step.personas).split(/[,、，]+/)).map(str).filter(Boolean);
@@ -292,10 +344,10 @@ function validate(def) {
     }
   }
   // a branch on a check's numbers needs that check before it
+  const CHECK_STEP = { audience: 'audienceCheck', presenter: 'presenterCheck', knowledgeCheck: 'knowledgeCheck', storyCheck: 'storyCheck', slideCheck: 'slideCheck' };
   for (const s of steps.filter((x) => x.type === 'branch' && METRICS[x.if && x.if.metric])) {
-    const src = METRICS[s.if.metric].source;
-    if (src !== 'audience' && src !== 'presenter') continue;
-    const want = src === 'audience' ? 'audienceCheck' : 'presenterCheck';
+    const want = CHECK_STEP[METRICS[s.if.metric].source];
+    if (!want) continue;
     const before = new Set();
     const q = [...(inn.get(s.id) || [])];
     while (q.length) { const id = q.shift(); if (before.has(id)) continue; before.add(id); q.push(...(inn.get(id) || [])); }
@@ -336,12 +388,13 @@ function serialize(def) {
 function metricValue(metric, run, live = {}) {
   const m = METRICS[metric];
   if (!m) return null;
-  if (m.source === 'audience' || m.source === 'presenter') {
-    const h = [...(run.history || [])].reverse().find((x) => x.kind === 'step' && x.check && x.check.kind === m.source);
+  const checkKind = m.check || (m.source === 'audience' || m.source === 'presenter' ? m.source : null);
+  if (checkKind) {
+    const h = [...(run.history || [])].reverse().find((x) => x.kind === 'step' && x.check && x.check.kind === checkKind);
     if (!h) return null;
     const raw = h.check.metrics ? h.check.metrics[m.key] : null;
     const value = Array.isArray(raw) ? raw.length : raw;
-    return Number.isFinite(value) ? { value, from: `${m.source} check ${h.check.id}` } : null;
+    return Number.isFinite(value) ? { value, from: `${checkKind} check ${h.check.id}` } : null;
   }
   const src = live[m.source];
   if (!src || !Number.isFinite(src[m.key])) return null;
@@ -427,7 +480,12 @@ function finish(run, input, live, now = new Date()) {
   const summary = str(input.summary);
   const t = TYPES[step.type];
   if (t.check) {
-    if (!input.check) throw new Error(`Step "${step.id}" is ${t.label.toLowerCase()}: run it first (start_persona_check kind "${t.check}", every persona recorded), then finish the step.`);
+    const how = {
+      knowledge: 'start_knowledge_check, each graph\'s findings recorded',
+      story: 'start_story_check, every beat recorded',
+      slides: 'start_slide_check, every beat recorded',
+    }[t.check] || `start_persona_check kind "${t.check}", every persona recorded`;
+    if (!input.check) throw new Error(`Step "${step.id}" is ${t.label.toLowerCase()}: run it first (${how}), then finish the step.`);
   } else if (step.type === 'ask') {
     if (!str(input.answer)) throw new Error(`Step "${step.id}" asks the person: "${step.question}" — give their \`answer\`.`);
   } else if (step.type !== 'done' && !summary) {
@@ -485,9 +543,14 @@ function runLines(run) {
       const t = TYPES[h.type] ? TYPES[h.type].label : h.type;
       if (h.check) {
         const m = h.check.metrics || {};
-        lines.push(h.check.kind === 'audience'
-          ? `round ${h.round} · ${t}: ${m.cells ? `${m.met} of ${m.cells} above target, weighted ${formatValue('audience.weightedMet', m.weightedMet)}` : 'nothing recorded'}`
-          : `round ${h.round} · ${t}: ${m.cells ? `comfortable ${m.met} of ${m.cells}` : 'nothing recorded'}${m.mastery != null ? `, mastery ${m.mastery}` : ''}`);
+        if (h.check.kind === 'knowledge') lines.push(`round ${h.round} · ${t}: ${m.graphs ? `${m.findings} finding${m.findings === 1 ? '' : 's'} in ${m.graphs} graph${m.graphs === 1 ? '' : 's'}, ${m.open} open (${m.major} major)` : 'no graph checked'}`);
+        else if (h.check.kind === 'story') lines.push(`round ${h.round} · ${t}: ${m.beats ? `${m.sound} of ${m.beats} beats hold (${formatValue('storyCheck.soundShare', m.soundShare)})${m.broken ? `, ${m.broken} broken` : ''}${m.sheet ? `; the sheet ${m.sheet}` : ''}` : 'nothing recorded'}`);
+        else if (h.check.kind === 'slides') lines.push(`round ${h.round} · ${t}: ${m.beats ? `${m.met} of ${m.beats} beats carried (${formatValue('slideCheck.metShare', m.metShare)})${m.unmet ? `, ${m.unmet} not` : ''}` : 'nothing recorded'}`);
+        else {
+          lines.push(h.check.kind === 'audience'
+            ? `round ${h.round} · ${t}: ${m.cells ? `${m.met} of ${m.cells} above target, weighted ${formatValue('audience.weightedMet', m.weightedMet)}` : 'nothing recorded'}`
+            : `round ${h.round} · ${t}: ${m.cells ? `comfortable ${m.met} of ${m.cells}` : 'nothing recorded'}${m.mastery != null ? `, mastery ${m.mastery}` : ''}`);
+        }
       } else lines.push(`round ${h.round} · ${t}${h.answer ? ` — answer: ${h.answer}` : h.summary ? ` — ${h.summary.split('\n')[0]}` : ''}`);
     } else if (h.kind === 'branch') {
       lines.push(`round ${h.round} · ${h.step}: ${h.metric} = ${formatValue(h.metric, h.value)} ${h.result == null ? '(no numbers)' : h.result ? `${h.op} ${formatValue(h.metric, h.target)}` : `not ${h.op} ${formatValue(h.metric, h.target)}`} → ${h.to}${h.back ? ` (back, ${h.loops}${h.maxLoops != null ? ` of ${h.maxLoops}` : ''})` : ''}${h.took === 'limit' ? ' (the loop limit)' : ''}`);
@@ -534,12 +597,64 @@ function findRun(ai, id) { return runsOf(ai).find((r) => r.id === id) || null; }
 
 const cut = (s, n) => { const t = str(s).replace(/\s+/g, ' '); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
-/** The results a story / generate step reflects, as Markdown. `audience` / `presenter` =
- *  check views (personaChecks.view — slide numbers placed in the deck as it is now);
- *  `review` = open findings [{slide, severity, aspect, text}]; `answers` = [{question,
- *  answer}]. */
-function feedbackOf({ audience, presenter, review, answers } = {}) {
+/** The results a knowledge / story / generate step reflects, as Markdown. `knowledgeCheck` =
+ *  [{path, view}] (knowledgeChecks.view of each graph's newest check); `storyCheck` /
+ *  `slideCheck` = their views (beats placed in the deck as it is now); `audience` /
+ *  `presenter` = persona check views (slide numbers as the deck is now); `review` = open
+ *  findings [{slide, severity, aspect, text}]; `answers` = [{question, answer}]. */
+function feedbackOf({ knowledgeCheck, storyCheck, slideCheck, audience, presenter, review, answers } = {}) {
   const parts = [];
+  for (const g of knowledgeCheck || []) {
+    const v = g.view;
+    if (!v || !v.metrics) continue;
+    const m = v.metrics;
+    const lines = [`### Knowledge check ${v.id} of ${g.path}: ${m.findings} finding${m.findings === 1 ? '' : 's'}, ${m.open} open (${m.major} major)${v.status !== 'done' ? ' — not finished' : ''}${v.stale ? ' — the graph changed since' : ''}`];
+    const sev = { major: 0, minor: 1, nit: 2 };
+    const open = (v.findings || []).filter((x) => x.status === 'open').sort((a, b) => (sev[a.severity] ?? 3) - (sev[b.severity] ?? 3));
+    for (const x of open.slice(0, 16)) {
+      const about = [...(x.nodes || []).map((id) => `#${id}`), ...(x.edge ? [`${x.edge.source} → ${x.edge.target}`] : [])].join(', ');
+      lines.push(`- finding ${x.i} [${x.severity}, ${x.kind}]${about ? ` ${about}` : ''}: ${cut(x.line, 100)}${x.suggestion ? ` — suggestion: ${cut(x.suggestion, 200)}` : ''}${x.ops && x.ops.length ? ` (its operations apply with record_knowledge_check {path: "${g.path}", run: "${v.id}", apply: [${x.i}]})` : ''}${x.changed ? ' (its nodes changed since)' : ''}`);
+    }
+    if (open.length > 16) lines.push(`- … ${open.length - 16} more (get_knowledge_checks {path: "${g.path}", run: "${v.id}"})`);
+    parts.push(lines.join('\n'));
+  }
+  if (storyCheck && storyCheck.metrics) {
+    const m = storyCheck.metrics;
+    const lines = [`### Story check ${storyCheck.id}: ${m.recorded ? `${m.sound} of ${m.beats} beats hold (${formatValue('storyCheck.soundShare', m.soundShare)}), ${m.weak} weak, ${m.broken} broken` : 'nothing recorded'}${storyCheck.stale ? ' — the story changed since; beats are named as they are NOW' : ''}`];
+    if (storyCheck.sheet && storyCheck.sheet.verdict !== 'sound') {
+      const sh = storyCheck.sheet;
+      lines.push(`- the sheet: ${sh.verdict} — ${cut(sh.line, 100)}${sh.issues && sh.issues.length ? `; issues: ${sh.issues.map((x) => cut(x, 80)).join('; ')}` : ''}${sh.suggestion ? `; suggestion: ${cut(sh.suggestion, 200)}` : ''}`);
+    }
+    const loc = new Map((storyCheck.located || []).map((l) => [l.id, l]));
+    const short = (storyCheck.beats || []).filter((b) => { const r = (storyCheck.records || {})[b.id]; return r && r.verdict !== 'sound'; });
+    if (short.length) lines.push('Beats that do not hold:');
+    for (const b of short.slice(0, 16)) {
+      const r = storyCheck.records[b.id];
+      const l = loc.get(b.id);
+      const where = l && l.now ? `beat ${l.n} "${l.now}"` : `beat "${b.id}" (gone now)`;
+      const bits = [r.issues && r.issues.length ? `issues: ${r.issues.map((x) => cut(x, 80)).join('; ')}` : '', r.suggestion ? `suggestion: ${cut(r.suggestion, 200)}` : ''].filter(Boolean);
+      lines.push(`- ${where}${b.title ? ` 「${cut(b.title, 40)}」` : ''}: ${r.verdict} — ${cut(r.line, 80)}${bits.length ? `; ${bits.join('; ')}` : ''}`);
+    }
+    if (short.length > 16) lines.push(`- … ${short.length - 16} more (get_story_checks {path, run: "${storyCheck.id}"})`);
+    if (storyCheck.overall && storyCheck.overall.retelling) lines.push(`As the audience would retell it: ${cut(storyCheck.overall.retelling, 400)}`);
+    parts.push(lines.join('\n'));
+  }
+  if (slideCheck && slideCheck.metrics) {
+    const m = slideCheck.metrics;
+    const lines = [`### Slide check ${slideCheck.id}: ${m.recorded ? `${m.met} of ${m.beats} beats carried by their slides (${formatValue('slideCheck.metShare', m.metShare)})` : 'nothing recorded'}${slideCheck.stale ? ' — the deck changed since; beats are named as they are NOW' : ''}`];
+    const loc = new Map((slideCheck.located || []).map((l) => [l.id, l]));
+    const short = (slideCheck.beats || []).filter((b) => { const r = (slideCheck.records || {})[b.id]; return r && r.verdict !== 'met'; });
+    if (short.length) lines.push('Beats whose slides do not carry them:');
+    for (const b of short.slice(0, 16)) {
+      const r = slideCheck.records[b.id];
+      const l = loc.get(b.id);
+      const where = l && l.now ? `beat ${l.n} "${l.now}" (slides ${l.from}${l.to !== l.from ? `–${l.to}` : ''})` : `beat "${b.id}" (gone now)`;
+      const bits = [r.missing && r.missing.length ? `missing: ${r.missing.map((x) => cut(x, 80)).join('; ')}` : '', r.drift && r.drift.length ? `drift: ${r.drift.map((x) => cut(x, 80)).join('; ')}` : '', r.suggestion ? `suggestion: ${cut(r.suggestion, 200)}` : ''].filter(Boolean);
+      lines.push(`- ${where}${b.title ? ` 「${cut(b.title, 40)}」` : ''}: ${r.verdict} — ${cut(r.line, 80)}${bits.length ? `; ${bits.join('; ')}` : ''}`);
+    }
+    if (short.length > 16) lines.push(`- … ${short.length - 16} more (get_slide_checks {path, run: "${slideCheck.id}"})`);
+    parts.push(lines.join('\n'));
+  }
   const nowOf = (v, n) => { const l = (v.located || []).find((x) => x.slide === n); return l ? l.now : n; };
   const headOf = (v, n) => { const t = (v.targets || []).find((x) => x.slide === n); return t && t.heading ? ` 「${cut(t.heading, 40)}」` : ''; };
   const rec = (v, name, n) => { const p = v.personas && v.personas[name]; return p ? (p.slides || []).find((s) => s.slide === n) : null; };
@@ -605,11 +720,44 @@ function stepInstructions(run, step, ctx = {}) {
   const fb = ctx.feedback ? `Reflect these results (the person's strategy asks this step to use them):\n\n${ctx.feedback}` : '';
   let body;
   switch (step.type) {
+    case 'knowledge':
+      body = [
+        `1. get_story {path: "${deck}"} — the knowledge graphs the deck names (@knowledge on its meta page) and its beats; get_knowledge {path: "${deck}"} — every node of those graphs (kind, summary, content, sources) and their links.`,
+        `2. ${BEFORE}`,
+        `3. ${ctx.feedback ? 'Change the graphs so that they answer the results below: apply the findings whose operations fit (record_knowledge_check {path: <the graph>, run, apply: [n]} applies them and marks them applied), make the other changes with patch_knowledge and mark them applied (record_knowledge_check {decisions: [{finding: n, status: "applied"}]}); dismiss a finding you judge wrong, with the reason as its note (status "dismissed").' : 'Build up the graphs for what this deck needs: the nodes — each with its kind, a one-line summary, its content (Markdown; formulas in TeX) and its sources — and the links between them, with a prerequisite link (a relation beginning with 前提 / prerequisite) where one must be understood before the other. Reuse a node that is there (by its id) instead of adding a twin; a graph is shared by the decks of its subject. No graph yet: create one (patch_knowledge {path: "<folder>/<subject>.kg.json", create: true, ops}; where to keep it: the folder\'s paradigms may say, else beside the decks of that subject) and attach it to the deck (patch_story setKnowledgeFiles).'}`,
+        '4. Do not write slides or beats in this step.',
+        `5. ${fin(', summary: "the graph(s), nodes and links added or changed, 1–4 lines"')}.`,
+      ];
+      break;
+    case 'knowledgeCheck': {
+      const args = [`path: "${deck}"`, ...(ctx.job ? [`job: "${ctx.job}"`] : [])].join(', ');
+      body = [
+        `1. start_knowledge_check {${args}} — one run per graph the deck names — and follow what it returns for each: read the graph whole, record the findings with record_knowledge_check {path: <the graph>, run, findings}, end each run with overall and done: true. Do not change the graphs in this step.`,
+        `2. ${fin(', check: "<the run ids, comma-separated>"')} — MDP reads the numbers from the checks and decides the next step.`,
+      ];
+      break;
+    }
+    case 'storyCheck': {
+      const args = [`path: "${deck}"`, ...(ctx.job ? [`job: "${ctx.job}"`] : []), ...(step.onlyChanged ? ['onlyChanged: true'] : [])].join(', ');
+      body = [
+        `1. start_story_check {${args}} and follow what it returns: walk the story as its audience, beat by beat, without the slides; record with record_story_check (the sheet too), and end with overall and done: true. Do not change the deck in this step.`,
+        `2. ${fin(', check: "<the story check\'s run id>"')} — MDP reads the numbers from the check and decides the next step.`,
+      ];
+      break;
+    }
+    case 'slideCheck': {
+      const args = [`path: "${deck}"`, ...(ctx.job ? [`job: "${ctx.job}"`] : []), ...(step.onlyChanged ? ['onlyChanged: true'] : [])].join(', ');
+      body = [
+        `1. start_slide_check {${args}} and follow what it returns: read each beat\'s slides against what the beat says, record with record_slide_check, and end with done: true. Do not change the deck in this step.`,
+        `2. ${fin(', check: "<the slide check\'s run id>"')} — MDP reads the numbers from the check and decides the next step.`,
+      ];
+      break;
+    }
     case 'story':
       body = [
         `1. get_story {path: "${deck}"} — the story as it is and its notation (none yet → you write it first; read_deck shows the slides there are; get_knowledge the graphs it routes through).`,
         `2. ${BEFORE}`,
-        `3. ${ctx.feedback ? 'Change the STORY so that it answers the results below: what each persona lacked where it fell short (a question before an abstraction, an example, a reminder at the point of use, a split, an order that builds up), and what the presenter cannot yet give. The slides change in the next step — here the story.' : 'Build or improve the story: the knowledge it needs (in the graphs — patch_knowledge), the goals and what is assumed known (the sheet), a beat per stretch of slides with the knowledge it visits, the audience\'s question, what lands and the link; side paths and branches where they help.'}`,
+        `3. ${ctx.feedback ? 'Change the STORY so that it answers the results below: the beats the story check found weak or broken (their issues), what each persona lacked where it fell short (a question before an abstraction, an example, a reminder at the point of use, a split, an order that builds up), and what the presenter cannot yet give. The slides change in the next step — here the story.' : 'Build or improve the story: the knowledge it needs (in the graphs — patch_knowledge), the goals and what is assumed known (the sheet), a beat per stretch of slides with the knowledge it visits, the audience\'s question, what lands and the link; side paths and branches where they help.'}`,
         '4. Write it with patch_story (keep the author\'s wording of the sheet and the beats); analyze_story and fix its errors.',
         `5. ${fin(', summary: "what you changed in the story, 1–4 lines"')}.`,
       ];
@@ -619,7 +767,7 @@ function stepInstructions(run, step, ctx = {}) {
         `1. snapshot_deck {path: "${deck}"} first — the person compares with it (Review → Changes).`,
         `2. get_story {path: "${deck}"}: follow its route — each beat's slides, the knowledge it visits (get_knowledge for its content); a beat whose slides are still empty needs them.`,
         `3. ${BEFORE}`,
-        `4. Make or revise the slides (write_deck for a new deck; replace_slide / patch_deck / edit_slides / append_slide for an existing one): every content slide inside a beat (patch_story addBeat / setBeatSlide when slides are added or moved); keep the plan's directives (@audience, @presenter-persona, @paradigm); write the scripts when the deck has scripts.${ctx.feedback ? ' Where a result below names a slide, change THAT slide for the persona it names.' : ''}`,
+        `4. Make or revise the slides beat by beat (patch_story setBeatSlides writes a beat's slides anew — its mark stays on its first slide; replace_slide / patch_deck / edit_slides for smaller changes; write_deck only for a deck that does not exist yet): every content slide inside a beat (patch_story addBeat / setBeatSlide when slides are added or moved); keep the plan's directives (@audience, @presenter-persona, @paradigm); write the scripts when the deck has scripts.${ctx.feedback ? ' Where a result below names a slide or a beat, change THAT one.' : ''}`,
         '5. check_deck and fix its errors; save_deck.',
         `6. ${fin(', summary: "what you made or changed, 1–4 lines"')}.`,
       ];
@@ -665,10 +813,11 @@ function stepInstructions(run, step, ctx = {}) {
   return [head, brief, note, body.join('\n'), fb].filter(Boolean).join('\n\n');
 }
 
-/** Which results a story / generate step reflects: its `use`, else the default. */
+/** Which results a knowledge / story / generate step reflects: its `use`, else its type's
+ *  default (a check step reflects nothing). */
 function usesOf(step) {
-  if (step.type !== 'story' && step.type !== 'generate') return [];
-  return Array.isArray(step.use) && step.use.length ? step.use : DEFAULT_USE;
+  if (!DEFAULT_USES[step.type]) return [];
+  return Array.isArray(step.use) && step.use.length ? step.use : DEFAULT_USES[step.type];
 }
 /** The newest check of `kind` this run made (its history entry), or null. */
 function lastCheckOf(run, kind) {
@@ -676,7 +825,7 @@ function lastCheckOf(run, kind) {
 }
 
 module.exports = {
-  STRATEGY_DIR, NAME_RE, ID_RE, KEEP_RUNS, MAX_STEPS, MAX_LOOPS, TYPES, USE_KINDS, DEFAULT_USE, METRICS, METRIC_ALIASES, OPS, BUILTINS,
+  STRATEGY_DIR, NAME_RE, ID_RE, KEEP_RUNS, MAX_STEPS, MAX_LOOPS, TYPES, USE_KINDS, DEFAULT_USE, DEFAULT_USES, METRICS, METRIC_ALIASES, OPS, BUILTINS,
   checkName, metricOf, formatValue, condText, normalizeDef, validate, errorsOf, nextOf, edgesOf, stepById, builtins, serialize,
   metricValue, newRun, start, finish, stop, enter, trendOf, runLines, runView, runSummary, runsOf, putRun, findRun,
   feedbackOf, stepInstructions, usesOf, lastCheckOf,

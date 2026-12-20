@@ -390,6 +390,12 @@ function analyzeStory(model, kgs, facts) {
   const beats = model.beats;
 
   for (const k of kgs || []) if (k && !k.ok) add('error', 'kg-unreadable', { path: k.written || k.path, error: k.error || 'cannot be read' }, `The knowledge graph ${k.written || k.path} cannot be read: ${k.error || 'cannot be read'}`);
+  // each graph's own findings (knowledge.cjs analyzeKnowledge: a dangling edge, a prerequisite
+  // loop, an isolated node …) — the graph is ① of the author's flow; counted apart below
+  for (const k of kgs || []) {
+    if (!k || !k.ok || !k.model) continue;
+    for (const g of kgLib.analyzeKnowledge(k.model)) add(g.level, g.code, { ...g.params, graph: k.written || k.path }, `${k.written || k.path}: ${g.text}`, { nodes: (g.nodes || []).map((id) => `#${id}`) });
+  }
   for (const m of model.misplaced) add('warn', 'misplaced', { directive: m.directive, slide: m.slide }, m.slide === 0 ? `@${m.directive} belongs on a slide, not on the meta page — ignored` : `@${m.directive} belongs on the meta page (it is on slide ${m.slide}) — ignored`, { slides: m.slide ? [m.slide] : [] });
 
   // ids
@@ -504,7 +510,10 @@ function analyzeStory(model, kgs, facts) {
 
   const rank = { error: 0, warn: 1, info: 2 };
   findings.sort((a, b) => rank[a.level] - rank[b.level]);
-  const count = (lv) => findings.filter((f) => f.level === lv).length;
+  // the story's own counts; the graphs' findings (kg-*, but not kg-unreadable — the deck's reference) apart
+  const ofGraph = (f) => f.code.startsWith('kg-') && f.code !== 'kg-unreadable';
+  const count = (lv) => findings.filter((f) => f.level === lv && !ofGraph(f)).length;
+  const countKg = (lv) => findings.filter((f) => f.level === lv && ofGraph(f)).length;
   const refsVisited = new Set(beats.flatMap((b) => b.knowledge.filter((e) => e.ref).map((e) => e.ref)));
   return {
     summary: {
@@ -521,6 +530,7 @@ function analyzeStory(model, kgs, facts) {
       goals: goals.length,
       goalsReached: reached,
       errors: count('error'), warnings: count('warn'), notes: count('info'),
+      kgErrors: countKg('error'), kgWarnings: countKg('warn'), kgNotes: countKg('info'),
     },
     findings,
   };
@@ -813,12 +823,14 @@ function rewriteEntries(text, match) {
  *  - {op:'promote', name, to}                    the deck's word `name` → #to everywhere
  *  - {op:'importFlow', flowText, replace?}       a retired flow file moved into the deck
  *  - {op:'clearStory'}                           every @story / @beat / @branch removed
- * Returns { text, created: [ids], report? }; throws an Error naming the op that cannot apply.
+ * Returns { text, created: [ids], report? (importFlow), written? (setBeatSlides: per op, the beat and
+ * its slides now) }; throws an Error naming the op that cannot apply.
  */
 function applyStoryOps(text0, ops) {
   let text = normalize(text0);
   const created = [];
   let report = null;
+  const written = [];
   const list = Array.isArray(ops) ? ops : [ops];
   list.forEach((op, k) => {
     const where = `op ${k + 1} (${op && op.op})`;
@@ -946,6 +958,35 @@ function applyStoryOps(text0, ops) {
         const m2 = parseDeckStory(without);
         const onIt = [...m2.beats, ...m2.branches].filter((x) => x.slide === s).sort((a, c) => a.end - c.end);
         text = putInBlock(without, m2.blocks[s], comment, onIt.length ? onIt[onIt.length - 1].end : null);
+        break;
+      }
+      case 'setBeatSlides': {
+        // The slides of a beat written anew (the third step of the author's flow: the
+        // route first, then the slides beat by beat): its slides replaced by `slides`
+        // (one Markdown text each), the beat's own mark kept at the top of the first.
+        const b = beat(op.beat != null ? op.beat : op.id);
+        const given = Array.isArray(op.slides) ? op.slides : op.slides != null ? [op.slides] : [];
+        const slides = given.map((s) => String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/^\s+|\s+$/g, ''));
+        if (!slides.length || slides.some((s) => !s)) throw new Error(`${where}: give "slides" — one Markdown text per slide, in order (an empty slide is not one)`);
+        slides.forEach((s, i) => {
+          if (blockRanges(s).length > 1) throw new Error(`${where}: slide ${i + 1} of "slides" holds a "---" line — give each slide as its own item`);
+          DIR_RE.lastIndex = 0;
+          if (DIR_RE.test(maskFences(s))) throw new Error(`${where}: slide ${i + 1} of "slides" holds a story mark (@beat / @branch / @story / @knowledge) — write the slides without them: the beat's mark stays on its first slide`);
+        });
+        const shared = [...model.beats, ...model.branches].filter((x) => x !== b && x.slide === b.slide);
+        if (shared.length) throw new Error(`${where}: slide ${b.slide} also starts ${shared.map((x) => `"${x.title || x.id}"`).join(', ')} — give that one its own slide first (setBeatSlide)`);
+        const first = b.slide;
+        const last = b.slides[b.slides.length - 1] || b.slide;
+        const comment = text.slice(b.start, b.end);
+        const blocks = model.blocks.map((x) => ({ text: x.text, sep: x.sep }));
+        const endsNl = text.endsWith('\n');
+        const made = slides.map((s, i) => ({ text: i === 0 ? `\n${comment}\n\n${s}\n` : `\n${s}\n`, sep: '---' }));
+        blocks.splice(first, last - first + 1, ...made);
+        for (let i = 0; i < blocks.length - 1; i++) if (!blocks[i].sep) blocks[i].sep = '---';
+        blocks[blocks.length - 1].sep = null;
+        text = joinBlocks(blocks);
+        if (endsNl && !text.endsWith('\n')) text += '\n';
+        written.push({ beat: b.id, slides: { from: first, to: first + slides.length - 1 }, replaced: { from: first, to: last } });
         break;
       }
       case 'moveBeat': {
@@ -1077,10 +1118,24 @@ function applyStoryOps(text0, ops) {
         break;
       }
       default:
-        throw new Error(`${where}: unknown op — setSheet, setSheetField, setKnowledgeFiles, addBeat, setBeat, removeBeat, moveBeat, setBeatSlide, visit, unvisit, addSidePath, removeSidePath, addBranch, setBranch, removeBranch, renameRef, promote, importFlow, clearStory`);
+        throw new Error(`${where}: unknown op — setSheet, setSheetField, setKnowledgeFiles, addBeat, setBeat, removeBeat, moveBeat, setBeatSlide, setBeatSlides, visit, unvisit, addSidePath, removeSidePath, addBranch, setBranch, removeBranch, renameRef, promote, importFlow, clearStory`);
     }
   });
-  return { text, created, ...(report ? { report } : {}) };
+  return { text, created, ...(report ? { report } : {}), ...(written.length ? { written } : {}) };
+}
+
+/**
+ * A deck's text without its story marks (@knowledge, @story, @beat, @branch) — for a
+ * reader who must not see the design behind the slides yet (a reviewer reading as the
+ * audience, before the story). Every slide stays (a slide of nothing but a beat stays as an
+ * empty slide: the numbering never moves).
+ */
+function withoutStory(text0) {
+  let text = normalize(text0);
+  const model = parseDeckStory(text);
+  const all = [...(model.knowledge ? [model.knowledge] : []), ...(model.sheet ? [model.sheet] : []), ...model.beats, ...model.branches].sort((a, b) => b.start - a.start);
+  for (const x of all) text = cut(text, x);
+  return text;
 }
 
 /** Every @story / @beat / @branch taken out; a slide left with nothing goes too. */
@@ -1300,5 +1355,5 @@ function diffEdit(a, b) {
 module.exports = {
   LABELS, ROLE_RE, roleOf, normalize, blockRanges, parseDeckStory, parseEntry, parseEntries, entryKey, parseBranch,
   analyzeStory, storyView, presenterBeats, applyStoryOps, clearStory, importFlow, renderFlow, diffEdit,
-  resolveKgPath, relativeKgPath, kgIndex, isSkeleton, escC, unescC,
+  resolveKgPath, relativeKgPath, kgIndex, isSkeleton, escC, unescC, withoutStory,
 };

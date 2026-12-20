@@ -121,10 +121,15 @@ function newKnowledge({ label = '', description = '', lang = 'ja' } = {}) {
 }
 
 /** The file's text (JGF v2): every node an object of its own, every edge on one line —
- *  a change shows as that node or that line in a diff. */
+ *  a change shows as that node or that line in a diff. The knowledge checks kept in the
+ *  graph (app/knowledgeChecks.cjs, `metadata.checks`) come last in its metadata, one run
+ *  per line, so they neither push the nodes down nor spread over the diff. */
 function serializeKnowledge(model) {
   const g = model.graph || emptyGraph();
-  const meta = { version: 1, ...(g.lang ? { lang: g.lang } : {}), ...(g.description ? { description: g.description } : {}), ...(g.metaExtra || {}) };
+  const extra = { ...(g.metaExtra || {}) };
+  const checks = Array.isArray(extra.checks) ? extra.checks : null;
+  delete extra.checks;
+  const meta = { version: 1, ...(g.lang ? { lang: g.lang } : {}), ...(g.description ? { description: g.description } : {}), ...extra };
   const nodeObj = (n) => {
     const m = {
       ...(n.kind ? { kind: n.kind } : {}),
@@ -145,7 +150,13 @@ function serializeKnowledge(model) {
     ...(g.extra || {}),
     metadata: meta,
   };
-  const headLines = Object.entries(head).map(([k, v]) => `    ${JSON.stringify(k)}: ${ind(JSON.stringify(v, null, 2), 4)}`);
+  const metaText = (v) => {
+    const s = JSON.stringify(v, null, 2);
+    if (!checks) return s;
+    const runs = checks.length ? `[\n${checks.map((r) => `    ${JSON.stringify(r)}`).join(',\n')}\n  ]` : '[]';
+    return s.replace(/\n}$/, `,\n  "checks": ${runs}\n}`);
+  };
+  const headLines = Object.entries(head).map(([k, v]) => `    ${JSON.stringify(k)}: ${ind(k === 'metadata' ? metaText(v) : JSON.stringify(v, null, 2), 4)}`);
   const nodeLines = model.nodes.map((n) => `      ${JSON.stringify(n.id)}: ${ind(JSON.stringify(nodeObj(n), null, 2), 6)}`);
   const oneLine = (o) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(', ')}}`;
   const edgeLines = model.edges.map((e) => `      ${oneLine(edgeObj(e))}`);

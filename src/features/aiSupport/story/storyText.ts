@@ -5,12 +5,20 @@ import { t, N_ } from '../../../i18n';
 import type { StoryFinding, StorySlide, StoryView } from './storyTypes';
 
 const P = (f: StoryFinding, k: string) => String(f.params?.[k] ?? '');
+/** The graph a finding of a graph's own analysis is about, by its file name. */
+const G = (f: StoryFinding) => { const g = P(f, 'graph'); return g.split('/').pop() || g; };
 
 /** A finding as the person reads it — its params in the UI's sentence (the AI gets
  *  `text`, English). An unknown code keeps its English text. */
 export function findingText(f: StoryFinding): string {
   switch (f.code) {
     case 'kg-unreadable': return t('The knowledge graph {path} cannot be read: {error}', { path: P(f, 'path'), error: P(f, 'error') });
+    // the graphs' own analysis (app/knowledge.cjs analyzeKnowledge)
+    case 'kg-edge-dangling': return t('{graph}: the link {source} → {target} names no node "{missing}"', { graph: G(f), source: P(f, 'source'), target: P(f, 'target'), missing: P(f, 'missing') });
+    case 'kg-prereq-cycle': return t('{graph}: the prerequisites go round — {nodes}; something must come first', { graph: G(f), nodes: P(f, 'nodes') });
+    case 'kg-isolated': return t('{graph}: linked to nothing — {nodes}', { graph: G(f), nodes: P(f, 'nodes') });
+    case 'kg-no-material': return t('{graph}: no summary or content yet — {nodes}', { graph: G(f), nodes: P(f, 'nodes') });
+    case 'kg-same-label': return t('{graph}: two nodes are called "{label}" ({ids})', { graph: G(f), label: P(f, 'label'), ids: P(f, 'ids') });
     case 'misplaced': return Number(f.params?.slide) === 0
       ? t('@{directive} belongs on a slide, not on the meta page — ignored', { directive: P(f, 'directive') })
       : t('@{directive} belongs on the meta page (it is on slide {slide}) — ignored', { directive: P(f, 'directive'), slide: P(f, 'slide') });
@@ -89,3 +97,46 @@ export function parseSidePath(s: string): { path: string[]; label: string } | nu
   const path = v.split(/\s*(?:→|->|⇒|=>)\s*/).map((x) => x.trim()).filter(Boolean);
   return path.length ? { path, label } : null;
 }
+
+/** ① A knowledge check's finding: its kind and weight in the UI's words. */
+export const KG_KIND_NAMES: Record<string, string> = {
+  content: N_('content'),
+  missing: N_('missing knowledge'),
+  relation: N_('a link'),
+  granularity: N_('granularity'),
+  duplicate: N_('a twin'),
+  source: N_('sources'),
+  notation: N_('notation'),
+  other: N_('other'),
+};
+export const SEVERITY_NAMES: Record<string, string> = { major: N_('major'), minor: N_('minor'), nit: N_('nit') };
+
+/** What an issue (② the story check) or a missing part (③ the slide check) is about —
+ *  written "aspect: words" — in the UI's words. */
+const ASPECT_NAMES: Record<string, string> = {
+  chain: N_('chain'),
+  question: FIELD_NAMES.question,
+  knowledge: N_('knowledge'),
+  device: FIELD_NAMES.device,
+  insight: FIELD_NAMES.insight,
+  link: FIELD_NAMES.link,
+  order: N_('order'),
+  time: FIELD_NAMES.time,
+  slides: N_('Slides'),
+  goal: N_('goal'),
+  assumed: N_('assumed known'),
+  conclusion: N_('the conclusion said first'),
+  punchline: N_('the deeper point'),
+  scene: N_('the opening scene'),
+};
+export function aspectText(s: string): string {
+  const i = s.indexOf(':');
+  const key = (i > 0 ? s.slice(0, i) : s).trim();
+  const rest = i > 0 ? s.slice(i + 1).trim() : '';
+  const word = ASPECT_NAMES[key.toLowerCase()] ? t(ASPECT_NAMES[key.toLowerCase()]) : key;
+  const name = word.charAt(0).toUpperCase() + word.slice(1);
+  return rest ? `${name}: ${rest}` : name;
+}
+
+/** "12/20 14:05" for a check's time. */
+export const whenText = (iso: string | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
