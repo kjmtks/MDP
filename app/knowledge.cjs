@@ -33,6 +33,34 @@ const isPrereq = (relation) => PREREQ_RE.test(String(relation || '').normalize('
 
 const str = (v) => (v == null ? '' : String(v));
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// An operation's value that is written as TEXT. Operations come as JSON — from an AI through
+// MCP above all — and an object may arrive where text is meant: String() of it wrote
+// "[object Object]" into a file (2026-12-22, the author: a story's side path given as an
+// object, the very form patch_story's description showed). Text is a string or a number;
+// anything else is refused, saying what was got (story.cjs takes its ops' text through this too).
+const shownArg = (v) => {
+  let s;
+  try { s = JSON.stringify(v); } catch { s = String(v); }
+  const what = Array.isArray(v) ? 'a list' : v && typeof v === 'object' ? 'an object' : typeof v;
+  return s ? `${what} ${s.length > 80 ? `${s.slice(0, 77)}…` : s}` : what;
+};
+function textArg(v, where, what) {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  throw new Error(`${where}: ${what} is text — got ${shownArg(v)}`);
+}
+/** A node's sources from an operation: text (one source per line) or a list of texts. */
+function sourcesArg(v, where) {
+  if (Array.isArray(v)) return v.map((s, i) => oneLine(textArg(s, where, `sources[${i}] (one source as text)`))).filter(Boolean).join('\n');
+  if (v != null && typeof v === 'object') throw new Error(`${where}: sources is text (one source per line) or a list of texts — got ${shownArg(v)}`);
+  return textArg(v, where, 'sources');
+}
+/** A source as a graph file holds it: a text, or something another tool wrote (an object
+ *  with a title and a URL…) kept as its JSON — String() would make it "[object Object]",
+ *  and the next edit would write that back over it. */
+const sourceText = (s) => (s != null && typeof s === 'object' ? JSON.stringify(s) : str(s));
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null));
 const omit = (o, keys) => Object.fromEntries(Object.entries(isObj(o) ? o : {}).filter(([k]) => !keys.includes(k)));
 
@@ -83,7 +111,7 @@ function parseKnowledge(text) {
       kind: str(m.kind || m.type || (n && n.type) || ''),
       summary: str(m.summary),
       content: str(m.content != null ? m.content : m.description),
-      sources: Array.isArray(src) ? src.map(str).join('\n') : str(src),
+      sources: Array.isArray(src) ? src.map(sourceText).join('\n') : sourceText(src),
       x: num(m.x != null ? m.x : pos.x),
       y: num(m.y != null ? m.y : pos.y),
       extra: omit(n, ['id', 'label', 'metadata', 'type']),
@@ -193,7 +221,8 @@ function freshId(model, want, label) {
 }
 
 /** Apply edit operations (the Story panel's map, MCP patch_knowledge). Ops:
- *  - {op:'addNode', id?, label, kind?, summary?, content?, sources?, x?, y?}
+ *  - {op:'addNode', id?, label, kind?, summary?, content?, sources?, x?, y?}  (sources: text,
+ *      one source per line, or a list of texts; every other value is text — an object is refused)
  *  - {op:'setNode', id, label?, kind?, summary?, content?, sources?, newId?}  ('' clears a field;
  *      newId renames it and its edges — decks that name the old id must follow: story op renameRef)
  *  - {op:'removeNode', id}  (its edges go with it)
@@ -214,11 +243,12 @@ function applyKnowledgeOps(model0, ops) {
     const node = (id) => { const n = model.nodes.find((x) => x.id === String(id)); if (!n) throw new Error(`${where}: no node "${id}"`); return n; };
     switch (op.op) {
       case 'addNode': {
-        const label = oneLine(op.label);
+        const label = oneLine(textArg(op.label, where, 'label'));
         if (!label) throw new Error(`${where}: a node needs a label`);
-        const id = freshId(model, op.id ? String(op.id) : '', label);
+        const id = freshId(model, op.id ? textArg(op.id, where, 'id') : '', label);
         model.nodes.push({
-          id, label, kind: oneLine(op.kind), summary: oneLine(op.summary), content: str(op.content).trim(), sources: str(op.sources).trim(),
+          id, label, kind: oneLine(textArg(op.kind, where, 'kind')), summary: oneLine(textArg(op.summary, where, 'summary')),
+          content: textArg(op.content, where, 'content').trim(), sources: sourcesArg(op.sources, where).trim(),
           x: num(op.x), y: num(op.y), extra: {}, metaExtra: {},
         });
         created.push(id);
@@ -226,11 +256,11 @@ function applyKnowledgeOps(model0, ops) {
       }
       case 'setNode': {
         const n = node(op.id);
-        if (op.label !== undefined) { const v = oneLine(op.label); if (!v) throw new Error(`${where}: a node needs a label`); n.label = v; }
-        if (op.kind !== undefined) n.kind = oneLine(op.kind);
-        if (op.summary !== undefined) n.summary = oneLine(op.summary);
-        if (op.content !== undefined) n.content = str(op.content).trim();
-        if (op.sources !== undefined) n.sources = str(op.sources).trim();
+        if (op.label !== undefined) { const v = oneLine(textArg(op.label, where, 'label')); if (!v) throw new Error(`${where}: a node needs a label`); n.label = v; }
+        if (op.kind !== undefined) n.kind = oneLine(textArg(op.kind, where, 'kind'));
+        if (op.summary !== undefined) n.summary = oneLine(textArg(op.summary, where, 'summary'));
+        if (op.content !== undefined) n.content = textArg(op.content, where, 'content').trim();
+        if (op.sources !== undefined) n.sources = sourcesArg(op.sources, where).trim();
         if (op.newId !== undefined && String(op.newId) !== n.id) {
           const to = String(op.newId);
           if (!ID_OK.test(to)) throw new Error(`${where}: id "${to}" is not a name (letters, digits, _ . - only)`);
@@ -250,24 +280,24 @@ function applyKnowledgeOps(model0, ops) {
       case 'addEdge': {
         node(op.source); node(op.target);
         if (String(op.source) === String(op.target)) throw new Error(`${where}: an edge needs two different nodes`);
-        const relation = oneLine(op.relation);
+        const relation = oneLine(textArg(op.relation, where, 'relation'));
         if (!model.edges.some((e) => e.source === String(op.source) && e.target === String(op.target) && e.relation === relation)) {
           model.edges.push({ source: String(op.source), target: String(op.target), relation, extra: {}, metaExtra: {} });
         }
         break;
       }
       case 'setEdge': {
-        const rel = op.relation === undefined ? null : oneLine(op.relation);
+        const rel = op.relation === undefined ? null : oneLine(textArg(op.relation, where, 'relation'));
         const e = model.edges.find((x) => x.source === String(op.source) && x.target === String(op.target) && (rel == null || x.relation === rel));
         if (!e) throw new Error(`${where}: no edge ${op.source} → ${op.target}${rel != null ? ` (${rel})` : ''}`);
-        if (op.newRelation !== undefined) e.relation = oneLine(op.newRelation);
+        if (op.newRelation !== undefined) e.relation = oneLine(textArg(op.newRelation, where, 'newRelation'));
         if (op.newSource !== undefined) { node(op.newSource); e.source = String(op.newSource); }
         if (op.newTarget !== undefined) { node(op.newTarget); e.target = String(op.newTarget); }
         if (e.source === e.target) throw new Error(`${where}: an edge needs two different nodes`);
         break;
       }
       case 'removeEdge': {
-        const rel = op.relation === undefined || op.relation === null ? null : oneLine(op.relation);
+        const rel = op.relation === undefined || op.relation === null ? null : oneLine(textArg(op.relation, where, 'relation'));
         const before = model.edges.length;
         model.edges = model.edges.filter((e) => !(e.source === String(op.source) && e.target === String(op.target) && (rel == null || e.relation === rel)));
         if (model.edges.length === before) throw new Error(`${where}: no edge ${op.source} → ${op.target}${rel != null ? ` (${rel})` : ''}`);
@@ -285,9 +315,9 @@ function applyKnowledgeOps(model0, ops) {
         break;
       }
       case 'setGraph': {
-        if (op.label !== undefined) model.graph.label = oneLine(op.label);
-        if (op.description !== undefined) model.graph.description = str(op.description).trim();
-        if (op.lang !== undefined) model.graph.lang = oneLine(op.lang);
+        if (op.label !== undefined) model.graph.label = oneLine(textArg(op.label, where, 'label'));
+        if (op.description !== undefined) model.graph.description = textArg(op.description, where, 'description').trim();
+        if (op.lang !== undefined) model.graph.lang = oneLine(textArg(op.lang, where, 'lang'));
         break;
       }
       default:
@@ -364,6 +394,6 @@ function knowledgeView(model, path = '') {
 }
 
 module.exports = {
-  KG_RE, ID_OK, ID_SRC, isPrereq, slugOf,
+  KG_RE, ID_OK, ID_SRC, isPrereq, slugOf, textArg, shownArg,
   parseKnowledge, newKnowledge, serializeKnowledge, applyKnowledgeOps, analyzeKnowledge, knowledgeView, prereqMap,
 };

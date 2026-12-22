@@ -40,6 +40,7 @@
 const { advanceComment } = require('./deckBlocks.cjs');
 const review = require('./review.cjs');
 const kgLib = require('./knowledge.cjs');
+const { textArg, shownArg } = kgLib;
 const records = require('./deckRecords.cjs');
 const legacy = require('./flowLegacy.cjs');
 
@@ -702,12 +703,81 @@ function newSlideAfter(text, blocks, after, comment) {
   return splice(text, at, at, `\n\n---\n\n${comment}`);
 }
 
-function makeEntries(list) {
-  return (Array.isArray(list) ? list : splitTop(String(list || ''))).map((s) => oneLine(s)).filter(Boolean);
+// ---- what an operation is given ---------------------------------------------------------------
+// Ops come as JSON — from an AI through MCP above all —, and a value the deck holds as text may
+// arrive as an object: String() of it wrote "[object Object]" into the deck (2026-12-22, the
+// author: a side path given as an object — {path: […], label}, the very form patch_story's
+// description showed — came out as `- 枝: [object Object]`). An entry and a side path are taken
+// as objects too; any other value where text belongs goes through textArg (knowledge.cjs), which
+// refuses an object saying what was got.
+
+const ENTRY_FORMS = 'an entry is "#id" (a node of a graph), "#id（note）" or the deck\'s own words — or {"ref": "id", "note": "…"} / {"name": "words"}';
+/** One entry as the deck writes it: from its text, or from {ref|id, note?} (a graph node's id)
+ *  / {name, note?} (the deck's own words) — the shape of the story view's entries (with `raw`). */
+function entryText(v, where) {
+  if (v == null || v === '') return '';
+  if (typeof v !== 'object') return oneLine(textArg(v, where, 'an entry'));
+  if (Array.isArray(v)) throw new Error(`${where}: ${ENTRY_FORMS} — got ${shownArg(v)}`);
+  const pick = (...keys) => {
+    for (const k of keys) { const s = oneLine(textArg(v[k], where, `an entry's "${k}"`)); if (s) return s; }
+    return '';
+  };
+  const note = pick('note');
+  const ref = pick('ref', 'id').replace(/^#/, '');
+  const name = ref ? '' : pick('name');
+  if (ref || name) return `${ref ? `#${ref}` : name}${note ? `（${note}）` : ''}`;
+  const raw = pick('raw');
+  if (raw) return raw;
+  throw new Error(`${where}: ${ENTRY_FORMS} — got ${shownArg(v)}`);
+}
+/** Entries: a list (texts or entry objects), one entry object, or a text with commas between
+ *  them (a comma inside brackets does not split). */
+function makeEntries(list, where = 'entries') {
+  if (list == null || list === '') return [];
+  const items = Array.isArray(list) ? list : typeof list === 'object' ? [list] : splitTop(textArg(list, where, 'the entries'));
+  return items.map((s) => entryText(s, where)).filter(Boolean);
 }
 function checkEntries(list, where) {
   for (const s of list) { const e = parseEntry(s); if (e.malformed) throw new Error(`${where}: "${s}" — an id after # is letters, digits, _ . - only`); }
   return list;
+}
+
+const SIDE_FORMS = 'a side path is "#a → #b（label）" or {"path": ["#a", "#b"], "label": "…"}';
+const ARROWS = /\s*(?:→|->|⇒|=>)\s*/;
+/** One side path as the deck writes it (`#a → #b（label）`): from that text, from
+ *  {path: [entries] or "#a → #b", label?} (the form patch_story's description gives), or
+ *  from a list of entries. */
+function sidePathText(v, where) {
+  if (v == null || v === '') return '';
+  if (typeof v === 'string') return oneLine(v);
+  let path = null;
+  let label = '';
+  if (Array.isArray(v)) path = v;
+  else if (typeof v === 'object') {
+    if (Array.isArray(v.path)) path = v.path;
+    else if (typeof v.path === 'string') path = [v.path];
+    label = oneLine(textArg(v.label, where, 'a side path\'s "label"'));
+  }
+  if (!path) throw new Error(`${where}: give the side path's "path" (the entries it goes through) — ${SIDE_FORMS} — got ${shownArg(v)}`);
+  // an item "#a → #b" in the list: its entries (as the deck's text splits them)
+  const entries = checkEntries(path.flatMap((e) => (typeof e === 'string' ? e.split(ARROWS) : [e])).map((e) => entryText(e, where)).filter(Boolean), where);
+  if (!entries.length) throw new Error(`${where}: the side path's "path" names no entry — ${SIDE_FORMS}`);
+  return `${entries.join(' → ')}${label ? `（${label}）` : ''}`;
+}
+/** A beat's side paths: a list (texts, objects, lists of entries), one object, or a text with
+ *  commas between paths. */
+function sidePathsOf(list, where) {
+  if (list == null || list === '') return [];
+  const items = Array.isArray(list) ? list : typeof list === 'object' ? [list] : splitTop(textArg(list, where, 'sidePaths'));
+  return items.map((s) => sidePathText(s, where)).filter(Boolean);
+}
+/** `fields` = {label: value}: each value one line of text (null = the line goes). */
+function fieldsOf(fields, where) {
+  if (fields == null) return {};
+  if (typeof fields !== 'object' || Array.isArray(fields)) throw new Error(`${where}: fields is {label: value}, e.g. {"問い": "…", "腹落ち": "…"} — got ${shownArg(fields)}`);
+  const out = {};
+  for (const [label, v] of Object.entries(fields)) out[label] = v === null ? null : textArg(v, where, `field "${label}"`);
+  return out;
 }
 
 /** A beat's items with fields set (value '' / null = the line goes; a new one is added
@@ -818,11 +888,14 @@ function rewriteEntries(text, match) {
  *  - {op:'visit', beat, entry, index?} / {op:'unvisit', beat, key}   one knowledge entry
  *  - {op:'addSidePath', beat, path:[…], label?} / {op:'removeSidePath', beat, index}
  *  - {op:'addBranch', title, from?, purpose?, knowledge?:[…], slide?: n | after?: beatId}
- *  - {op:'setBranch', id, title?, from?, purpose?, knowledge?:[…]} / {op:'removeBranch', id}
+ *  - {op:'setBranch', id, title?, from?, purpose?, knowledge?:[…], fields?:{label: value | null}} / {op:'removeBranch', id}
  *  - {op:'renameRef', from, to}                  #from → #to everywhere (a node renamed)
  *  - {op:'promote', name, to}                    the deck's word `name` → #to everywhere
  *  - {op:'importFlow', flowText, replace?}       a retired flow file moved into the deck
  *  - {op:'clearStory'}                           every @story / @beat / @branch removed
+ * An entry is its text ("#id", "#id（note）", the deck's words) or {ref|id|name, note?}; a side
+ * path is its text ("#a → #b（label）") or {path: [entries], label?}. Every other value where text
+ * belongs is text: an object there is refused (String() of it wrote "[object Object]").
  * Returns { text, created: [ids], report? (importFlow), written? (setBeatSlides: per op, the beat and
  * its slides now) }; throws an Error naming the op that cannot apply.
  */
@@ -838,15 +911,24 @@ function applyStoryOps(text0, ops) {
     const model = parseDeckStory(text);
     const lang = model.lang;
     const L = LABELS[lang];
-    const beat = (id) => { const b = model.beats.find((x) => x.id === String(id)); if (!b) throw new Error(`${where}: no beat "${id}"`); return b; };
-    const branch = (id) => { const b = model.branches.find((x) => x.id === String(id)); if (!b) throw new Error(`${where}: no branch "${id}"`); return b; };
+    const beat = (id) => { const s = textArg(id, where, 'a beat id'); const b = model.beats.find((x) => x.id === s); if (!b) throw new Error(`${where}: no beat "${s}"`); return b; };
+    const branch = (id) => { const s = textArg(id, where, 'a branch id'); const b = model.branches.find((x) => x.id === s); if (!b) throw new Error(`${where}: no branch "${s}"`); return b; };
     const rewrite = (x, name, patch) => {
       const body = { title: patch.title != null ? patch.title : x.title, id: patch.id !== undefined ? patch.id : (x.explicitId ? x.id : ''), items: patch.items || x.items };
       text = splice(text, x.start, x.end, serializeBody(name, body));
     };
+    // a field that has its own argument (a beat's knowledge / kind / side paths, a branch's
+    // knowledge / from / purpose) is refused in `fields` — it was dropped without a word
+    const ownArgs = (fields, roles, says) => {
+      for (const label of Object.keys(fields)) {
+        const role = ROLE_RE[label] ? label : roleOf(label);
+        if (roles.includes(role)) throw new Error(`${where}: "${label}" is set with ${says}`);
+      }
+      return fields;
+    };
     switch (op.op) {
       case 'setSheet': {
-        const v = String(op.text == null ? '' : op.text).replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+        const v = textArg(op.text, where, 'text').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
         if (model.sheet) text = v ? splice(text, model.sheet.start, model.sheet.end, `<!-- @story:\n${escC(v)}\n-->`) : cut(text, model.sheet);
         else if (v) text = putInMeta(text, model.blocks[0], `<!-- @story:\n${escC(v)}\n-->`);
         break;
@@ -854,7 +936,7 @@ function applyStoryOps(text0, ops) {
       case 'setSheetField': {
         const role = op.field === 'assumed' ? 'assumed' : op.field === 'goal' ? 'goal' : null;
         if (!role) throw new Error(`${where}: field is "goal" or "assumed"`);
-        const entries = checkEntries(makeEntries(op.entries), where);
+        const entries = checkEntries(makeEntries(op.entries, where), where);
         const lines = model.sheet ? model.sheet.text.split('\n') : [];
         const i = lines.findIndex((l) => { const f = FIELD_RE.exec(l); return f && roleOf(f[2]) === role; });
         for (let j = lines.length - 1; j > i && i >= 0; j--) { const f = FIELD_RE.exec(lines[j]); if (f && roleOf(f[2]) === role) lines.splice(j, 1); }
@@ -873,7 +955,7 @@ function applyStoryOps(text0, ops) {
         break;
       }
       case 'setKnowledgeFiles': {
-        const paths = (Array.isArray(op.paths) ? op.paths : [op.paths]).map((p) => oneLine(p)).filter(Boolean);
+        const paths = (Array.isArray(op.paths) ? op.paths : [op.paths]).map((p) => oneLine(textArg(p, where, 'a path'))).filter(Boolean);
         for (const p of paths) if (!kgLib.KG_RE.test(p)) throw new Error(`${where}: "${p}" is not a knowledge graph (*.kg.json)`);
         const line = paths.length ? `<!-- @knowledge ${escC(paths.join(', '))} -->` : '';
         if (model.knowledge) text = line ? splice(text, model.knowledge.start, model.knowledge.end, line) : cut(text, model.knowledge);
@@ -885,9 +967,12 @@ function applyStoryOps(text0, ops) {
         break;
       }
       case 'addBeat': {
-        const title = oneLine(op.title);
-        const id = freshBeatId(model, op.id ? String(op.id) : '');
-        const items = newItems({ ...op, knowledge: checkEntries(makeEntries(op.knowledge || []), where), sidePaths: makeEntries(op.sidePaths || []) }, lang);
+        const title = oneLine(textArg(op.title, where, 'title'));
+        const id = freshBeatId(model, op.id ? textArg(op.id, where, 'id') : '');
+        const items = newItems({
+          kind: textArg(op.kind, where, 'kind'), fields: ownArgs(fieldsOf(op.fields, where), ['knowledge', 'kind', 'branch'], 'knowledge / kind / sidePaths'),
+          knowledge: checkEntries(makeEntries(op.knowledge, where), where), sidePaths: sidePathsOf(op.sidePaths, where),
+        }, lang);
         const comment = serializeBody('beat', { title, id, items });
         if (op.slide != null) {
           const s = Number(op.slide);
@@ -915,24 +1000,23 @@ function applyStoryOps(text0, ops) {
       case 'setBeat': {
         const b = beat(op.id);
         let items = b.items.map((it) => ({ ...it }));
-        if (op.kind !== undefined) items = setItem(items, 'kind', op.kind, lang);
-        if (op.knowledge !== undefined) items = setItem(items, 'knowledge', checkEntries(makeEntries(op.knowledge || []), where).join(', '), lang);
+        if (op.kind !== undefined) items = setItem(items, 'kind', textArg(op.kind, where, 'kind'), lang);
+        if (op.knowledge !== undefined) items = setItem(items, 'knowledge', checkEntries(makeEntries(op.knowledge, where), where).join(', '), lang);
         if (op.sidePaths !== undefined) {
+          const paths = sidePathsOf(op.sidePaths, where);
           items = items.filter((it) => !(it.type === 'field' && roleOf(it.label) === 'branch'));
-          for (const p of makeEntries(op.sidePaths || [])) items = [...items, { type: 'field', bullet: '- ', label: L.branch, colon: ':', value: p }];
+          for (const p of paths) items = [...items, { type: 'field', bullet: '- ', label: L.branch, colon: ':', value: p }];
         }
-        for (const [label, v] of Object.entries(op.fields || {})) {
-          const role = ROLE_RE[label] ? label : roleOf(label);
-          if (role === 'knowledge' || role === 'kind' || role === 'branch') throw new Error(`${where}: "${label}" is set with knowledge / kind / sidePaths`);
+        for (const [label, v] of Object.entries(ownArgs(fieldsOf(op.fields, where), ['knowledge', 'kind', 'branch'], 'knowledge / kind / sidePaths'))) {
           items = setItem(items, label, v, lang);
         }
         let id;
         if (op.newId !== undefined) {
-          const nid = String(op.newId || '');
+          const nid = textArg(op.newId, where, 'newId');
           if (nid && nid !== b.id) { if (!ID_OK.test(nid)) throw new Error(`${where}: id "${nid}" is not a name`); if ([...model.beats, ...model.branches].some((x) => x.id === nid)) throw new Error(`${where}: id "${nid}" is taken`); }
           id = nid;
         }
-        rewrite(b, 'beat', { title: op.title != null ? oneLine(op.title) : null, items, ...(id !== undefined ? { id } : {}) });
+        rewrite(b, 'beat', { title: op.title != null ? oneLine(textArg(op.title, where, 'title')) : null, items, ...(id !== undefined ? { id } : {}) });
         break;
       }
       case 'removeBeat': {
@@ -966,7 +1050,7 @@ function applyStoryOps(text0, ops) {
         // (one Markdown text each), the beat's own mark kept at the top of the first.
         const b = beat(op.beat != null ? op.beat : op.id);
         const given = Array.isArray(op.slides) ? op.slides : op.slides != null ? [op.slides] : [];
-        const slides = given.map((s) => String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/^\s+|\s+$/g, ''));
+        const slides = given.map((s, i) => textArg(s, where, `slide ${i + 1} of "slides" (one Markdown text)`).replace(/\r\n?/g, '\n').replace(/^\s+|\s+$/g, ''));
         if (!slides.length || slides.some((s) => !s)) throw new Error(`${where}: give "slides" — one Markdown text per slide, in order (an empty slide is not one)`);
         slides.forEach((s, i) => {
           if (blockRanges(s).length > 1) throw new Error(`${where}: slide ${i + 1} of "slides" holds a "---" line — give each slide as its own item`);
@@ -1019,7 +1103,7 @@ function applyStoryOps(text0, ops) {
       }
       case 'visit': {
         const b = beat(op.beat);
-        const e = checkEntries(makeEntries([op.entry]), where)[0];
+        const e = checkEntries(makeEntries([op.entry], where), where)[0];
         if (!e) throw new Error(`${where}: give "entry" (#id or words)`);
         const key = entryKey(parseEntry(e));
         if (b.knowledge.some((x) => entryKey(x) === key)) break;
@@ -1031,17 +1115,18 @@ function applyStoryOps(text0, ops) {
       }
       case 'unvisit': {
         const b = beat(op.beat);
-        const key = String(op.key || '').startsWith('#') || String(op.key || '').startsWith('local:') ? String(op.key) : entryKey(parseEntry(String(op.key || '')));
+        // "#id", "local:words", an entry as written ("#id（note）", words) or an entry object
+        const given = op.key != null && typeof op.key === 'object' ? entryText(op.key, where) : textArg(op.key, where, 'key');
+        const key = given.startsWith('local:') ? given : entryKey(parseEntry(given));
         const cur = b.knowledge.filter((x) => entryKey(x) !== key).map((x) => x.raw);
-        if (cur.length === b.knowledge.length) throw new Error(`${where}: beat ${b.n} does not visit ${op.key}`);
+        if (cur.length === b.knowledge.length) throw new Error(`${where}: beat ${b.n} does not visit ${given}`);
         rewrite(b, 'beat', { items: setItem(b.items.map((it) => ({ ...it })), 'knowledge', cur.join(', '), lang) });
         break;
       }
       case 'addSidePath': {
         const b = beat(op.beat);
-        const path = checkEntries(makeEntries(op.path || []), where);
-        if (!path.length) throw new Error(`${where}: give "path": the entries it goes through`);
-        const value = `${path.join(' → ')}${op.label ? `（${oneLine(op.label)}）` : ''}`;
+        // the op itself holds the side path: {path: [entries] or "#a → #b", label?}
+        const value = sidePathText({ path: op.path, label: op.label }, where);
         const items = [...b.items.map((it) => ({ ...it }))];
         let at = -1;
         items.forEach((it, i) => { if (it.type === 'field') at = i; });
@@ -1058,12 +1143,14 @@ function applyStoryOps(text0, ops) {
         break;
       }
       case 'addBranch': {
-        const title = oneLine(op.title);
-        const id = freshBeatId(model, op.id ? String(op.id) : '');
+        const title = oneLine(textArg(op.title, where, 'title'));
+        const id = freshBeatId(model, op.id ? textArg(op.id, where, 'id') : '');
         const items = [];
-        if (op.from) { beat(op.from); items.push({ type: 'field', bullet: '- ', label: L.from, colon: ':', value: String(op.from) }); }
-        if (op.purpose) items.push({ type: 'field', bullet: '- ', label: L.purpose, colon: ':', value: oneLine(op.purpose) });
-        const kn = checkEntries(makeEntries(op.knowledge || []), where);
+        const from = textArg(op.from, where, 'from');
+        if (from) { beat(from); items.push({ type: 'field', bullet: '- ', label: L.from, colon: ':', value: from }); }
+        const purpose = oneLine(textArg(op.purpose, where, 'purpose'));
+        if (purpose) items.push({ type: 'field', bullet: '- ', label: L.purpose, colon: ':', value: purpose });
+        const kn = checkEntries(makeEntries(op.knowledge, where), where);
         if (kn.length) items.push({ type: 'field', bullet: '- ', label: L.knowledge, colon: ':', value: kn.join(', ') });
         const comment = serializeBody('branch', { title, id, items });
         if (op.slide != null) {
@@ -1082,10 +1169,14 @@ function applyStoryOps(text0, ops) {
       case 'setBranch': {
         const x = branch(op.id);
         let items = x.items.map((it) => ({ ...it }));
-        if (op.from !== undefined) { if (op.from) beat(op.from); items = setItem(items, 'from', op.from || '', lang); }
-        if (op.purpose !== undefined) items = setItem(items, 'purpose', op.purpose || '', lang);
-        if (op.knowledge !== undefined) items = setItem(items, 'knowledge', checkEntries(makeEntries(op.knowledge || []), where).join(', '), lang);
-        rewrite(x, 'branch', { title: op.title != null ? oneLine(op.title) : null, items });
+        if (op.from !== undefined) { const from = textArg(op.from, where, 'from'); if (from) beat(from); items = setItem(items, 'from', from, lang); }
+        if (op.purpose !== undefined) items = setItem(items, 'purpose', textArg(op.purpose, where, 'purpose'), lang);
+        if (op.knowledge !== undefined) items = setItem(items, 'knowledge', checkEntries(makeEntries(op.knowledge, where), where).join(', '), lang);
+        // its other fields (they were dropped without a word, though the tool's notes offered them)
+        for (const [label, v] of Object.entries(ownArgs(fieldsOf(op.fields, where), ['knowledge', 'from', 'purpose'], 'knowledge / from / purpose'))) {
+          items = setItem(items, label, v, lang);
+        }
+        rewrite(x, 'branch', { title: op.title != null ? oneLine(textArg(op.title, where, 'title')) : null, items });
         break;
       }
       case 'removeBranch': {
@@ -1094,15 +1185,15 @@ function applyStoryOps(text0, ops) {
         break;
       }
       case 'renameRef': {
-        const from = String(op.from || '').replace(/^#/, '');
-        const to = String(op.to || '').replace(/^#/, '');
+        const from = textArg(op.from, where, 'from').replace(/^#/, '');
+        const to = textArg(op.to, where, 'to').replace(/^#/, '');
         if (!ID_OK.test(from) || !ID_OK.test(to)) throw new Error(`${where}: from and to are ids`);
         text = rewriteEntries(text, (e) => (e.ref === from ? `#${to}` : null)).text;
         break;
       }
       case 'promote': {
-        const name = oneLine(op.name);
-        const to = String(op.to || '').replace(/^#/, '');
+        const name = oneLine(textArg(op.name, where, 'name'));
+        const to = textArg(op.to, where, 'to').replace(/^#/, '');
         if (!name || !ID_OK.test(to)) throw new Error(`${where}: give name (the deck's words) and to (an id)`);
         text = rewriteEntries(text, (e) => (!e.ref && e.name === name ? `#${to}` : null)).text;
         break;
@@ -1112,7 +1203,7 @@ function applyStoryOps(text0, ops) {
         break;
       }
       case 'importFlow': {
-        const r = importFlow(text, String(op.flowText || ''), { replace: !!op.replace });
+        const r = importFlow(text, textArg(op.flowText, where, 'flowText'), { replace: !!op.replace });
         text = r.text;
         report = r.report;
         break;
