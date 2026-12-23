@@ -22,7 +22,19 @@ export interface Persona {
   legacy?: boolean;        // in the old `audience/` folder
   problem?: string;
   text?: string;           // the whole file (get)
+  /** the scales the file defines itself (`## 満足度の尺度` …): measure → anchors */
+  scales?: Partial<Record<ScaleMeasure, { value: number; words: string }[]>>;
+  /** the template's sections still empty or a placeholder */
+  incomplete?: { section: string; why: 'empty' | 'placeholder'; text?: string }[];
+  /** (get) the scale each measure is judged on: its own, else MDP's default (with the
+   *  section MDP would write for it) */
+  scaleInfo?: { measure: ScaleMeasure; own: boolean; anchors: { value: number; words: string }[]; heading: string; section?: string }[];
 }
+
+/** What a persona check measures: an audience persona's satisfaction with each slide and
+ *  with the talk as a whole (judged on its own, never a mean of the slides'), a presenter's
+ *  comfort and mastery. */
+export type ScaleMeasure = 'satisfaction' | 'overall' | 'comfort' | 'mastery';
 
 export interface PersonaList {
   chain: string[];

@@ -11,14 +11,14 @@ import { reportError } from '../../../components/error/errorReporter';
 import { RichText } from '../../review/RichText';
 import { PersonaAvatar } from '../personas/PersonaAvatar';
 import { usePersonaList } from '../personas/usePersonas';
-import type { Persona, PlanView } from '../personas/personaTypes';
+import type { Persona, PersonaList, PlanView } from '../personas/personaTypes';
 import { SlidePicture } from '../story/SlidePicture';
 import { storyFieldSx, storyMenuPaper, storySelectSx } from '../story/storyStyles';
 import { requestAiJob, langOf } from '../jobs/aiJobRequest';
 import { JOB_KIND_MINUTES } from '../jobs/jobTypes';
 import { CheckChart, CheckTable, type ChartRow, type ChartX } from './CheckChart';
 import { useChecks } from './useChecks';
-import { briefingKey, remarkKind, type CheckKind, type CheckRecord, type CheckRunSummary, type CheckRunView, type Remark } from './checkTypes';
+import { briefingKey, remarkKind, type CheckDrift, type CheckKind, type CheckRecord, type CheckRunSummary, type CheckRunView, type Remark } from './checkTypes';
 import './checks.css';
 import { N_, t, tRich, translate, useLang } from '../../../i18n';
 
@@ -135,6 +135,18 @@ function presenterModel(run: CheckRunView, list: Persona[] | undefined): Model {
   }
   return { xs, rows };
 }
+
+/** How far the control slides of an only-changed check moved although they had not
+ *  changed: a difference between two checks smaller than this is chance. */
+const DriftKpi: React.FC<{ drift: CheckDrift }> = ({ drift }) => {
+  useLang();
+  const tip = drift.items.map((x) => t('p.{slide} {name}: {before} → {after}', { slide: x.slide, name: x.name, before: x.before, after: x.after })).join('\n');
+  return (
+    <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{`${t('Unchanged slides read again: a difference between two checks smaller than this is chance.')}\n${tip}`}</span>}>
+      <div data-kpi="drift"><Kpi label={t('Drift on unchanged slides')} value={drift.mean != null ? `± ${drift.mean}` : '—'} note={drift.max != null ? t('max {max}', { max: drift.max }) : undefined} /></div>
+    </Tooltip>
+  );
+};
 
 const Kpi: React.FC<{ label: string; value: string; note?: string; tone?: 'bad' | 'ok' }> = ({ label, value, note, tone }) => (
   <div className={`mdp-chk-kpi${tone ? ` ${tone}` : ''}`}>
@@ -256,7 +268,7 @@ export const ChecksSection: React.FC<{ max?: { on: boolean; toggle: () => void }
   );
 
   const popover = start && (
-    <StartCheck
+    <StartCheck files={personas}
       anchor={start.el} kind={kind} deck={deck} chain={chain} deckText={ai?.deckText}
       previous={latest} onlyChanged={start.onlyChanged} onClose={() => setStart(null)}
     />
@@ -309,6 +321,7 @@ export const ChecksSection: React.FC<{ max?: { on: boolean; toggle: () => void }
               <Kpi label={t('Weighted by target')} value={pct(m.weightedMet)} />
               <Kpi label={t('Mean shortfall')} value={m.cells ? String(m.meanShortfall ?? 0) : '—'} note={m.cells ? t('points') : undefined} />
               <Kpi label={t('Personas')} value={t('{doneN} of {total}', { doneN, total })} note={run.status === 'running' ? t('reading…') : t('done')} />
+              {m.drift && m.drift.cells > 0 && <DriftKpi drift={m.drift} />}
             </>
           ) : (
             <>
@@ -316,6 +329,7 @@ export const ChecksSection: React.FC<{ max?: { on: boolean; toggle: () => void }
               <Kpi label={t('Mean mastery')} value={m.mastery == null ? '—' : String(Math.round(m.mastery))} note={m.lowMastery?.length ? t('{length} below {READY}', { length: m.lowMastery.length, READY }) : undefined} />
               <Kpi label={t('Briefing understood')} value={m.briefing ? t('{understood} of {items}', { understood: m.briefing.understood, items: m.briefing.items }) : '—'} note={m.briefing?.progress != null ? pct(m.briefing.progress) : undefined} />
               <Kpi label={t('Preparation')} value={m.prepMinutes != null ? `≈ ${m.prepMinutes}` : '—'} note={m.prepMinutes != null ? t('min') : undefined} />
+              {m.drift && m.drift.cells > 0 && <DriftKpi drift={m.drift} />}
             </>
           )}
         </div>
@@ -442,7 +456,13 @@ const AudienceOverall: React.FC<{ run: CheckRunView; list: Persona[] | undefined
               <div className="mdp-chk-bubble-main">
                 <div className="mdp-chk-bubble-head">
                   <span className="mdp-chk-bubble-name">{who.title}</span>
-                  {o.predicted != null && <span className="mdp-chk-val">{o.predicted}</span>}
+                  {o.predicted != null && (
+                    <span className="mdp-chk-overall" data-overall-value={o.predicted}
+                      title={t('Satisfaction with the talk as a whole: the picture it left in their head and how clear and considerate its slides were, judged at the end on its own scale; not the mean of the slides.')}>
+                      <span className="mdp-ai-hint">{t('Overall')}</span>
+                      <span className="mdp-chk-val">{o.predicted}</span>
+                    </span>
+                  )}
                   {pm?.cells ? <span className="mdp-ai-hint">{t('{met} of {cells} slides above target', { met: pm.met, cells: pm.cells })}</span> : null}
                 </div>
                 <div className="mdp-chk-say">{o.line}</div>
@@ -587,9 +607,11 @@ const Briefing: React.FC<{ run: CheckRunView; model: Model; onTick: Tick; onPick
 /** Start a check: who, which slides, only what changed — then the AI job's confirmation. */
 const StartCheck: React.FC<{
   anchor: HTMLElement; kind: CheckKind; deck: string; chain: string[]; deckText?: () => string | null;
-  previous: CheckRunView | null; onlyChanged: boolean; onClose: () => void;
-}> = ({ anchor, kind, deck, chain, deckText, previous, onlyChanged, onClose }) => {
+  previous: CheckRunView | null; onlyChanged: boolean; onClose: () => void; files?: PersonaList | null;
+}> = ({ anchor, kind, deck, chain, deckText, previous, onlyChanged, onClose, files }) => {
   useLang();
+  const [controls, setControls] = useState('2');
+  const fileOf = (n: string) => (files ? files[kind].find((x) => lc(x.name) === lc(n)) : undefined);
   const [plan, setPlan] = useState<{ names: { name: string; slides: number }[]; error?: string } | null>(null);
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [slides, setSlides] = useState('');
@@ -621,6 +643,7 @@ const StartCheck: React.FC<{
       ...(personas.length && personas.length < all.length ? { personas } : {}),
       ...(slides.trim() ? { slides: slides.trim() } : {}),
       ...(changed ? { onlyChanged: true } : {}),
+      ...(changed && /^[0-5]$/.test(controls.trim()) ? { controls: Number(controls.trim()) } : {}),
     };
     const who = personas.join(', ');
     // what the confirmation dialog shows (the job itself gets kind, deck and params)
@@ -662,13 +685,26 @@ const StartCheck: React.FC<{
         {plan && plan.names.map((n) => (
           <FormControlLabel key={n.name} sx={{ display: 'flex', m: 0, '& .MuiFormControlLabel-label': { fontSize: 12.5 } }}
             control={<Checkbox size="small" checked={chosen.has(n.name)} sx={{ p: 0.4 }} onChange={(e) => { const s = new Set(chosen); if (e.target.checked) s.add(n.name); else s.delete(n.name); setPicked(s); }} />}
-            label={<span>{n.name} <span className="mdp-ai-hint">· {n.slides === 1 ? t('{n} slide', { n: n.slides }) : t('{n} slides', { n: n.slides })}</span></span>} />
+            label={<span>{n.name} <span className="mdp-ai-hint">· {n.slides === 1 ? t('{n} slide', { n: n.slides }) : t('{n} slides', { n: n.slides })}</span>
+              {fileOf(n.name)?.scales && <span className="mdp-ai-hint"> · {t('own scale')}</span>}
+              {(fileOf(n.name)?.incomplete?.length || 0) > 0 && (
+                <span className="mdp-chk-start-warn" data-warn="to-fill" title={t('Sections still to fill: {sections}', { sections: fileOf(n.name)!.incomplete!.map((s) => s.section).join(', ') })}> · {t('to fill')}</span>
+              )}
+            </span>} />
         ))}
+        {plan && plan.names.some((n) => (fileOf(n.name)?.incomplete?.length || 0) > 0) && (
+          <div className="mdp-ai-hint" style={{ marginTop: 4 }}>{t('A persona with sections still to fill is read mostly by what they cannot do. Fill them in the Personas panel first, or check anyway.')}</div>
+        )}
         <TextField size="small" fullWidth value={slides} onChange={(e) => setSlides(e.target.value)} placeholder={t('all — or e.g. 3-7, 10')} label={t('Slides')} InputLabelProps={{ shrink: true }}
           sx={{ ...storyFieldSx, mt: 1.2 }} inputProps={{ 'data-field': 'slides' }} />
         <FormControlLabel sx={{ display: 'flex', m: 0, mt: 0.5, '& .MuiFormControlLabel-label': { fontSize: 12 } }}
           control={<Checkbox size="small" checked={changed} disabled={!previous} onChange={(e) => setChanged(e.target.checked)} sx={{ p: 0.4 }} />}
           label={previous ? t('Only the slides changed since the last check') : t('Only changed slides (no earlier check)')} />
+        {changed && (
+          <TextField size="small" type="number" value={controls} onChange={(e) => setControls(e.target.value)} label={t('Unchanged slides read again')}
+            helperText={t('As controls: how far their numbers move shows what is chance (0–5)')} InputLabelProps={{ shrink: true }}
+            sx={{ ...storyFieldSx, mt: 1, width: 200 }} inputProps={{ min: 0, max: 5, 'data-field': 'controls' }} />
+        )}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
           <Button size="small" onClick={onClose} sx={{ textTransform: 'none' }}>{t('Cancel')}</Button>
           <Button size="small" variant="contained" disableElevation disabled={!plan || !plan.names.length || !chosen.size} onClick={go} sx={{ textTransform: 'none' }} data-act="start-go">{t('Next…')}</Button>

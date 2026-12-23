@@ -15,8 +15,23 @@ export interface CheckTarget {
   page?: number | null;
   cover?: boolean;
   carried?: boolean;
+  /** an `onlyChanged` run read this unchanged slide again: the earlier numbers per persona */
+  control?: Record<string, { predicted?: number; comfort?: number; mastery?: number }>;
   audience?: { name: string; target: number }[];
   presenter?: { name: string; target: number };
+}
+
+/** One anchor of a scale: what a number means. */
+export interface ScaleAnchor { value: number; words: string }
+
+/** How far the control slides of an `onlyChanged` run moved although they had not changed
+ *  (audience: satisfaction; presenter: comfort, with mastery beside it). */
+export interface CheckDrift {
+  slides: number[];
+  cells: number;
+  mean?: number;
+  max?: number;
+  items: { slide: number; name: string; before: number; after: number; diff: number; masteryBefore?: number; masteryAfter?: number }[];
 }
 
 export interface ToLearn { topic: string; explain?: string; source?: string }
@@ -71,6 +86,7 @@ export interface CheckMetrics extends Agg {
   lowMastery?: number[];
   briefing?: { items: number; understood: number; progress: number | null };
   prepMinutes?: number;
+  drift?: CheckDrift | null;
 }
 
 export interface CheckRunView {
@@ -92,6 +108,10 @@ export interface CheckRunView {
   stale: boolean;
   changedSlides: number[];
   missing?: Record<string, number[]>;
+  /** the hashes the run compares slides by (2 = as the audience meets them, for an audience check) */
+  hv?: number;
+  /** the scale each persona was judged on — `own` = the measures its file defines */
+  scales?: Record<string, { predicted?: ScaleAnchor[]; overall?: ScaleAnchor[]; comfort?: ScaleAnchor[]; mastery?: ScaleAnchor[]; own: string[] }>;
 }
 
 export interface CheckRunSummary {
@@ -105,7 +125,7 @@ export interface CheckRunSummary {
   onlyChanged?: boolean;
   slides: number;
   personas: { name: string; status: PersonaStatus; recorded: number; planned: number }[];
-  metrics: { cells: number; planned: number; met?: number; metShare?: number; weightedMet?: number; meanShortfall?: number; mean?: number; mastery?: number | null; briefing?: CheckMetrics['briefing']; prepMinutes?: number };
+  metrics: { cells: number; planned: number; met?: number; metShare?: number; weightedMet?: number; meanShortfall?: number; mean?: number; mastery?: number | null; briefing?: CheckMetrics['briefing']; prepMinutes?: number; drift?: { mean?: number; max?: number; cells: number } };
 }
 
 export interface CheckList {

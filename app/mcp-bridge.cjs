@@ -21,7 +21,7 @@ const { createJobTools } = require('./jobTools.cjs');
 const { createStrategyTools } = require('./strategyTools.cjs');
 // advanceComment / splitBlocks (the deck's `---` blocks, fence- and comment-aware)
 // live in app/deckBlocks.cjs — the story graph's endpoints split decks the same way.
-const { advanceComment, splitBlocks } = require('./deckBlocks.cjs');
+const { advanceComment, splitBlocks, withoutPresenterParts } = require('./deckBlocks.cjs');
 const { createFileTools } = require('./fileTools.cjs');
 
 let ctx = null;         // { getBaseDir, getWindow, getAssetPath }
@@ -1391,9 +1391,19 @@ async function callToolInner(method, p, baseDir) {
       const deckPath = requireDeckPath(p.path);
       const cur0 = await currentDeckText(baseDir, deckPath);
       // story: false = without the story's marks (a reviewer reads as the audience first);
-      // every slide stays, so the numbers are the deck's
-      const hideStory = p.story === false;
-      const cur = hideStory ? { ...cur0, text: storyLib.withoutStory(cur0.text) } : cur0;
+      // view: "audience" = as the audience meets the slides: the story's marks AND what only
+      // the presenter has (notes, time budgets, ids, the plan) left out — what a persona
+      // check's reader sees (2026-12-23: the readers took the notes' answers and revision
+      // logs for what the audience hears). Every slide stays, so the numbers are the deck's.
+      const audienceView = p.view === 'audience';
+      if (p.view != null && !audienceView) throw new Error('view: "audience" is the only view (or leave it out for the source).');
+      const hideStory = p.story === false || audienceView;
+      let viewText = hideStory ? storyLib.withoutStory(cur0.text) : cur0.text;
+      if (audienceView) viewText = withoutPresenterParts(viewText);
+      const cur = viewText !== cur0.text ? { ...cur0, text: viewText } : cur0;
+      const hiddenNote = audienceView
+        ? { audienceView: 'As the audience meets the slides: the notes, time budgets, ids, plan directives and the story\'s marks are left out — never write this text back; edit slides with patch_deck / replace_slide on the source (read_deck without view).' }
+        : null;
       const blocks = splitBlocks(cur.text);
       const slideCount = Math.max(0, blocks.length - 1);
       const encWarn = {
@@ -1412,7 +1422,7 @@ async function callToolInner(method, p, baseDir) {
         return {
           path: deckPath, openInEditor: cur.open, slideCount, ...encWarn,
           ...(elided ? { binaryElided: 'Embedded images shortened to MDP_ELIDED_… placeholders (auto-restored on write; keep verbatim).' } : {}),
-          ...(hideStory ? { storyHidden: 'The story\'s marks are left out (story: false) — do not write this text back; edit slides with patch_deck / replace_slide on what read_deck gives without it.' } : {}),
+          ...(hiddenNote || (hideStory ? { storyHidden: 'The story\'s marks are left out (story: false) — do not write this text back; edit slides with patch_deck / replace_slide on what read_deck gives without it.' } : {})),
           slides: out,
         };
       }
@@ -1422,7 +1432,7 @@ async function callToolInner(method, p, baseDir) {
         path: deckPath, openInEditor: cur.open, slideCount, ...encWarn,
         ...(elided ? { binaryElided: `${elided} embedded image(s) were shortened to MDP_ELIDED_… placeholders to save tokens. They are auto-restored on write, so the images are NOT lost even if you write_deck this content back — but keep each placeholder EXACTLY as-is. Prefer patch_deck / replace_slide / append_slide for edits (cheaper and safer).` } : {}),
         ...(content.length > 40000 ? { sizeHint: 'Large deck — pass `slides:[n]` to read just the slides you need, or use get_deck_outline.' } : {}),
-        ...(hideStory ? { storyHidden: 'The story\'s marks are left out (story: false) — never write this text back with write_deck: the story would be lost.' } : {}),
+        ...(hiddenNote || (hideStory ? { storyHidden: 'The story\'s marks are left out (story: false) — never write this text back with write_deck: the story would be lost.' } : {})),
         content,
       };
     }

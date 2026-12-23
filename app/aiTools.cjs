@@ -29,6 +29,8 @@ const METHODS = new Set([
   'start_persona_check', 'record_persona_check', 'get_persona_checks',
 ]);
 
+// A persona's own scale (app/personaScales.cjs) — what its numbers and its target mean.
+const SCALE_NOTE = 'A persona file may define the scales a persona check judges it on — sections "## 満足度の尺度" (audience, each slide; "## Satisfaction scale"), "## 全体の満足度の尺度" (audience, the talk as a whole — judged at the end from the picture the talk left in their head and the clarity and consideration of its slides, never the mean of the slides; "## Overall satisfaction scale"), "## 話しやすさの尺度" / "## 習熟度の尺度" (presenter: comfort / mastery; "## Comfort scale", "## Mastery scale"), one line per anchor: "- 80: わかって納得した．聞く価値があった" (at least two, values 0–100). Without one, MDP\'s default applies (`scales` shows the ones in effect). patch_persona {scale: {satisfaction: [{value, words}, …], overall: […]}} writes them (null = back to the default). Its `target` is on the slides\' scale.';
 const PLAN_NOTE = 'The plan is written IN the deck as directives: `<!-- @audience 香川太郎: 80, 山田花子: 30 -->` (the audience personas a slide is for and the satisfaction 0–100 it should EXCEED for each; `none` = no audience check there), `<!-- @presenter-persona 兒島: 80 -->` (one presenter and the comfort to exceed), `<!-- @paradigm a, b -->` (the slide paradigms it follows). On the meta page they are the deck\'s default; on a slide they REPLACE the default for that slide. A name without a number takes the persona\'s own `target` (else 80). A low number is deliberate — that persona may be in the room but the slide does not aim at them.';
 
 function createAiTools(h) {
@@ -55,6 +57,8 @@ function createAiTools(h) {
     color: p.color, ...(p.iconPath ? { icon: p.iconPath } : {}), ...(p.target != null ? { target: p.target } : {}),
     ...(p.primary ? { primary: true } : {}), from: p.configDir, path: p.path,
     ...(p.overrides ? { overrides: p.overrides } : {}), ...(p.legacy ? { legacy: 'in the old audience/ folder — migrate_audience copies it to audience-persona/' } : {}),
+    ...(p.scales ? { ownScale: Object.keys(p.scales) } : {}),
+    ...(p.incomplete ? { incomplete: p.incomplete.map((s) => s.section) } : {}),
     ...(p.problem ? { problem: p.problem } : {}),
   });
   async function personaIn(baseDir, p) {
@@ -135,6 +139,10 @@ function createAiTools(h) {
         return {
           ...slim(full), kind: t.kind, content: full.text.replace(/^﻿/, ''),
           sections: full.sections.map((s) => s.heading),
+          // the scale(s) a persona check judges them on: their own, else MDP's default
+          scales: Object.fromEntries((full.scaleInfo || []).map((s) => [s.measure, { from: s.own ? 'this persona' : 'MDP\'s default', anchors: s.anchors }])),
+          ...(full.incomplete ? { incomplete: full.incomplete, incompleteNote: 'Sections still to fill — a check reads this persona mostly by what they cannot do until they are written (ask the person, or write what the decks and their remarks show, marked （想定）).' } : {}),
+          scaleNote: SCALE_NOTE,
           note: t.kind === 'presenter'
             ? 'Write the slides and the script so that THIS person can give them comfortably and in their own voice; what they do not know well must be explained to them before the talk (a presenter check / briefing).'
             : 'Write for this person: start from what they know, define what they do not, keep to what they can hold in mind.',
@@ -184,10 +192,23 @@ function createAiTools(h) {
           }
           const fields = fieldsOf(p);
           if (Object.keys(fields).length) text = personas.setPersonaFields(text, fields);
-          if (!edits.length && !appends.length && !Object.keys(fields).length) throw new Error('Nothing to change — pass `edits`, `append` or a field (title, summary, color, target, primary).');
+          // the persona's own scale(s): {satisfaction | comfort | mastery: [{value, words}] | null}
+          const scaleSet = [];
+          if (p.scale != null) {
+            if (typeof p.scale !== 'object' || Array.isArray(p.scale)) throw new Error('scale: give {satisfaction: [{value, words}, …]} (an audience persona) or {comfort: […], mastery: […]} (a presenter); null for a measure = back to MDP\'s default.');
+            for (const [measure, anchors] of Object.entries(p.scale)) {
+              text = personas.setPersonaScale(text, t.kind, measure, anchors);
+              scaleSet.push(measure);
+            }
+          }
+          if (!edits.length && !appends.length && !Object.keys(fields).length && !scaleSet.length) throw new Error('Nothing to change — pass `edits`, `append`, `scale` or a field (title, summary, color, target, primary).');
           if (text === raw) return { saved: null, note: 'No change — the persona already says that.' };
           const r = await t.svc.compute({ area: 'personas', op: 'save', path, text });
-          return { saved: path, ...(edits.length ? { replaced } : {}), ...(appends.length ? { appended: appends.length } : {}), ...(r.backup ? { backup: r.backup } : {}), persona: slim(r) };
+          return {
+            saved: path, ...(edits.length ? { replaced } : {}), ...(appends.length ? { appended: appends.length } : {}), ...(r.backup ? { backup: r.backup } : {}),
+            ...(scaleSet.length ? { scales: Object.fromEntries((r.scaleInfo || []).filter((s) => scaleSet.includes(s.measure)).map((s) => [s.measure, { from: s.own ? 'this persona' : 'MDP\'s default', anchors: s.anchors }])) } : {}),
+            persona: slim(r),
+          };
         });
       }
       case 'delete_persona': {
@@ -399,7 +420,7 @@ function createAiTools(h) {
         }
         const r = await serviceFor(baseDir).compute({
           area: 'checks', op: 'start', deck: deckPath, text: cur.text, dirs: chain, kind,
-          personas: p.personas, slides: p.slides, onlyChanged: !!p.onlyChanged, job: jobId, by,
+          personas: p.personas, slides: p.slides, onlyChanged: !!p.onlyChanged, controls: p.controls, job: jobId, by,
           lang: p.lang || (/[぀-ヿ㐀-鿿]/.test(cur.text.slice(0, 4000)) ? 'ja' : 'en'),
         });
         const one = kind === 'audience' ? 'mdp-audience-persona' : 'mdp-presenter-coach';
@@ -439,11 +460,13 @@ function createAiTools(h) {
             if (!name) throw new Error(`This check reads ${Object.keys(v.personas).map((n) => `"${n}"`).join(', ')} — not "${p.persona}".`);
             const all = await svc.listAll(await chainOf(baseDir, deckPath));
             const pp = (v.kind === 'audience' ? all.audience : all.presenter).find((x) => x.name.toLowerCase() === name.toLowerCase());
+            // the reader's own records only: what an earlier check said (carried slides) and
+            // what the deck aims at (targets) stay out of its sight
             return {
               path: deckPath, run: v.id, kind: v.kind, runStatus: v.status,
               ...checks.forPersona(v, name), ...(pp ? { file: pp.path, summary: pp.summary } : {}),
-              recorded: v.personas[name].slides, overall: v.personas[name].overall,
-              ...checks.instructionsOf(v), ...changedNote,
+              recorded: v.personas[name].slides.filter((s) => !s.carried), overall: v.personas[name].overall,
+              ...checks.instructionsOf(v, name), ...changedNote,
             };
           }
           return { path: deckPath, ...v, ...changedNote };
@@ -479,6 +502,8 @@ function createAiTools(h) {
       ...(v.metrics.cells ? { met: `${v.metrics.met} of ${v.metrics.cells}`, metShare: v.metrics.metShare, weightedMet: v.metrics.weightedMet, meanShortfall: v.metrics.meanShortfall } : {}),
       shortSlides: v.metrics.perSlide.filter((s) => s.short.length).map((s) => nowOf(v, s.slide)).filter((n) => n != null),
       ...(v.kind === 'presenter' ? { mastery: v.metrics.mastery, briefing: v.metrics.briefing } : {}),
+      // unchanged slides read again: a difference between two checks below this is noise
+      ...(v.metrics.drift && v.metrics.drift.cells ? { drift: { mean: v.metrics.drift.mean, max: v.metrics.drift.max, slides: v.metrics.drift.slides.map((n) => nowOf(v, n)).filter((n) => n != null) } } : {}),
       ...remarksOf(v),
       ...(v.stale ? { stale: true } : {}),
     } : null);

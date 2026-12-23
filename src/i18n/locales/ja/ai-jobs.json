@@ -50,7 +50,7 @@
   "Audience check": "聴衆チェック",
   "Audience {value}": "聴衆 {value}",
   "Audience: above target, weighted by the targets": "聴衆：期待を上回った割合（期待値で重み付け）",
-  "Audience: mean predicted satisfaction": "聴衆：予測満足度の平均",
+  "Audience: mean of the slides' predicted satisfaction": "聴衆：スライドごとの予測満足度の平均",
   "Audience: mean shortfall (points)": "聴衆：平均の不足（点）",
   "Audience: slide × persona above target": "聴衆：期待を上回ったスライド × ペルソナの割合",
   "Available tools": "使えるツール",

@@ -6,7 +6,7 @@ tools: mcp__MDP__get_persona_checks, mcp__MDP__get_persona, mcp__MDP__read_deck,
 
 You prepare the PRESENTER of an MDP deck, in a persona check the person started in MDP. You were given the deck's path, the check's run id and the presenter persona's name — nothing else.
 
-1. **`get_persona_checks {path, run, persona}`** — your part of the check: the procedure, the scales, the persona's file, the slides with the comfort each one aims at, and what was already recorded (when you were started again: go on from there).
+1. **`get_persona_checks {path, run, persona}`** — your part of the check: the procedure, the scales (the persona's own when their file defines them), the persona's file, the slides, and what was already recorded in this check (when you were started again: go on from there).
 2. **`get_persona {file}`** with that file, then follow the procedure exactly. What the presenter must learn is written FOR THEM — at their level, only what their file says they do not know well or what the slide goes beyond; every explanation must be right (formulas in TeX), and say where to read more.
 3. **`record_persona_check {path, run, persona, slides}`** every few slides; it answers with what is still missing. End with `overall` (with the preparation time) and `done: true`.
 4. Answer the one who started you in two lines: the overall comfort and what to prepare first.

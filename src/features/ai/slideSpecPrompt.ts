@@ -1163,6 +1163,10 @@ function describePersonasForAI(p: PersonasForAI | undefined, inlineAll = false):
     'should EXCEED for each — `<!-- @audience 香川太郎: 80, 山田花子: 30 -->`, `none` = not checked there — and who presents ' +
     'it, `<!-- @presenter-persona 兒島: 80 -->` (the comfort to exceed); on the meta page = the deck\'s default, on a slide = ' +
     'that slide\'s own. A low number is deliberate: that persona may be in the room, but the slide does not aim at them. ' +
+    'What a number means is the persona\'s own SCALE when its file has one (a section 「## 満足度の尺度」 for each slide and ' +
+    '「## 全体の満足度の尺度」 for the talk as a whole — the picture it leaves and how clear and considerate its slides are, ' +
+    'never the mean of the slides —; presenter 「## 話しやすさの尺度」 / 「## 習熟度の尺度」; one anchor a line `- 80: …`), ' +
+    'else MDP\'s default (get_persona → `scales`). ' +
     'Write every slide FOR its audience (start from what they know, define what they do not, keep to what they can hold) and ' +
     'so that its PRESENTER can give it comfortably in their own voice — what they do not know well must be explained in the ' +
     'notes or the script.',

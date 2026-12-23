@@ -9,7 +9,7 @@ import { announceAiChange } from '../aiEvents';
 import { requestAiJob } from '../jobs/aiJobRequest';
 import { PersonaAvatar } from './PersonaAvatar';
 import { usePersonaList } from './usePersonas';
-import type { Persona, PersonaKind, PersonaList } from './personaTypes';
+import type { Persona, PersonaKind, PersonaList, ScaleMeasure } from './personaTypes';
 import './personas.css';
 import { N_, t, tRich, translate, useLang } from '../../../i18n';
 
@@ -17,6 +17,8 @@ import { N_, t, tRich, translate, useLang } from '../../../i18n';
 const PALETTE = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626', '#4d7c0f', '#9333ea', '#0f766e'];
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,63}$/u;
 const KIND_LABEL: Record<PersonaKind, string> = { audience: N_('Audience'), presenter: N_('Presenter') };
+// what a persona check measures (app/personaScales.cjs) — the Checks panel's words
+const MEASURE_LABEL: Record<ScaleMeasure, string> = { satisfaction: N_('Satisfaction'), overall: N_('Overall satisfaction'), comfort: N_('Comfort'), mastery: N_('Mastery') };
 const fieldSx = {
   '& .MuiInputBase-input': { color: 'var(--app-text)', fontSize: '0.82rem' },
   '& .MuiInputLabel-root': { color: 'var(--app-text-muted)', fontSize: '0.8rem' },
@@ -95,6 +97,12 @@ export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: stri
                 {x.title}
                 {defaults.has(x.name.toLowerCase()) && <span className="mdp-ai-chip" title={kind === 'audience' ? t('In a deck\'s default audience') : t('A deck\'s default presenter')}>{t('default')}</span>}
                 {x.legacy && <span className="mdp-ai-chip" title={t('In the old audience/ folder')}>{t('old folder')}</span>}
+                {x.scales && Object.keys(x.scales).length > 0 && (
+                  <span className="mdp-ai-chip" data-chip="own-scale" title={t('Judged on its own scale (a scale section in its file)')}>{t('own scale')}</span>
+                )}
+                {x.incomplete && x.incomplete.length > 0 && (
+                  <span className="mdp-ai-chip warn" data-chip="to-fill" title={t('Sections still to fill: {sections}', { sections: x.incomplete.map((s) => s.section).join(', ') })}>{t('to fill')}</span>
+                )}
                 {x.problem && <span className="mdp-ai-chip warn" title={x.problem}>!</span>}
               </span>
               <span className="mdp-persona-row-sum">{x.summary || <em>{t('no summary')}</em>}</span>
@@ -295,6 +303,11 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
       </div>
       {legacy && <div className="mdp-ai-card" style={{ fontSize: 12.5, margin: '6px 0' }}>{tRich('In the old <0>audience/</0> folder — copy it to <1>audience-persona/</1> (the Personas list) to edit it here.', { 0: <code />, 1: <code /> })}</div>}
       {p.problem && <div className="mdp-ai-hint" style={{ color: 'var(--app-warning, #b26a00)' }}>{p.problem}</div>}
+      {p.incomplete && p.incomplete.length > 0 && (
+        <div className="mdp-ai-card mdp-persona-incomplete" style={{ fontSize: 12.5, margin: '6px 0' }}>
+          {t('Sections still to fill: {sections}. Until they are written, a check knows this persona mostly by what they cannot do.', { sections: p.incomplete.map((s) => s.section).join(', ') })}
+        </div>
+      )}
       <fieldset disabled={legacy || busy} className="mdp-persona-fields">
         <TextField size="small" fullWidth label={t('Shown name')} placeholder={p.name} value={draft.title} onChange={(e) => set({ title: e.target.value })} sx={{ ...fieldSx, mt: 1 }} inputProps={{ 'data-field': 'title' }} />
         <TextField size="small" fullWidth label={t('Summary (one line)')} value={draft.summary} onChange={(e) => set({ summary: e.target.value })} sx={{ ...fieldSx, mt: 1 }} inputProps={{ 'data-field': 'summary' }} />
@@ -318,6 +331,7 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
             control={<Checkbox size="small" checked={draft.primary} onChange={(e) => set({ primary: e.target.checked })} />}
             label={p.kind === 'audience' ? t('In a deck\'s default audience') : t('A deck\'s default presenter')} />
         </div>
+        <ScaleBox persona={p} body={draft.body} onAdd={(section) => set({ body: withSection(draft.body, section) })} />
         <div className="mdp-ai-section-title" style={{ marginTop: 10 }}>{t('Who they are (Markdown)')}</div>
         <TextField multiline minRows={10} maxRows={30} fullWidth size="small" value={draft.body} onChange={(e) => set({ body: e.target.value })}
           sx={{ ...fieldSx, '& .MuiInputBase-input': { color: 'var(--app-text)', fontSize: '0.8rem', fontFamily: 'var(--app-font-mono, monospace)', lineHeight: 1.5 } }} inputProps={{ 'data-field': 'body' }} />
@@ -334,6 +348,50 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
         <Button size="small" onClick={() => ai?.openFile(path)} sx={{ textTransform: 'none' }}>{t('Open file')}</Button>
         <Button size="small" color="error" disabled={busy} onClick={() => void remove()} sx={{ textTransform: 'none' }} data-act="delete">{t('Delete')}</Button>
       </div>
+    </div>
+  );
+};
+
+/** A section appended to a persona's text, a blank line before it. */
+const withSection = (body: string, section: string) => `${body.replace(/\s+$/, '')}\n\n${section.replace(/\s+$/, '')}\n`;
+
+/** The scales a check judges this persona on (app/personaScales.cjs): its own — a section
+ *  「## 満足度の尺度」 (presenter 「## 話しやすさの尺度」, 「## 習熟度の尺度」) in its text —, else
+ *  MDP's default, which one button writes into the text to be made the persona's own. As
+ *  the file is saved: a scale edited in the text shows here after Save. */
+const ScaleBox: React.FC<{ persona: Persona; body: string; onAdd: (section: string) => void }> = ({ persona, body, onAdd }) => {
+  useLang();
+  const info = persona.scaleInfo || [];
+  if (!info.length) return null;
+  return (
+    <div className="mdp-persona-scales" data-scales>
+      <div className="mdp-ai-section-title" style={{ marginTop: 10 }}>{t('Scale')}</div>
+      <div className="mdp-ai-hint">{persona.kind === 'audience'
+        ? t('What the numbers of a check mean for this persona; the target above is on this scale.')
+        : t('What the numbers of a check mean for this presenter; the target above is a comfort on this scale.')}</div>
+      {info.map((s) => {
+        const written = body.includes(`## ${s.heading}`);
+        return (
+          <div key={s.measure} className="mdp-persona-scale" data-measure={s.measure} data-own={s.own ? '1' : '0'}>
+            <div className="mdp-persona-scale-head">
+              <span className="mdp-persona-scale-name">{t(MEASURE_LABEL[s.measure])}</span>
+              <span className="mdp-ai-chip">{s.own ? t('this persona\'s') : t('MDP\'s default')}</span>
+              {!s.own && s.section && (
+                written
+                  ? <span className="mdp-ai-hint">{t('In the text — save to use it')}</span>
+                  : (
+                    <Tooltip title={t('Writes this scale into the text below as a section of its own, to be adjusted for this persona and saved')}>
+                      <Button size="small" onClick={() => onAdd(s.section!)} sx={{ textTransform: 'none', py: 0 }} data-act="add-scale">{t('Make it this persona\'s')}</Button>
+                    </Tooltip>
+                  )
+              )}
+            </div>
+            <ul className="mdp-persona-scale-anchors">
+              {s.anchors.map((a) => <li key={a.value}><b>{a.value}</b> {a.words}</li>)}
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 };

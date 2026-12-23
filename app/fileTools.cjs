@@ -5,7 +5,7 @@
 // Claude touching the NAS directly — and Claude Code asking the person each time.
 //   read_file / write_file / patch_file / patch_files — text files (a lesson plan, a
 //       flow, a skill, a glossary, a figure's .svg, a CSV …), BOM and line endings kept
-//   put_file    — a figure, a PDF, a zip or a recording: copied from the AI's own temp
+//   put_file    — a figure, a PDF, a zip, an Office file or a recording: copied from the AI's own temp
 //       files (`from`), sent as base64, or copied from another workspace file (`copy`)
 //   list_files  — names, sizes, times (and md5) of a folder, optionally by glob
 //   delete_file — moved into .mdp/mcp-backups/deleted (never gone)
@@ -56,11 +56,21 @@ const MAGIC = {
   mp3: (b) => b.slice(0, 3).toString('latin1') === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0),
   wav: (b) => riff(b, 'WAVE'),
   ogg: (b) => b.slice(0, 4).toString('latin1') === 'OggS',
+  // Office files (2026-12-23: an exercise workbook had to go round as a zip): a zip that
+  // is an Office Open XML package of that kind. Files with macros (xlsm, docm, pptm) are
+  // not taken.
+  xlsx: (b) => isOoxml(b, 'xl/'),
+  docx: (b) => isOoxml(b, 'word/'),
+  pptx: (b) => isOoxml(b, 'ppt/'),
 };
+function isOoxml(b, part) {
+  return MAGIC.zip(b) && b.includes('[Content_Types].xml') && b.includes(part) && !b.includes('vbaProject.bin');
+}
 const BINARY_KIND = {
   png: 'png', jpg: 'jpg', jpeg: 'jpg', gif: 'gif', webp: 'webp', bmp: 'bmp', ico: 'ico', avif: 'avif',
   pdf: 'pdf', zip: 'zip', mp4: 'mp4', m4v: 'mp4', m4a: 'mp4', mov: 'mov', webm: 'webm',
   mp3: 'mp3', wav: 'wav', ogg: 'ogg', oga: 'ogg', opus: 'ogg',
+  xlsx: 'xlsx', docx: 'docx', pptx: 'pptx',
 };
 
 const READ_MAX_BYTES = 8 * 1024 * 1024;     // read_file: larger text is not something to read whole
@@ -269,8 +279,8 @@ function createFileTools(h) {
     return fs.readFileSync(src);
   }
 
-  // Bytes for a destination: a picture / PDF / zip / recording must BE one (its first
-  // bytes), a text type must be UTF-8 text. Returns the text for a text type.
+  // Bytes for a destination: a picture / PDF / zip / Office file / recording must BE one
+  // (its first bytes; an Office file's parts), a text type must be UTF-8 text. Returns the text for a text type.
   function checkBytes(rel, buf, where = '') {
     const ext = extOf(rel);
     if (ext === 'svg') {
@@ -288,7 +298,7 @@ function createFileTools(h) {
       if (buf.includes(0) || d.nonUtf8) throw new Error(`${where}"${rel}": not UTF-8 text. Nothing was written.`);
       return { text: d.text, fmt: d };
     }
-    throw new Error(`${where}"${rel}": put_file writes pictures (svg png jpg gif webp bmp ico avif), PDF, zip, recordings (mp4 m4v mov webm mp3 wav m4a ogg opus) and text files — not ".${ext || '(no extension)'}". Nothing was written.`);
+    throw new Error(`${where}"${rel}": put_file writes pictures (svg png jpg gif webp bmp ico avif), PDF, zip, Office files without macros (xlsx docx pptx), recordings (mp4 m4v mov webm mp3 wav m4a ogg opus) and text files — not ".${ext || '(no extension)'}". Nothing was written.`);
   }
 
   async function handle(method, p, baseDir) {

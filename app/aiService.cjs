@@ -21,6 +21,7 @@
 // The renderer never parses a persona, a paradigm or a plan directive itself.
 
 const personas = require('./personas.cjs');
+const personaScales = require('./personaScales.cjs');
 const plan = require('./deckPlan.cjs');
 const skills = require('./skills.cjs');
 const jobsLib = require('./aiJobs.cjs');
@@ -97,7 +98,12 @@ function createAiService(io) {
     const parts = personaPathParts(path);
     const text = await readText(path);
     const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), parts.name, parts.kind);
-    return { ...p, path, configDir: parts.cdir, ...(p.icon ? { iconPath: `${parts.cdir}/${parts.sub}/${p.icon}` } : {}), ...(parts.legacy ? { legacy: true } : {}), text };
+    // the scales a check judges this persona on — its own, else MDP's default (with the
+    // section that would make the default its own, for the editor's "write it in")
+    const lang = personaScales.hasJapanese(text) ? 'ja' : 'en';
+    const scaleInfo = personaScales.effectiveScales(parts.kind, p.scales, lang)
+      .map((s) => ({ ...s, ...(s.own ? {} : { section: personaScales.sectionText(parts.kind, s.measure, s.anchors, lang) }) }));
+    return { ...p, scaleInfo, path, configDir: parts.cdir, ...(p.icon ? { iconPath: `${parts.cdir}/${parts.sub}/${p.icon}` } : {}), ...(parts.legacy ? { legacy: true } : {}), text };
   }
   // Write a persona text keeping the file's BOM / line ends.
   async function writePersonaText(path, text) {
@@ -480,21 +486,29 @@ function createAiService(io) {
       const text = await deckTextOf(req, deck);
       const { all, ctx } = await planContext(req.dirs);
       const planView = plan.deckPlan(String(text).replace(/^\uFEFF/, ''), ctx);
+      const known = kind === 'audience' ? all.audience : all.presenter;
+      // each persona's own scale (its file's 「## 満足度の尺度」 …) — kept in the run
+      const scales = Object.fromEntries(known.filter((p) => p.scales).map((p) => [p.name, p.scales]));
       return mutateAi(deck, (ai) => {
         const previous = checks.checksOf(ai)[kind][0] || null;
         const run = checks.newRun({
           kind, deck, text, planView, personas: req.personas, slides: req.slides, by: req.by, job: req.job,
-          lang: req.lang, onlyChanged: !!req.onlyChanged, previous,
+          lang: req.lang, onlyChanged: !!req.onlyChanged, previous, scales, controls: req.controls,
         });
         checks.putRun(ai, run);
-        const known = kind === 'audience' ? all.audience : all.presenter;
         const personaList = Object.keys(run.personas).map((n) => {
           const p = known.find((x) => x.name.toLowerCase() === n.toLowerCase());
-          return { ...checks.forPersona(run, n), ...(p ? { file: p.path, summary: p.summary } : { problem: `no ${kind} persona "${n}" in this folder — read the deck as the name suggests, or fix the plan` }) };
+          return {
+            ...checks.forPersona(run, n),
+            ...(p ? { file: p.path, summary: p.summary } : { problem: `no ${kind} persona "${n}" in this folder — read the deck as the name suggests, or fix the plan` }),
+            ...(p && p.incomplete ? { incomplete: p.incomplete } : {}),
+          };
         });
+        const unfilled = personaList.filter((x) => x.incomplete);
         return {
           run: checks.summary(run), personas: personaList, ...checks.instructionsOf(run),
           ...(planView.problems.length ? { planProblems: planView.problems } : {}),
+          ...(unfilled.length ? { incompleteNote: `${unfilled.map((x) => x.persona).join(', ')}: their file has sections still to fill (${unfilled.map((x) => x.incomplete.map((s) => s.section).join(', ')).join('; ')}) — a reader then knows them mostly by what they cannot do. Tell the person; the check runs all the same.` } : {}),
         };
       });
     },

@@ -114,6 +114,7 @@
 .mdp-chk-bubble-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; font-size: 12px; }
 .mdp-chk-bubble-name { font-weight: 600; font-size: 12.5px; }
 .mdp-chk-val { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mdp-chk-overall { display: inline-flex; align-items: baseline; gap: 4px; cursor: help; }
 .mdp-chk-of { color: var(--app-text-muted); font-variant-numeric: tabular-nums; }
 .mdp-chk-shortfall { font-size: 11.5px; color: var(--app-text-secondary); }
 .mdp-chk-say {
@@ -163,6 +164,7 @@
 .mdp-chk-brief-slide { margin: 6px 0 10px; padding-top: 6px; border-top: 1px dashed var(--app-border); }
 .mdp-chk-brief-slide > .mdp-chk-brief { margin-left: 4px; }
 .mdp-chk-start-title { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+.mdp-chk-start-warn { color: var(--app-warning, #b26a00); }
 
 /* a thumbnail's mark (slides below an audience persona's target in the newest check) */
 .mdp-thumb-chk {

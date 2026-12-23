@@ -106,3 +106,12 @@
 .mdp-plan-pop { padding: 10px 12px; min-width: 240px; max-width: 340px; font-size: 12.5px; color: var(--app-text); background: var(--app-bg-elevated); }
 .mdp-plan-pop .mdp-ai-row { flex-wrap: wrap; }
 .mdp-plan-problems { padding: 6px 10px; border-top: 1px solid var(--app-border); max-height: 30%; overflow: auto; font-size: 12px; }
+/* the scales a check judges the persona on (ScaleBox) */
+.mdp-persona-scales { margin-top: 4px; }
+.mdp-persona-scale { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--app-border-subtle); border-radius: 6px; }
+.mdp-persona-scale[data-own="1"] { border-color: var(--app-accent, #2563eb); }
+.mdp-persona-scale-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mdp-persona-scale-name { font-size: 12.5px; font-weight: 600; color: var(--app-text); }
+.mdp-persona-scale-anchors { margin: 4px 0 0; padding-left: 0; list-style: none; font-size: 12px; color: var(--app-text-muted); }
+.mdp-persona-scale-anchors li { margin: 1px 0; }
+.mdp-persona-scale-anchors b { display: inline-block; min-width: 2.2em; text-align: right; margin-right: 6px; color: var(--app-text); font-variant-numeric: tabular-nums; }

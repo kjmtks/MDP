@@ -16,6 +16,8 @@
 //   ---
 //   # 香川太郎
 //   ## 誰か … (the template's sections; free Markdown)
+//   ## 満足度の尺度   (optional: the persona's own scale, one `- 80: …` line per anchor —
+//                     app/personaScales.cjs; a presenter: 話しやすさの尺度 / 習熟度の尺度)
 //
 // They cascade like glossaries and skills: root→nearest, a nearer `.mdp`'s file of the
 // same NAME replaces a parent's (the author, 2026-12-17: 上位の.mdpを取り込みつつ同名は
@@ -29,6 +31,7 @@
 // Shared by app/aiService.cjs (the app's IPC / web endpoint) and the MCP tools.
 
 const { parseFrontmatter, strayProblem, setFrontmatterLine, yamlScalar, splitFrontmatter } = require('./skills.cjs');
+const scalesLib = require('./personaScales.cjs');
 
 const KINDS = {
   audience: { dir: 'audience-persona', legacyDir: 'audience', label: 'audience persona' },
@@ -84,6 +87,10 @@ function parsePersona(text, fileName, kind) {
   if (data.color != null && data.color !== '' && !color) problems.push(`color "${clean(data.color, 40)}" is not #rrggbb`);
   if (data.target != null && data.target !== '' && targetOf(data.target) == null) problems.push(`target "${clean(data.target, 40)}" is not 0–100`);
   if (icon && (!ICON_EXT_RE.test(icon) || /[\\/]/.test(icon))) problems.push(`icon "${icon}" must be an image file (png, jpg, gif, webp, svg) in the persona's own folder`);
+  // the persona's own scale(s) — a section 「## 満足度の尺度」 … (app/personaScales.cjs)
+  const sc = scalesLib.parseScales(sections, kind);
+  problems.push(...sc.problems);
+  const incomplete = incompleteSections(sections, kind);
   return {
     kind,
     name: fileName,
@@ -96,6 +103,8 @@ function parsePersona(text, fileName, kind) {
     primary: truthy(data.primary),
     body: body.trim(),
     sections,
+    ...(Object.keys(sc.scales).length ? { scales: sc.scales } : {}),
+    ...(incomplete.length ? { incomplete } : {}),
     ...(hasFrontmatter ? {} : { noFrontmatter: true }),
     ...(problems.length ? { problem: problems.join('; ') } : {}),
   };
@@ -179,6 +188,37 @@ const PRESENTER_SECTIONS = [
   ['苦手なこと・避けたいこと', '言いにくい言い回し，やりたくない演出．'],
   ['準備に使える時間', '一回の発表の準備にかけられる時間の目安．'],
 ];
+
+// A template section left to fill (2026-12-23): a check reads such a persona mostly by
+// what it cannot do — the audience persona ふつうの2年生 had 関心・動機「（作者が書き足す）」
+// and これまでの反応「（まだ記録がない．日付と回を添えて書き足す）」. Empty = only the
+// template's hint (a comment) or nothing; placeholder = a whole line in brackets that says
+// it is still to be written.
+const TODO_RE = /書き足|追記|未記入|記入する|まだ|TODO|TBD|to be (?:written|added|filled)|not yet|fill (?:it )?in/i;
+const PLACEHOLDER_LINE_RE = /^(?:[-*+・]\s*)?[（(][^（）()]*[）)]$/;
+function incompleteSections(sections, kind) {
+  const names = new Set((kind === 'presenter' ? PRESENTER_SECTIONS : AUDIENCE_SECTIONS).map(([h]) => h));
+  const out = [];
+  for (const s of sections || []) {
+    if (!names.has(s.heading)) continue;
+    // a bare bullet ("- ") holds nothing either
+    const lines = String(s.text || '').replace(/<!--[\s\S]*?-->/g, '').split('\n').map((l) => l.trim()).filter((l) => l && !/^[-*+・]$/.test(l));
+    if (!lines.length) { out.push({ section: s.heading, why: 'empty' }); continue; }
+    const ph = lines.find((l) => PLACEHOLDER_LINE_RE.test(l) && TODO_RE.test(l));
+    if (ph) out.push({ section: s.heading, why: 'placeholder', text: ph.replace(/^[-*+・]\s*/, '').slice(0, 120) });
+  }
+  return out;
+}
+
+/** A persona text with its own scale of `measure` (satisfaction; comfort, mastery) set to
+ *  `anchors` ([{value, words}]) or removed (null → MDP's default again). */
+function setPersonaScale(text, kind, measure, anchors) {
+  const k = kindOf(kind);
+  const ms = scalesLib.measuresOf(k);
+  if (!ms.some((m) => m.id === measure)) throw new Error(`scale: ${k === 'presenter' ? 'a presenter' : 'an audience'} persona has the scale${ms.length > 1 ? 's' : ''} ${ms.map((m) => m.id).join(' and ')} — not "${measure}".`);
+  const list = anchors == null ? null : scalesLib.anchorsArg(anchors, measure);
+  return scalesLib.setScaleSection(String(text == null ? '' : text).replace(/^\uFEFF/, ''), k, measure, list);
+}
 
 /** A new persona file (frontmatter + the kind's sections, each with a hint). */
 function personaTemplate(kind, { name, title, summary, color, target, primary } = {}) {
@@ -269,5 +309,5 @@ module.exports = {
   kindOf, checkName, colorFor, targetOf,
   parsePersona, listPersonas, defaultPersonas, findPersona, personaTemplate,
   setPersonaFields, checkPersonaText, sanitizeSvg, imageKind,
-  AUDIENCE_SECTIONS, PRESENTER_SECTIONS,
+  AUDIENCE_SECTIONS, PRESENTER_SECTIONS, incompleteSections, setPersonaScale,
 };

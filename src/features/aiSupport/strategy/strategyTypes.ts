@@ -197,7 +197,7 @@ export const META_WORDS = [
   N_('Audience: above target, weighted by the targets'),
   N_('Audience: slide × persona above target'),
   N_('Audience: mean shortfall (points)'),
-  N_('Audience: mean predicted satisfaction'),
+  N_('Audience: mean of the slides\' predicted satisfaction'),
   N_('Presenter: slides comfortable (≥ target)'),
   N_('Presenter: comfortable, weighted by the targets'),
   N_('Presenter: mean mastery'),

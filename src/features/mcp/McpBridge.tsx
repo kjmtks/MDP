@@ -37,10 +37,19 @@ import { specExtrasFor } from '../aiSupport/personas/personaApi';
 import { editorFormOf, type DiskSync, type SaveResult } from '../fileTree/hooks/useFileManager';
 import { invalidateSvg } from '../slide/inlineSvg';
 import { describeChanges, merge3 } from './merge3';
+import { slideLineBreaks, type LineBreakFinding } from './lineBreaks';
+import { checkHandout, type HandoutCheck } from './answerLeaks';
 import { N_, translate } from '../../i18n';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Slide = any;
+
+// measure_slides: a slide's content box may report 1–2 px past its edge from layout
+// rounding alone (2026-12-23: overflowY 1 on every measure of one slide, nothing cut).
+const OVERFLOW_SLACK = 2;
+// measure_slides' line breaks (lineBreaks.ts): how many are listed, and what they mean.
+const BREAK_LIST_MAX = 80;
+const BREAKS_NOTE = 'Line breaks to look at; only wraps count, never a line the author broke. warn: punct-start = a comma, full stop or closing bracket begins a line (it follows inline math); short-tail = the last line of a wrapped block is 5 full-width characters or fewer; heading-wraps = a heading takes more than one line. info: kana-start = a line begins inside a phrase — a particle or an auxiliary cut off from the word before it, or the kana of a word split across the lines (okurigana) — judge it on the slide (render_slide_image): a break inside a word is ordinary Japanese typesetting. Ways out: cut, rephrase, or keep words together with <span style="white-space: nowrap">…</span>.';
 
 // What an asset is called in the confirmation the person sees (confirmAssetWrite); only
 // that dialog is translated — everything this file returns goes to an AI client.
@@ -391,7 +400,9 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
 
   // ---- measurement: hidden full-size SlideViews → layout metrics ---------------
   // Three complementary "fullness" measures per slide:
-  //   overflowX/Y — px of content CLIPPED beyond the fixed slide box (scroll extents).
+  //   overflowX/Y — px of content CLIPPED beyond the fixed slide box (scroll extents);
+  //                 1–2 px are layout rounding (a slide reported overflowY 1 on every
+  //                 measure whatever was cut) and count as 0.
   //   fillX/fillY — how far content EXTENDS across the width/height (0..1).
   //   coverage    — fraction of the slide AREA actually painted: text is measured
   //                 per line box (Range API), plus images/svg/canvas and boxes with
@@ -402,8 +413,9 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
 
     const measureContent = (content: HTMLElement, W: number, H: number) => {
       const crect = content.getBoundingClientRect();
-      const overflowY = Math.max(0, content.scrollHeight - content.clientHeight);
-      const overflowX = Math.max(0, content.scrollWidth - content.clientWidth);
+      const clipped = (px: number) => (px > OVERFLOW_SLACK ? px : 0);
+      const overflowY = clipped(content.scrollHeight - content.clientHeight);
+      const overflowX = clipped(content.scrollWidth - content.clientWidth);
       const GX = 96; const GY = 54;
       const grid = new Uint8Array(GX * GY);
       let maxRight = 0; let maxBottom = 0; let any = false;
@@ -467,13 +479,15 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
         const n = Number(box.dataset.mcpSlide); // already the 1-based slide number
         const content = box.querySelector<HTMLElement>('.slide-content');
         if (!content) return;
-        results.push({ slide: n, ...measureContent(content, width, height) });
+        // the line breaks a reader trips on (lineBreaks.ts) — read on the same layout
+        const breaks = slideLineBreaks(content);
+        results.push({ slide: n, ...measureContent(content, width, height), ...(breaks.length ? { breaks } : {}) });
       });
       results.sort((a, b) => a.slide - b.slide);
       measureJob.resolve({
         slideSize: { width, height },
         slides: results,
-        note: 'overflowX/overflowY > 0 px = content CLIPPED (split or shorten that slide). fillX/fillY = how far content extends across the width/height (0..1); fillY < ~0.5 leaves the lower half unused. coverage = fraction of the slide area actually painted (text line boxes, images, framed boxes); compare slides against the deck’s own typical value — a much lower outlier will look empty. Async/interactive embeds are approximated.',
+        note: 'overflowX/overflowY > 0 px = content CLIPPED (split or shorten that slide; 1–2 px of layout rounding count as 0). fillX/fillY = how far content extends across the width/height (0..1); fillY < ~0.5 leaves the lower half unused. coverage = fraction of the slide area actually painted (text line boxes, images, framed boxes); compare slides against the deck’s own typical value — a much lower outlier will look empty. Async/interactive embeds are approximated.',
       });
     })()
       .catch((e) => measureJob.reject(e))
@@ -707,6 +721,9 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
       let switched = false;
       let printed: { answers: string } | null = null;
       let report: PrintReport | null = null;
+      // the slides a handout was printed from (answers hidden): its answers are looked
+      // for in the PDF afterwards (answerLeaks.ts)
+      let handoutSlides: Slide[] | null = null;
       try {
         if (want && start.answers.has && (want === 'hide') !== start.answers.hidden) {
           const old = start.slides;
@@ -720,6 +737,7 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
           await new Promise((r) => setTimeout(r, 500));
         }
         const cc = ctxRef.current;
+        if (cc.answers.has && cc.answers.hidden) handoutSlides = cc.slides;
         report = await cc.exportPdf(output);
         printed = { answers: cc.answers.has ? (cc.answers.hidden ? 'hidden (a handout: each answer a blank of its size)' : 'shown') : 'the deck has no @answer' };
       } finally {
@@ -738,8 +756,19 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
       if (report?.missingImages.length) warnings.push(`${report.missingImages.length} picture(s) could not be loaded and are BLANK in the PDF: ${report.missingImages.join(', ')} — check each path (a raw-HTML <img src> is relative to the deck's folder), then export again.`);
       if (report?.loadingImages.length) warnings.push(`Still loading when the PDF was printed (may be blank): ${report.loadingImages.join(', ')}.`);
       if (report?.fontsPending) warnings.push('The fonts had not finished loading after 10 s — look at the text with inspect_pdf.');
+      let handout: HandoutCheck | null = null;
+      if (handoutSlides) {
+        try {
+          const shown = await ctxRef.current.slidesWithAnswers(false);
+          handout = await checkHandout(output, handoutSlides.map((s: Slide) => s.html || ''), shown.map((s: Slide) => s.html || ''));
+          if (handout.answerLeaks) warnings.push(`Words of the answers on slide(s) ${handout.answerLeaks.map((l) => l.slide).join(', ')} are in the handout's text (\`answerLeaks\`) — look at those pages with inspect_pdf {text: true} and export again.`);
+        } catch (e) {
+          warnings.push(`The handout could not be read back to look for its answers' words (${e instanceof Error ? e.message : String(e)}) — look at its text with inspect_pdf {text: true}.`);
+        }
+      }
       return {
         saved: output, deck: d.path, ...printed,
+        ...(handout || {}),
         ...(report?.missingImages.length ? { missingImages: report.missingImages } : {}),
         ...(report?.loadingImages.length ? { loadingImages: report.loadingImages } : {}),
         ...(before.has ? { answersAfter: { ...after, restored } } : {}),
@@ -812,8 +841,10 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
   unknown modules/themes/effects and bad parameters deterministically; (2)
   measure_slides — overflowX/overflowY > 0 px means clipped content (split or
   shorten); fillY < ~0.5 leaves the lower half unused; coverage far below the deck's
-  typical value looks empty; (3) render_slide_image / render_deck_overview for a
-  visual check. Re-run until clean.
+  typical value looks empty; \`breaks\` lists line breaks to look at (a comma or a
+  closing bracket starting a line, a last line of a few characters, a wrapped
+  heading); (3) render_slide_image / render_deck_overview for a visual check. Re-run
+  until clean.
 - **Spend few tokens.** Orient with get_deck_outline (cheap), not read_deck. Read
   only the slides you need (\`read_deck slides:[n]\`) and measure only what you changed
   (\`measure_slides slides:[n]\`). Set notes/scripts/times across a deck in ONE
@@ -1501,6 +1532,25 @@ Match the user's style throughout (cached profile if present, else get_style_sam
           const isIssue = (r: { overflowX?: number; overflowY?: number; empty?: boolean }) =>
             (r.overflowX || 0) > 0 || (r.overflowY || 0) > 0 || !!r.empty;
           const issues = rows.filter(isIssue);
+          // The line breaks are not issues — each is judged on the slide —: listed
+          // together, the ones against the rules first, and left out of the issue rows.
+          const breakList: (LineBreakFinding & { slide: number })[] = rows.flatMap(
+            (r) => ((r.breaks || []) as LineBreakFinding[]).map((b) => ({ slide: r.slide as number, ...b })),
+          );
+          const warnBreaks = breakList.filter((b) => b.level === 'warn');
+          const breaks = breakList.length ? {
+            breaks: {
+              warn: warnBreaks.length, info: breakList.length - warnBreaks.length,
+              list: [...warnBreaks, ...breakList.filter((b) => b.level !== 'warn')].slice(0, BREAK_LIST_MAX),
+              ...(breakList.length > BREAK_LIST_MAX ? { more: breakList.length - BREAK_LIST_MAX } : {}),
+              note: BREAKS_NOTE,
+            },
+          } : {};
+          const withoutBreaks = (r: Record<string, unknown>) => {
+            const o = { ...r };
+            delete o.breaks;
+            return o;
+          };
           const fontNote = missingFontNote(cc.fontRequirements || []);
           const head = {
             deck: d.path, totalSlides: d.slideCount, measured: rows.length,
@@ -1510,11 +1560,12 @@ Match the user's style throughout (cached profile if present, else get_style_sam
             // check_deck reads the editor's state from here (the deck is open now).
             ...(params.answers === 'deck' && cc.answers.has ? { answersState: answersState() } : {}),
           };
-          if (params.all) return { ...head, rows };
+          if (params.all) return { ...head, rows, ...breaks };
           return {
             ...head,
-            issues,
+            issues: issues.map(withoutBreaks),
             ...(issues.length ? {} : { ok: `no overflow/empty among the ${rows.length} measured slide(s)` }),
+            ...breaks,
           };
         }
         case 'renderSlideImage': {

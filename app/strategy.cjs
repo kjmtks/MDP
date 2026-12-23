@@ -63,7 +63,9 @@ const METRICS = {
   'audience.weightedMet': { label: 'Audience: above target, weighted by the targets', unit: 'share', source: 'audience', key: 'weightedMet' },
   'audience.metShare': { label: 'Audience: slide × persona above target', unit: 'share', source: 'audience', key: 'metShare' },
   'audience.meanShortfall': { label: 'Audience: mean shortfall (points)', unit: 'points', source: 'audience', key: 'meanShortfall' },
-  'audience.mean': { label: 'Audience: mean predicted satisfaction', unit: 'points', source: 'audience', key: 'mean' },
+  // the mean over slides × personas — NOT the satisfaction with the whole talk, which a reader
+  // judges on its own at the end (personaChecks: overall; 2026-12-23)
+  'audience.mean': { label: 'Audience: mean of the slides\' predicted satisfaction', unit: 'points', source: 'audience', key: 'mean' },
   'presenter.metShare': { label: 'Presenter: slides comfortable (≥ target)', unit: 'share', source: 'presenter', key: 'metShare' },
   'presenter.weightedMet': { label: 'Presenter: comfortable, weighted by the targets', unit: 'share', source: 'presenter', key: 'weightedMet' },
   'presenter.mastery': { label: 'Presenter: mean mastery', unit: 'points', source: 'presenter', key: 'mastery' },

@@ -188,10 +188,10 @@ const KINDS = {
     subagents: true,
     agents: (job, server) => kitAgent('mdp-audience-persona', server),
     steps: (job) => [
-      `1. start_persona_check {${checkArgs(job, 'audience')}} — it returns the run's id, each persona with its file and its slides (with the target each slide aims at for them), the reading procedure and the scale.`,
+      `1. start_persona_check {${checkArgs(job, 'audience')}} — it returns the run's id, each persona with its file and the slides it reads (never their targets: a reader told what a slide aims at leans toward it), the reading procedure and the scale.`,
       '2. Each persona reads the deck on its own: give every persona to the subagent mdp-audience-persona — all of them at once when you can — with only the deck path, the run id and the persona\'s name; it reads its part of the check and records its own results. Without that subagent, read as each persona yourself, one after another, following the procedure, and record with record_persona_check as you go.',
       '3. update_ai_job as each persona finishes (progress {done, total} = the personas).',
-      '4. get_persona_checks {path, run} for the numbers. The summary for the person: the share of slide × persona that exceed their target (weighted by the targets), the slides that fall short and for whom (at most five lines), and each persona\'s overall line as they said it. Do not change the deck.',
+      '4. get_persona_checks {path, run} for the numbers. The summary for the person: the share of slide × persona that exceed their target (weighted by the targets), the slides that fall short and for whom (at most five lines), and each persona\'s overall line as they said it. When the run read control slides again (\`drift\`), say how far they moved: a difference between two checks smaller than that is chance. Do not change the deck.',
     ],
   },
   presenterCheck: {
@@ -201,7 +201,7 @@ const KINDS = {
     subagents: true,
     agents: (job, server) => kitAgent('mdp-presenter-coach', server),
     steps: (job) => [
-      `1. start_persona_check {${checkArgs(job, 'presenter')}} — it returns the run's id, the presenter persona(s) with the file and the slides (with the comfort each slide aims at), the procedure and the scales.`,
+      `1. start_persona_check {${checkArgs(job, 'presenter')}} — it returns the run's id, the presenter persona(s) with the file and the slides they read (not the comfort each one aims at), the procedure and the scales.`,
       '2. Give each presenter persona to the subagent mdp-presenter-coach with only the deck path, the run id and the persona\'s name; it records its own results. Without that subagent, do it yourself following the procedure, recording with record_persona_check as you go.',
       '3. get_persona_checks {path, run} for the numbers. The summary for the person: how many slides they can give comfortably (against the target), the slides to prepare first, the preparation time, and the three things to understand first. Do not change the deck — the presenter decides.',
     ],
@@ -246,6 +246,7 @@ function checkArgs(job, kind) {
     ...(Array.isArray(p.personas) && p.personas.length ? [`personas: ${JSON.stringify(p.personas)}`] : []),
     ...(p.slides ? [`slides: ${JSON.stringify(p.slides)}`] : []),
     ...(p.onlyChanged ? ['onlyChanged: true'] : []),
+    ...(p.onlyChanged && Number.isInteger(p.controls) ? [`controls: ${p.controls}`] : []),
   ].join(', ');
 }
 

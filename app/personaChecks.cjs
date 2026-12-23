@@ -17,7 +17,8 @@
 // プレゼンを行う場合，発表者自身もよくわかっていないのだ．そこの解決が実はしんどい．」).
 
 const review = require('./review.cjs');
-const { splitBlocks } = require('./deckBlocks.cjs');
+const { splitBlocks, withoutPresenterParts } = require('./deckBlocks.cjs');
+const scalesLib = require('./personaScales.cjs');
 
 const KINDS = ['audience', 'presenter'];
 const KEEP = { audience: 8, presenter: 5 };   // runs kept per deck, newest first
@@ -35,6 +36,17 @@ function fnv(s) {
 const PLAN_RE = /<!--[ \t]*@(?:audience|presenter-persona|paradigms?)(?=[\s>]|-->)[\s\S]*?-->/g;
 const blockHash = (block) => fnv(String(block || '').replace(PLAN_RE, '').replace(/\s+/g, ' ').trim());
 const deckHash = (text) => fnv(norm(text));
+// An AUDIENCE check's hashes (runs with hv 2, 2026-12-23) cover only what the audience sees
+// and hears — the screen and the script: a change to the notes, the time budget, an @id or
+// the story's marks leaves its predictions valid (v6 → v7 of ビッグデータ解析 第10回: p.12
+// changed only in its @note and was read again — 71 → 65 with the same screen and script).
+// A presenter check keeps `blockHash` (the notes are the presenter's).
+const HASH_VERSION = 2;
+const audienceHash = (block) => fnv(withoutPresenterParts(String(block || '')).replace(/\s+/g, ' ').trim());
+const slideHashOf = (run) => (run && run.kind === 'audience' && run.hv >= 2 ? audienceHash : blockHash);
+const deckHashOf = (run, text) => (run && run.kind === 'audience' && run.hv >= 2
+  ? fnv(withoutPresenterParts(norm(text)).replace(/\s+/g, ' ').trim())
+  : deckHash(text));
 /** Width in full-width characters (Latin, digits, half-width kana = ½). */
 function lineWidth(s) {
   let w = 0;
@@ -58,63 +70,26 @@ const rand = () => Math.random().toString(36).slice(2, 6);
 const lc = (s) => String(s).toLowerCase();
 
 // ---- the scales (the same words for the AI and the person) ---------------------------
-const SCALES = {
-  satisfaction: {
-    en: [
-      [0, 'lost or put off — stops listening'],
-      [20, 'hardly follows; confused or bored'],
-      [40, 'follows with effort; takes little away'],
-      [60, 'understands what the slide says; no complaint'],
-      [80, 'understands it and is convinced; it was worth hearing'],
-      [100, 'understands, is convinced, and found it interesting — would tell someone'],
-    ],
-    ja: [
-      [0, '置いていかれた．聞くのをやめる'],
-      [20, 'ほとんどわからない．混乱か退屈'],
-      [40, 'なんとかついていくが，得るものは少ない'],
-      [60, '言っていることはわかった．不満はない'],
-      [80, 'わかって納得した．聞く価値があった'],
-      [100, 'わかって納得し，面白かった．人に話したくなる'],
-    ],
-  },
-  comfort: {
-    en: [
-      [0, 'cannot give this slide — does not understand it, or cannot say it'],
-      [20, 'would read the script aloud and fear every question'],
-      [40, 'can give it after real preparation; stiff'],
-      [60, 'can give it in their own words; some questions would be hard'],
-      [80, 'gives it comfortably, in their own style; answers most questions'],
-      [100, 'enjoys giving it; it shows their strengths'],
-    ],
-    ja: [
-      [0, 'このスライドは話せない．わかっていないか，言えない'],
-      [20, '台本を読み上げるだけ．質問が怖い'],
-      [40, 'しっかり準備すれば話せる．ぎこちない'],
-      [60, '自分の言葉で話せる．答えにくい質問もある'],
-      [80, '自分らしく気持ちよく話せる．たいていの質問に答えられる'],
-      [100, '話すのが楽しい．持ち味が出る'],
-    ],
-  },
-  mastery: {
-    en: [
-      [0, 'could not answer a basic question about it'],
-      [20, 'can only repeat what the slide says'],
-      [40, 'answers the likely questions after preparing'],
-      [60, 'answers the likely questions now'],
-      [80, 'answers follow-up questions too, with examples'],
-      [100, 'knows it deeply — any question, and the field around it'],
-    ],
-    ja: [
-      [0, '基本的な質問にも答えられない'],
-      [20, 'スライドに書いてあることしか言えない'],
-      [40, '準備すれば，出そうな質問に答えられる'],
-      [60, '出そうな質問にいま答えられる'],
-      [80, '突っ込んだ質問にも例を挙げて答えられる'],
-      [100, '深く知っている．周りの分野の質問まで受けられる'],
-    ],
-  },
-};
-const scaleOf = (name, lang) => SCALES[name][lang === 'en' ? 'en' : 'ja'].map(([value, words]) => ({ value, words }));
+// MDP's defaults (app/personaScales.cjs); a persona file may define its own — a run keeps
+// the scale each persona was judged on (`personas[name].scale`, only when its own).
+const SCALES = scalesLib.DEFAULTS;
+const scaleOf = (name, lang) => scalesLib.defaultScale(name, lang);
+// keyed as the records are: a slide's `predicted`, the run's `overall` (its `predicted`, the
+// satisfaction with the talk as a whole — never a mean of the slides'); comfort, mastery
+const MEASURE_KEYS = { audience: [['satisfaction', 'predicted'], ['overall', 'overall']], presenter: [['comfort', 'comfort'], ['mastery', 'mastery']] };
+/** The scale a persona of a run is judged on, keyed as its records are (predicted,
+ *  overall; comfort, mastery): its own where its file has one, else MDP's default. */
+function scaleFor(run, name) {
+  const own = (name && run.personas[name] && run.personas[name].scale) || {};
+  return Object.fromEntries(MEASURE_KEYS[run.kind].map(([m, key]) => [key, own[m] ? own[m].map((a) => ({ ...a })) : scaleOf(m, run.lang)]));
+}
+/** The measures a persona of a run judges on its own scale ([] = MDP's defaults). */
+const ownScales = (run, name) => Object.keys((name && run.personas[name] && run.personas[name].scale) || {});
+/** Where each scale of `scaleFor` comes from, for the reader. */
+function scaleFromOf(run, name) {
+  const own = new Set(ownScales(run, name));
+  return Object.fromEntries(MEASURE_KEYS[run.kind].map(([m, key]) => [key, own.has(m) ? 'the persona file' : 'MDP\'s default']));
+}
 
 // ---- which slides a run reads, for whom ---------------------------------------------
 /** "3-7, 10" | [3, 4] | {from, to} → a test, or null for every slide. */
@@ -169,9 +144,13 @@ const targetValue = (run, t, name) => (run.kind === 'audience'
 /**
  * A run of a check, before anything is recorded. `previous` = the newest run of this kind
  * (for `onlyChanged`: a slide whose text has not changed since keeps what that run
- * recorded — `carried` — and only the others are read again).
+ * recorded — `carried` — and only the others are read again). `scales` = the personas'
+ * own scales ({name: {satisfaction | comfort | mastery: [{value, words}]}}, from their
+ * files) — kept in the run, so its numbers keep their meaning when a file changes later.
+ * `controls` (onlyChanged; default 2): that many unchanged slides are read again like the
+ * others, to show how much a prediction moves when nothing changed (`metrics.drift`).
  */
-function newRun({ kind, deck, text, planView, personas, slides, by, job, lang, onlyChanged, previous, now = new Date() }) {
+function newRun({ kind, deck, text, planView, personas, slides, by, job, lang, onlyChanged, previous, scales, controls, now = new Date() }) {
   if (!KINDS.includes(kind)) throw new Error('kind must be "audience" or "presenter".');
   const targets = targetsOf(kind, planView, { personas, slides });
   if (!targets.length) {
@@ -180,47 +159,81 @@ function newRun({ kind, deck, text, planView, personas, slides, by, job, lang, o
       : 'No slide of this deck has a presenter persona. Name one first (set_slide_plan: @presenter-persona on the meta page).');
   }
   const blocks = splitBlocks(norm(text));
-  for (const t of targets) t.h = blockHash(blocks[t.slide]);
   const names = [...new Set(targets.flatMap((t) => (kind === 'audience' ? t.audience.map((a) => a.name) : [t.presenter.name])))];
+  const own = (n) => {
+    const key = scales && Object.keys(scales).find((k) => lc(k) === lc(n));
+    const s = key ? scales[key] : null;
+    const keep = Object.fromEntries(MEASURE_KEYS[kind].map(([m]) => m).filter((m) => s && Array.isArray(s[m]) && s[m].length >= 2).map((m) => [m, s[m].map((a) => ({ value: a.value, words: a.words }))]));
+    return Object.keys(keep).length ? { scale: keep } : {};
+  };
   const run = {
     id: `${kind === 'audience' ? 'ac' : 'pc'}-${stamp(now)}-${rand()}`,
     kind, at: now.toISOString(), deck, by: by || 'ai', ...(job ? { job: String(job) } : {}),
     lang: lang === 'en' ? 'en' : 'ja',
-    deckHash: deckHash(text), status: 'running',
+    hv: HASH_VERSION,
+    status: 'running',
     ...(onlyChanged ? { onlyChanged: true } : {}),
     targets,
-    personas: Object.fromEntries(names.map((n) => [n, { status: 'pending', slides: [], overall: null }])),
+    personas: Object.fromEntries(names.map((n) => [n, { status: 'pending', slides: [], overall: null, ...own(n) }])),
     ...(kind === 'presenter' ? { understood: {} } : {}),
   };
-  if (onlyChanged && previous && previous.kind === kind) carryOver(run, previous, blocks);
+  run.deckHash = deckHashOf(run, text);
+  const hash = slideHashOf(run);
+  for (const t of targets) t.h = hash(blocks[t.slide]);
+  if (onlyChanged && previous && previous.kind === kind) {
+    const n = controls == null || controls === '' ? 2 : Math.max(0, Math.min(5, Math.round(Number(controls)) || 0));
+    carryOver(run, previous, blocks, n);
+  }
   for (const n of names) if (!plannedFor(run, n).some((t) => !t.carried)) run.personas[n].status = 'done';
   run.status = names.every((n) => run.personas[n].status === 'done') ? 'done' : 'running';
   return run;
 }
 
-// a slide unchanged since `previous` keeps that run's records (marked `carried`)
-function carryOver(run, previous, blocks) {
+/** `k` of `n` positions spread over the list (the first, the middle, the last …). */
+function spread(n, k) {
+  const out = new Set();
+  if (n <= 0 || k <= 0) return out;
+  const m = Math.min(n, k);
+  for (let i = 0; i < m; i++) out.add(Math.min(n - 1, Math.floor(((i + 0.5) * n) / m)));
+  return out;
+}
+
+// A slide unchanged since `previous` keeps that run's records (marked `carried`) — as the
+// previous run's own hash sees it (a run before hash version 2 counted its notes too).
+// `controls` of them are read again instead (`t.control` = what `previous` said there).
+function carryOver(run, previous, blocks, controls = 0) {
   const facts = review.slideFacts(blocks);
+  const prevHash = slideHashOf(previous);
   const prevNow = new Map(); // current slide → the previous run's target
   for (const t of previous.targets || []) {
     const l = review.locate({ slide: t.slide, id: t.id, heading: t.heading }, facts);
     if (l.slide && l.sure) prevNow.set(l.slide, t);
   }
+  const unchanged = [];
   for (const t of run.targets) {
     const old = prevNow.get(t.slide);
-    if (!old || old.h !== t.h) continue;
+    if (!old || old.h !== prevHash(blocks[t.slide])) continue;
     let all = true;
     const copies = [];
     for (const name of run.kind === 'audience' ? t.audience.map((a) => a.name) : [t.presenter.name]) {
       const prevName = Object.keys(previous.personas || {}).find((n) => lc(n) === lc(name));
-      const rec = prevName && previous.personas[prevName].slides.find((s) => s.slide === old.slide);
+      const rec = prevName && previous.personas[prevName].slides.find((s) => s.slide === old.slide && !s.unplanned);
       if (!rec) { all = false; break; }
-      copies.push([name, { ...rec, slide: t.slide, carried: true }]);
+      copies.push([name, rec]);
     }
-    if (!all) continue;
-    t.carried = true;
-    for (const [name, rec] of copies) run.personas[name].slides.push(rec);
+    if (all) unchanged.push([t, copies]);
   }
+  const picked = spread(unchanged.length, controls);
+  unchanged.forEach(([t, copies], i) => {
+    if (picked.has(i)) {
+      t.control = Object.fromEntries(copies.map(([name, rec]) => [name, run.kind === 'audience'
+        ? { predicted: rec.predicted }
+        : { comfort: rec.comfort, mastery: rec.mastery }]));
+      return;
+    }
+    t.carried = true;
+    for (const [name, rec] of copies) run.personas[name].slides.push({ ...rec, slide: t.slide, carried: true });
+  });
   for (const n of namesOf(run)) run.personas[n].slides.sort((a, b) => a.slide - b.slide);
 }
 
@@ -467,7 +480,35 @@ function metrics(run) {
     const prep = namesOf(run).map((n) => run.personas[n].overall && run.personas[n].overall.prepMinutes).filter((x) => Number.isFinite(x));
     if (prep.length) out.prepMinutes = prep.reduce((a, b) => a + b, 0);
   }
+  const drift = driftOf(run);
+  if (drift) out.drift = drift;
   return out;
+}
+
+/** The control slides of an `onlyChanged` run — unchanged slides read again — against what
+ *  the previous run said there: how far a prediction moves when nothing changed (the
+ *  reading's own noise). A difference between two runs smaller than this says nothing.
+ *  null when the run has no control slide. */
+function driftOf(run) {
+  const slides = run.targets.filter((t) => t.control).map((t) => t.slide);
+  if (!slides.length) return null;
+  const items = [];
+  for (const t of run.targets) {
+    if (!t.control) continue;
+    for (const [name, before] of Object.entries(t.control)) {
+      const n = namesOf(run).find((x) => lc(x) === lc(name));
+      const rec = n && run.personas[n].slides.find((s) => s.slide === t.slide && !s.unplanned && !s.carried);
+      if (!rec) continue;
+      items.push(run.kind === 'audience'
+        ? { slide: t.slide, name: n, before: before.predicted, after: rec.predicted, diff: Math.abs(rec.predicted - before.predicted) }
+        : { slide: t.slide, name: n, before: before.comfort, after: rec.comfort, diff: Math.abs(rec.comfort - before.comfort), masteryBefore: before.mastery, masteryAfter: rec.mastery });
+    }
+  }
+  return {
+    slides, cells: items.length,
+    ...(items.length ? { mean: Math.round((items.reduce((a, x) => a + x.diff, 0) / items.length) * 10) / 10, max: Math.max(...items.map((x) => x.diff)) } : {}),
+    items,
+  };
 }
 
 /** The briefing's items (presenter): one per thing to learn and per likely question —
@@ -492,17 +533,20 @@ function view(run, text) {
   const blocks = splitBlocks(norm(text));
   const facts = review.slideFacts(blocks);
   const where = nowMap(run, facts);
+  const hash = slideHashOf(run);
   const located = run.targets.map((t) => {
     const now = where.get(t.slide);
-    return { slide: t.slide, now: now || null, changed: now ? blockHash(blocks[now]) !== t.h : true };
+    return { slide: t.slide, now: now || null, changed: now ? hash(blocks[now]) !== t.h : true };
   });
   const missing = {};
   for (const n of namesOf(run)) { const m = missingFor(run, n); if (m.length) missing[n] = m; }
   return {
     ...run,
     metrics: metrics(run),
+    // the scale each persona was judged on (its own, or MDP's default) — for the person
+    scales: Object.fromEntries(namesOf(run).map((n) => [n, { ...scaleFor(run, n), own: ownScales(run, n) }])),
     located,
-    stale: deckHash(text) !== run.deckHash,
+    stale: deckHashOf(run, text) !== run.deckHash,
     changedSlides: located.filter((l) => l.changed).map((l) => l.slide),
     ...(Object.keys(missing).length ? { missing } : {}),
   };
@@ -517,6 +561,7 @@ function remarksNow(run, text) {
   const blocks = splitBlocks(norm(text));
   const facts = review.slideFacts(blocks);
   const where = nowMap(run, facts);
+  const hash = slideHashOf(run);
   const out = [];
   for (const name of namesOf(run)) {
     for (const s of run.personas[name].slides) {
@@ -526,7 +571,7 @@ function remarksNow(run, text) {
       let changed = false;
       if (t) {
         now = where.get(t.slide) || null;
-        changed = now ? blockHash(blocks[now]) !== t.h : true;
+        changed = now ? hash(blocks[now]) !== t.h : true;
       } else if (s.at) {
         const l = review.locate(s.at, facts);
         now = l.slide && (l.sure || !where.claimed.has(l.slide)) ? l.slide : null;
@@ -552,7 +597,7 @@ function summary(run) {
     status: run.status, ...(run.onlyChanged ? { onlyChanged: true } : {}),
     slides: run.targets.length,
     personas: namesOf(run).map((n) => ({ name: n, status: run.personas[n].status, recorded: run.personas[n].slides.filter((s) => !s.unplanned).length, planned: plannedFor(run, n).length })),
-    metrics: { cells: m.cells || 0, planned: m.planned, ...(m.cells ? { met: m.met, metShare: m.metShare, weightedMet: m.weightedMet, meanShortfall: m.meanShortfall, mean: m.mean } : {}), ...(run.kind === 'presenter' ? { mastery: m.mastery, briefing: m.briefing, ...(m.prepMinutes != null ? { prepMinutes: m.prepMinutes } : {}) } : {}) },
+    metrics: { cells: m.cells || 0, planned: m.planned, ...(m.cells ? { met: m.met, metShare: m.metShare, weightedMet: m.weightedMet, meanShortfall: m.meanShortfall, mean: m.mean } : {}), ...(run.kind === 'presenter' ? { mastery: m.mastery, briefing: m.briefing, ...(m.prepMinutes != null ? { prepMinutes: m.prepMinutes } : {}) } : {}), ...(m.drift && m.drift.cells ? { drift: { mean: m.drift.mean, max: m.drift.max, cells: m.drift.cells } } : {}) },
   };
 }
 
@@ -578,16 +623,16 @@ const PROCEDURE = {
   audience: [
     'You read this deck AS ONE audience persona — their file says who they are: what they know and do not, what surprises them, how much they can keep in mind, what they care about. Predict how satisfied THEY leave each slide, as they would live the talk — not as a reviewer who knows where it goes.',
     '1. get_persona {file} — read the whole file, and take their point of view from now on.',
-    '2. Read the deck IN ORDER, two or three slides at a time (read_deck {path, slides: [1, 2, 3], story: false}: the slide, its script and notes — story: false leaves out the deck\'s story marks, the plan the audience never sees), WITHOUT looking ahead — the persona does not know what comes next. The script (@script) is what they hear; the slide is what they see; render_slide_image when the look matters (a figure, a formula, a crowded slide). Keep what was said before as they would — and lose what they would lose (their file says how much they keep).',
+    '2. Read the deck IN ORDER, two or three slides at a time (read_deck {path, slides: [1, 2, 3], view: "audience"}: the slide and its script as the audience meets them — view: "audience" leaves out what only the presenter has: the notes, the time budget, the ids, the deck\'s plan and its story marks), WITHOUT looking ahead — the persona does not know what comes next. The script (@script) is what they hear; the slide is what they see; render_slide_image when the look matters (a figure, a formula, a crowded slide). Keep what was said before as they would — and lose what they would lose (their file says how much they keep). Read nothing else about the deck: no earlier check, no review, no notes.',
     '3. For each slide planned for this persona (`yourSlides`), record:',
-    '   - predicted: 0–100 on the scale — how satisfied the persona is when the slide ends.',
+    '   - predicted: 0–100 on `scale.predicted` — how satisfied the persona is when the slide ends. The scales are the persona\'s own when their file defines them (`scaleFrom` says); judge by their words.',
     '   - line: what they would say or think, in their own voice, ONE short sentence (about 40 full-width characters at most) — the gist of the opinion; the person sees it first.',
     '   - opinion: the opinion in full (Markdown; formulas in TeX as \\(…\\), never Unicode): what worked for them, where they lost track and why, what they did not believe.',
     '   - tags: a few words (lost, too fast, bored, got it, convinced, surprised …) in the persona\'s language.',
     '   - suggestion: what would raise THIS persona\'s satisfaction on this slide (short; optional).',
-    '   - remarks (optional, at most 2–3 on a slide): what the persona says AT a place of the slide — pinned there on the person\'s preview: [{kind, target, quote, line, detail}]. kind: question (what they would ask there) | stuck (where they lose track) | comment | praise (what worked for them). target = WHERE, as get_focus_targets {path, slide} names it (a #name first, else 「the words as shown」, item:…, cell:…, math:N, fig:…); quote = the words there as shown; line = their voice, one short sentence; detail = more (Markdown; formulas as \\(…\\)). Where the slide falls short of the target first; none where nothing stands out.',
-    '   The target is what the slide AIMS at for this persona — never bend a prediction toward it. A low target says the slide is not for them: predict honestly all the same.',
-    '4. record_persona_check {path, run, persona, slides: [...]} every two to four slides (the person watches the results arrive), and at the end with overall {predicted, line, retelling — three sentences: what this persona would tell a friend the talk was about} and done: true.',
+    '   - remarks (optional, at most 2–3 on a slide): what the persona says AT a place of the slide — pinned there on the person\'s preview: [{kind, target, quote, line, detail}]. kind: question (what they would ask there) | stuck (where they lose track) | comment | praise (what worked for them). target = WHERE, as get_focus_targets {path, slide} names it (a #name first, else 「the words as shown」, item:…, cell:…, math:N, fig:…); quote = the words there as shown; line = their voice, one short sentence; detail = more (Markdown; formulas as \\(…\\)). Where the persona was least satisfied first; none where nothing stands out.',
+    '   Predict what the persona would feel, nothing else: you are not told what the deck aims at for them (MDP compares your numbers with its targets afterwards).',
+    '4. record_persona_check {path, run, persona, slides: [...]} every two to four slides (the person watches the results arrive), and at the end with overall {retelling, predicted, line} and done: true. Write the retelling first — three sentences: what this persona would tell a friend the talk was about. Then overall.predicted, 0–100 on `scale.overall`: the persona\'s satisfaction with the talk as a whole — the overall judgement of the picture the slides built in their head (the retelling: is it connected, is it right, does the main point stand out) and of how clear and considerate the slides\' expression was. It is NOT the mean of your slide numbers; judge it from the retelling and the talk as a whole. line = what they say about the whole talk, one short sentence.',
     'Write line, opinion, tags and retelling in the language of the persona file.',
   ],
   presenter: [
@@ -595,8 +640,8 @@ const PROCEDURE = {
     '1. get_persona {file} — read the whole file.',
     '2. Read the deck in order with its script (read_deck; get_narration has the lines as spoken). The folder\'s skills and paradigms (bootstrap lists them) and the story (get_story) say why each slide is there.',
     '3. For each slide planned for this presenter (`yourSlides`), record:',
-    '   - comfort 0–100 (scale): can they give it in their own words and style?',
-    '   - mastery 0–100 (scale): can they answer the questions it invites?',
+    '   - comfort 0–100 on `scale.comfort`: can they give it in their own words and style?',
+    '   - mastery 0–100 on `scale.mastery`: can they answer the questions it invites? (The scales are the persona\'s own when their file defines them; judge by their words.)',
     '   - line: what the presenter would say about giving this slide, in their voice, ONE short sentence (about 40 full-width characters at most).',
     '   - toLearn: what THEY must understand before giving it — only what their file says they do not know well, or what the slide goes beyond: [{topic, explain, source?}]; explain = a short explanation written for them, at their level (Markdown; formulas as \\(…\\)); source = where to read more (a book\'s section, a paper, an earlier lecture). Nothing they already know.',
     '   - questions: what the audience is likely to ask here, each with a good answer: [{q, a}] (one to three; none when nothing is likely).',
@@ -607,29 +652,36 @@ const PROCEDURE = {
   ],
 };
 
-/** What start_persona_check / get_persona_checks give the AI for one persona of a run. */
+/** What start_persona_check / get_persona_checks give the AI for one persona of a run.
+ *  No targets (2026-12-23): a reader told what a slide aims at for them may lean toward
+ *  it — MDP compares the numbers with the targets afterwards. The control slides of an
+ *  `onlyChanged` run are among `yourSlides` like any other. */
 function forPersona(run, name) {
   const mine = plannedFor(run, name);
-  const got = new Set(run.personas[name].slides.filter((s) => !s.unplanned).map((s) => s.slide));
+  const got = new Set(run.personas[name].slides.filter((s) => !s.unplanned && !s.carried).map((s) => s.slide));
+  const own = ownScales(run, name);
   return {
     persona: name,
     status: run.personas[name].status,
-    yourSlides: mine.filter((t) => !t.carried).map((t) => ({ slide: t.slide, ...(t.page ? { page: t.page } : {}), heading: t.heading, target: targetValue(run, t, name), ...(got.has(t.slide) ? { recorded: true } : {}) })),
+    yourSlides: mine.filter((t) => !t.carried).map((t) => ({ slide: t.slide, ...(t.page ? { page: t.page } : {}), heading: t.heading, ...(got.has(t.slide) ? { recorded: true } : {}) })),
     ...(mine.some((t) => t.carried) ? { carried: mine.filter((t) => t.carried).map((t) => t.slide) } : {}),
+    ...(own.length ? { scale: scaleFor(run, name), scaleFrom: scaleFromOf(run, name) } : {}),
   };
 }
-function instructionsOf(run) {
+/** The procedure and the scale — the persona's own when `name` is given and its file
+ *  defines one, else MDP's default. */
+function instructionsOf(run, name) {
+  const n = name ? namesOf(run).find((x) => lc(x) === lc(name)) : null;
   return {
     procedure: PROCEDURE[run.kind].join('\n'),
-    scale: run.kind === 'audience'
-      ? { predicted: scaleOf('satisfaction', run.lang) }
-      : { comfort: scaleOf('comfort', run.lang), mastery: scaleOf('mastery', run.lang) },
+    scale: scaleFor(run, n),
+    ...(n && ownScales(run, n).length ? { scaleFrom: scaleFromOf(run, n) } : {}),
   };
 }
 
 module.exports = {
-  KINDS, KEEP, LINE_MAX, SCALES, scaleOf, REMARK_KINDS, REMARKS_MAX, remarksNow,
-  slideFilter, targetsOf, newRun, record, missingFor, metrics, briefingKeys, view, summary,
+  KINDS, KEEP, LINE_MAX, SCALES, scaleOf, scaleFor, ownScales, REMARK_KINDS, REMARKS_MAX, remarksNow,
+  slideFilter, targetsOf, newRun, record, missingFor, metrics, driftOf, briefingKeys, view, summary,
   checksOf, findRun, putRun, forPersona, instructionsOf,
-  deckHash, blockHash, lineWidth,
+  deckHash, blockHash, audienceHash, slideHashOf, HASH_VERSION, lineWidth,
 };

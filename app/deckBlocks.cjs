@@ -38,4 +38,35 @@ function splitBlocks(md) {
   return blocks;
 }
 
-module.exports = { advanceComment, splitBlocks };
+// What only the presenter has — never seen or heard by the audience (2026-12-23): the
+// speaker notes, the time budget, the anchor id, the plan's directives (whom a slide is
+// for, with the satisfaction it aims at) and the story's marks (the design behind the
+// slides). An audience persona reads a deck without them (read_deck view: "audience"), and
+// a persona check counts a slide as changed only when what remains changed
+// (app/personaChecks.cjs). `@presenter` (the cover's name) and `@timer` stay.
+// (the name ends at a space, a colon or the comment's end — a module `@audience-poll` or
+// `@timer` is not one of them)
+const PRESENTER_ONLY_RE = /<!--[ \t]*@(?:note|time|id|audience|presenter-persona|paradigms?|knowledge|story|beat|branch)(?=[\s:>]|-->)[\s\S]*?-->/g;
+
+/** The deck (or one block) without what only the presenter has. Outside code fences only:
+ *  a slide that SHOWS such a directive in a code block keeps it. */
+function withoutPresenterParts(text) {
+  const lines = String(text == null ? '' : text).split('\n');
+  const out = [];
+  let outside = [];
+  let inCode = false;
+  const flush = () => {
+    if (outside.length) out.push(outside.join('\n').replace(PRESENTER_ONLY_RE, ''));
+    outside = [];
+  };
+  for (const line of lines) {
+    const fence = line.trim().startsWith('```');
+    if (inCode) { out.push(line); if (fence) inCode = false; continue; }
+    if (fence) { flush(); out.push(line); inCode = true; continue; }
+    outside.push(line);
+  }
+  flush();
+  return out.join('\n');
+}
+
+module.exports = { advanceComment, splitBlocks, withoutPresenterParts, PRESENTER_ONLY_RE };
