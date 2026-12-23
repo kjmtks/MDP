@@ -2,7 +2,7 @@
 // findings in the UI's language (their `text` is English for the AI), a beat's name,
 // a slide's place.
 import { t, N_ } from '../../../i18n';
-import type { StoryFinding, StorySlide, StoryView } from './storyTypes';
+import type { KgHead, KgLine, StoryFinding, StorySlide, StoryView } from './storyTypes';
 
 const P = (f: StoryFinding, k: string) => String(f.params?.[k] ?? '');
 /** The graph a finding of a graph's own analysis is about, by its file name. */
@@ -13,12 +13,6 @@ const G = (f: StoryFinding) => { const g = P(f, 'graph'); return g.split('/').po
 export function findingText(f: StoryFinding): string {
   switch (f.code) {
     case 'kg-unreadable': return t('The knowledge graph {path} cannot be read: {error}', { path: P(f, 'path'), error: P(f, 'error') });
-    // the graphs' own analysis (app/knowledge.cjs analyzeKnowledge)
-    case 'kg-edge-dangling': return t('{graph}: the link {source} → {target} names no node "{missing}"', { graph: G(f), source: P(f, 'source'), target: P(f, 'target'), missing: P(f, 'missing') });
-    case 'kg-prereq-cycle': return t('{graph}: the prerequisites go round — {nodes}; something must come first', { graph: G(f), nodes: P(f, 'nodes') });
-    case 'kg-isolated': return t('{graph}: linked to nothing — {nodes}', { graph: G(f), nodes: P(f, 'nodes') });
-    case 'kg-no-material': return t('{graph}: no summary or content yet — {nodes}', { graph: G(f), nodes: P(f, 'nodes') });
-    case 'kg-same-label': return t('{graph}: two nodes are called "{label}" ({ids})', { graph: G(f), label: P(f, 'label'), ids: P(f, 'ids') });
     case 'misplaced': return Number(f.params?.slide) === 0
       ? t('@{directive} belongs on a slide, not on the meta page — ignored', { directive: P(f, 'directive') })
       : t('@{directive} belongs on the meta page (it is on slide {slide}) — ignored', { directive: P(f, 'directive'), slide: P(f, 'slide') });
@@ -27,12 +21,9 @@ export function findingText(f: StoryFinding): string {
     case 'ref-no-kg': return t('#ids are used, but the deck names no knowledge graph — attach one in the overview (@knowledge on the meta page)');
     case 'ref-unknown': return t('#{ref} ({where}) is in no knowledge graph the deck names', { ref: P(f, 'ref'), where: P(f, 'where') });
     case 'ref-ambiguous': return t('#{ref} is in several graphs ({paths}) — the first is used', { ref: P(f, 'ref'), paths: P(f, 'paths') });
-    case 'prereq-later': return t('Beat {beat} uses {node} before what it needs, {need} (beat {later})', { beat: P(f, 'beat'), node: P(f, 'node'), need: P(f, 'need'), later: P(f, 'later') });
-    case 'prereq-missing': return t('Beat {beat} uses {node}, which needs {need} — the route never visits it and the story sheet does not assume it', { beat: P(f, 'beat'), node: P(f, 'node'), need: P(f, 'need') });
-    case 'redisplay': return t('Beat {beat} builds on {node}, last on screen at beat {last} — bring it back here (its name and the line that matters)', { beat: P(f, 'beat'), node: P(f, 'node'), last: P(f, 'last') });
+    case 'ref-renamed': return t('#{ref} ({where}) is called #{now} in its graph now — the old id still finds it; ✎ on the chip writes the new one', { ref: P(f, 'ref'), where: P(f, 'where'), now: P(f, 'now') });
     case 'goal-branch-only': return t('The goal {goal} is reached only off the route (a branch) — the audience following the route never gets there', { goal: P(f, 'goal') });
     case 'goal-unvisited': return t('The route never reaches the goal {goal}', { goal: P(f, 'goal') });
-    case 'goal-needs': return t('To reach {goal} the audience needs {nodes} — the route neither visits nor assumes it', { goal: P(f, 'goal'), nodes: P(f, 'nodes') });
     case 'flat': return t('{count} beats in a row without the audience\'s question (beats {beats}) — what does the audience want to know there?', { count: P(f, 'count'), beats: P(f, 'beats') });
     case 'no-question': return t('No audience question (問い) on beats {beats}', { beats: P(f, 'beats') });
     case 'no-insight': return t('No insight (腹落ち) on beats {beats}', { beats: P(f, 'beats') });
@@ -41,8 +32,54 @@ export function findingText(f: StoryFinding): string {
     case 'beat-skeleton': return t('No slide made yet for beats {beats}', { beats: P(f, 'beats') });
     case 'before-first-beat': return t('{pages}: before the first beat — in no beat', { pages: P(f, 'pages') });
     case 'branch-from-unknown': return t('The branch {branch} goes off from "{from}", which is no beat', { branch: P(f, 'branch'), from: P(f, 'from') });
-    default: return f.text;
+    default:
+      // a local graph MDP writes, laid out the older way: MDP lays it out at its next write
+      if (f.code === 'kg-layout' && f.params?.msg == null) {
+        return P(f, 'details')
+          ? t('{graph}: not in the current layout ({details}) — MDP lays the file out so the next time it writes it', { graph: G(f), details: P(f, 'details') })
+          : t('{graph}: not in the current layout — MDP lays the file out so the next time it writes it', { graph: G(f) });
+      }
+      // a graph's own check (app/kgFormat.cjs check — the portal's): its words as the portal writes
+      // them; a kind found more than three times comes once with the count
+      if (f.code.startsWith('kg-') && f.params?.msg != null) {
+        const n = Number(f.params?.count) || 0;
+        return n > 1 ? `${G(f)}: ${P(f, 'msg')}${t(' ({n} more)', { n: n - 1 })}` : `${G(f)}: ${P(f, 'msg')}`;
+      }
+      return f.text;
   }
+}
+
+/** A relation's look and a node's origin in the UI's words (the file keeps the format's words). */
+export const LINE_NAMES: Record<KgLine, string> = { solid: N_('solid line'), dashed: N_('dashed line'), dotted: N_('dotted line'), thick: N_('thick line') };
+export const HEAD_NAMES: Record<KgHead, string> = { end: N_('head at the end'), both: N_('heads at both ends'), none: N_('no head') };
+export const ORIGIN_NAMES: Record<string, string> = { '既存': N_('known in the field (既存)'), '独自': N_('our own (独自)') };
+
+/** The relation names to offer for a relation of graph `kg`: its own names, most used
+ *  first, each with the arrow it most often has — then the other graphs' names
+ *  (≡ app/kgFormat.cjs relationStats / suggestRelations). */
+export function relationSuggestions(view: StoryView, kg: string): { name: string; count: number; line: KgLine; head: KgHead; other?: boolean }[] {
+  const stats = (keep: (e: { kg: string }) => boolean) => {
+    const by = new Map<string, { name: string; count: number; arrows: Map<string, number> }>();
+    for (const e of view.map.edges) {
+      if (e.type !== 'kg' || !keep(e) || !e.relation) continue;
+      if (!by.has(e.relation)) by.set(e.relation, { name: e.relation, count: 0, arrows: new Map() });
+      const st = by.get(e.relation)!;
+      st.count += 1;
+      const a = `${e.line || 'solid'} ${e.head || 'end'}`;
+      st.arrows.set(a, (st.arrows.get(a) || 0) + 1);
+    }
+    return [...by.values()].sort((x, y) => y.count - x.count).map((st) => {
+      let best = 'solid end';
+      let most = -1;
+      for (const [a, c] of st.arrows) if (c > most) { best = a; most = c; }
+      const [line, head] = best.split(' ') as [KgLine, KgHead];
+      return { name: st.name, count: st.count, line, head };
+    });
+  };
+  const own = stats((e) => e.kg === kg);
+  const got = new Set(own.map((x) => x.name));
+  const others = stats((e) => e.kg !== kg).filter((x) => !got.has(x.name)).map((x) => ({ ...x, other: true }));
+  return [...own, ...others].slice(0, 40);
 }
 
 /** The kinds offered as quick choices (a kind is free words). */

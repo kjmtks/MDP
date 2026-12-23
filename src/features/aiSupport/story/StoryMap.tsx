@@ -1,11 +1,13 @@
 // The story's map (a lazy chunk: @xyflow/react + @dagrejs/dagre load only when the Story
-// panel shows it). The KNOWLEDGE GRAPHS are the ground: their nodes and their links
-// (thin, grey, each with its relation). The deck's ROUTE is drawn over them — a thick
-// line through the nodes its beats visit, in the beats' order, numbered on each node —
-// and its side paths and branches as dashed lines. What the route never visits is
-// faded; the deck's own words (not in a graph) are dashed boxes, an #id no graph has is
-// red. Where a node stands is the graph's (its file) or the deck's (its own words); a
-// node never placed is laid out by dagre from the route and the links.
+// panel shows it). The KNOWLEDGE GRAPHS are the ground: their nodes and their relations
+// (faint, each drawn with its own line and head, its name on it). The deck's ROUTE is
+// drawn over them — a thick line through the nodes its beats visit, in the beats' order,
+// numbered on each node — and its side paths and branches as dashed lines. What the route
+// never visits is faded; the deck's own words (not in a graph) are dashed boxes, an #id no
+// graph has is red. Which of the graphs' nodes are drawn is the panel's scope (around the
+// route, down to a level, all — mapScope.ts); a node whose neighbours are not all drawn
+// shows "+N" and opens them. Where a node stands is the graph's (its file) or the deck's
+// (its own words, a read-only graph's node); a node never placed is laid out by dagre.
 import React, { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MiniMap, Handle, Position, MarkerType,
@@ -16,8 +18,9 @@ import '@xyflow/react/dist/style.css';
 import dagre from '@dagrejs/dagre';
 import { RichText } from '../../review/RichText';
 import { appThemeVariant } from '../../../styles/appThemes';
-import type { KnowledgeChecksOfGraph, MapNode, StoryFinding, StorySel, StoryView } from './storyTypes';
+import type { KgHead, KgLine, KnowledgeChecksOfGraph, MapNode, StoryFinding, StorySel, StoryView } from './storyTypes';
 import { kindColor } from './storyTypes';
+import { hiddenCounts, maxLevel, shownKeys, type MapScope } from './mapScope';
 import { t, tFor, useLang } from '../../../i18n';
 import { useFlowAriaLabels } from '../flowAria';
 
@@ -35,13 +38,18 @@ export interface StoryMapProps {
   currentBeat: string | null;
   /** A finding in focus: its nodes stay lit, the others dim. */
   focus: string[] | null;
-  /** The whole graphs, or only what the route visits and what is next to it. */
-  scopeAll: boolean;
-  /** The graphs' links (the route is always drawn). */
+  /** Which of the graphs' nodes are drawn (mapScope.ts). */
+  scope: MapScope;
+  /** The nodes opened ("+N"): every node they are linked to is drawn too. */
+  opened: readonly string[];
+  onToggleOpen(key: string): void;
+  /** The graphs' relations (the route is always drawn). */
   showLinks: boolean;
   wide: boolean;
   /** A graph can be written: a double-click / a link drawn makes a node. */
   canAdd: boolean;
+  /** The graphs that can be written here (a git link's cannot). */
+  writableKgs: readonly string[];
   /** `how.shift`: a node clicked with Shift (the route mode adds it to the selected beat). */
   onSelect(sel: StorySel, how?: { shift?: boolean }): void;
   onGoto(slide: number): void;
@@ -67,25 +75,8 @@ function estHeight(n: MapNode): number {
   return 24 + lines * 17 + sum * 15 + (n.local || n.missing ? 14 : 0) + 8;
 }
 
-const routeKeys = (v: StoryView) => new Set(v.map.nodes.filter((n) => n.visits.length || n.sideOf.length).map((n) => n.key));
-
-/** The nodes drawn: all of them, or what the route touches, what the story sheet names,
- *  and the graphs' nodes one link away from a visited one. */
-function shownKeys(view: StoryView, all: boolean): Set<string> {
-  if (all || !view.beats.length) return new Set(view.map.nodes.map((n) => n.key));
-  const keys = routeKeys(view);
-  for (const n of view.map.nodes) if (n.assumed || n.goal || n.local || n.missing) keys.add(n.key);
-  const visited = new Set(view.map.nodes.filter((n) => n.visits.length).map((n) => n.key));
-  for (const e of view.map.edges) {
-    if (e.type !== 'kg') continue;
-    if (visited.has(e.source)) keys.add(e.target);
-    if (visited.has(e.target)) keys.add(e.source);
-  }
-  return keys;
-}
-
-/** dagre on the route, then the prerequisite links, the side paths and the other
- *  links: the top-left of every shown node. */
+/** dagre on the route, then the thick relations, the side paths and the other
+ *  relations: the top-left of every shown node. */
 function autoLayout(view: StoryView, keys: Set<string>): Record<string, { x: number; y: number }> {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'TB', nodesep: 26, ranksep: 48, marginx: 12, marginy: 12 });
@@ -99,9 +90,9 @@ function autoLayout(view: StoryView, keys: Set<string>): Record<string, { x: num
     g.setEdge(s, tg, { weight, minlen: 1 });
   };
   for (const e of view.map.edges) if (e.type === 'route') add(e.source, e.target, 4);
-  for (const e of view.map.edges) if (e.type === 'kg' && e.prereq) add(e.source, e.target, 2);
+  for (const e of view.map.edges) if (e.type === 'kg' && e.line === 'thick') add(e.source, e.target, 2);
   for (const e of view.map.edges) if (e.type === 'side') add(e.source, e.target, 1);
-  for (const e of view.map.edges) if (e.type === 'kg' && !e.prereq) add(e.source, e.target, 1);
+  for (const e of view.map.edges) if (e.type === 'kg' && e.line !== 'thick') add(e.source, e.target, 1);
   const out: Record<string, { x: number; y: number }> = {};
   if (!g.nodeCount()) return out;
   dagre.layout(g);
@@ -166,7 +157,7 @@ function placeNodes(view: StoryView, keys: Set<string>, auto: Record<string, { x
 }
 
 /** What a node's or an edge's click does (one context: no callbacks in their data). */
-const Actions = createContext<{ pick(sel: StorySel): void }>({ pick: () => {} });
+const Actions = createContext<{ pick(sel: StorySel): void; toggleOpen(key: string): void }>({ pick: () => {}, toggleOpen: () => {} });
 
 type NodeData = {
   node: MapNode;
@@ -182,11 +173,17 @@ type NodeData = {
   selN: number | null;
   /** The open findings of its graph's newest knowledge check that name it. */
   kc: { open: number; major: number } | null;
+  /** The graphs have levels: its level is shown. */
+  showLevel: boolean;
+  /** How many of the nodes it is linked to are not drawn ("+N"), and whether it is opened. */
+  hidden: number;
+  opened: boolean;
 };
 type FlowNode = Node<NodeData, 'kn'>;
 
 const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
   useLang();
+  const act = useContext(Actions);
   const n = data.node;
   const cls = ['mdp-map-node', data.state, n.local ? 'local' : '', n.missing ? 'missing' : '', selected ? 'sel' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : ''].filter(Boolean).join(' ');
   const sides = n.sideOf.filter((x) => !n.visits.includes(x as number));
@@ -205,7 +202,9 @@ const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
         </div>
       )}
       <div className="mdp-map-node-head">
+        {data.showLevel && !n.local && !n.missing && <span className={`mdp-map-level l${Math.min(n.level || 1, 4)}`} title={(n.level || 1) === 1 ? t('Level 1 (the trunk)') : t('Level {n} (finer detail)', { n: n.level || 1 })}>{n.level || 1}</span>}
         {n.kind && <span className="mdp-map-kind">{n.kind}</span>}
+        {n.origin && <span className="mdp-map-origin" title={t('Origin: {origin}', { origin: n.origin })}>{n.origin}</span>}
         <span style={{ flex: 1 }} />
         {n.goal && <span className="mdp-map-mark goal" title={t('A goal of the story')}>◎</span>}
         {n.assumed && <span className="mdp-map-mark known" title={t('Assumed known (the story sheet)')}>✓</span>}
@@ -218,6 +217,15 @@ const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
       <div className="mdp-map-node-title">{n.label ? <RichText text={n.label} /> : <i style={{ opacity: 0.6 }}>{n.ref || '—'}</i>}</div>
       {n.summary && <div className="mdp-map-node-sum"><RichText text={n.summary} /></div>}
       {where && <div className={`mdp-map-note${n.missing ? ' bad' : ''}`}>{where}</div>}
+      {(data.hidden > 0 || data.opened) && (
+        <button type="button" className={`mdp-map-more nodrag${data.opened && !data.hidden ? ' open' : ''}`} data-more={data.hidden}
+          onClick={(e) => { e.stopPropagation(); act.toggleOpen(n.key); }}
+          onDoubleClick={(e) => e.stopPropagation()}
+          title={data.hidden ? (data.hidden === 1 ? t('1 node linked to it is not shown — show it') : t('{n} nodes linked to it are not shown — show them', { n: data.hidden })) : t('Hide again what was shown from here')}
+          aria-label={data.hidden ? t('Show {n} more', { n: data.hidden }) : t('Hide again')}>
+          {data.hidden ? `+${data.hidden}` : '−'}
+        </button>
+      )}
     </div>
   );
 };
@@ -225,7 +233,9 @@ const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
 type EdgeData = {
   type: 'kg' | 'route' | 'side';
   label?: string;
-  prereq?: boolean;
+  /** A relation's look (its graph says): only `kg` lines have one. */
+  line?: KgLine;
+  head?: KgHead;
   /** Bend (px) away from the straight line, and whether its ends are the other way
    *  round from the pair's own order (so that the bends of a pair never cross). */
   offset: number;
@@ -255,7 +265,11 @@ function borderPoint(c: { x: number; y: number; w: number; h: number }, to: { x:
 
 /** Every line of the map: straight between the nodes' edges, bent when two lines of a
  *  kind join the same two nodes. */
-const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, markerEnd }) => {
+/** A relation's line: dash and width by its `line` (a look only — the author). */
+const KG_DASH: Record<KgLine, string | undefined> = { solid: undefined, dashed: '6 4', dotted: '0.5 3.5', thick: undefined };
+const KG_WIDTH: Record<KgLine, number> = { solid: 1.3, dashed: 1.3, dotted: 1.8, thick: 2.8 };
+
+const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, markerEnd, markerStart }) => {
   const act = useContext(Actions);
   const s = useInternalNode(source);
   const tn = useInternalNode(target);
@@ -282,10 +296,16 @@ const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, mark
     ? { stroke: 'var(--story-route)', strokeWidth: data.sel || data.lit ? 5 : 3.5, opacity: data.dim ? 0.3 : 0.95, strokeLinecap: 'round' }
     : data.type === 'side'
       ? { stroke: 'var(--story-route)', strokeWidth: data.lit ? 2.6 : 2, strokeDasharray: '7 5', opacity: data.dim ? 0.25 : 0.85 }
-      : { stroke: data.sel ? 'var(--app-accent)' : 'var(--story-kg)', strokeWidth: data.sel ? 2.4 : data.prereq ? 1.5 : 1.2, strokeDasharray: data.prereq ? undefined : '2 3', opacity: data.dim ? 0.2 : 0.9 };
+      : (() => {
+        const line = data.line || 'solid';
+        return {
+          stroke: data.sel ? 'var(--app-accent)' : 'var(--story-kg)', strokeWidth: KG_WIDTH[line] + (data.sel ? 1 : 0),
+          strokeDasharray: KG_DASH[line], strokeLinecap: line === 'dotted' ? 'round' as const : undefined, opacity: data.dim ? 0.15 : data.sel ? 0.95 : 0.6,
+        };
+      })();
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} interactionWidth={12} style={style} />
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} markerStart={markerStart} interactionWidth={12} style={style} />
       {data.label && (
         <EdgeLabelRenderer>
           <div className={`mdp-map-edge-label ${data.type} nodrag nopan${data.sel ? ' sel' : ''}`}
@@ -304,14 +324,18 @@ const worst = (fs: StoryFinding[]): 'error' | 'warn' | null =>
   fs.some((f) => f.level === 'error') ? 'error' : fs.some((f) => f.level === 'warn') ? 'warn' : null;
 
 const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, ref) {
-  const { view, sel, currentBeat, focus, scopeAll, showLinks, wide, canAdd } = props;
+  const { view, sel, currentBeat, focus, scope, opened, showLinks, wide, canAdd, writableKgs } = props;
   const rf = useReactFlow<FlowNode, FlowEdge>();
   const lang = useLang();
   const ariaLabels = useFlowAriaLabels();
   const cb = useRef(props);
   useEffect(() => { cb.current = props; });
 
-  const keys = useMemo(() => shownKeys(view, scopeAll), [view, scopeAll]);
+  const keys = useMemo(() => shownKeys(view, scope, opened), [view, scope, opened]);
+  const hidden = useMemo(() => (scope === 'all' ? new Map<string, number>() : hiddenCounts(view, keys)), [view, scope, keys]);
+  const openSet = useMemo(() => new Set(opened), [opened]);
+  const showLevel = useMemo(() => maxLevel(view) > 1, [view]);
+  const writable = useMemo(() => new Set(writableKgs), [writableKgs]);
   const auto = useMemo(() => autoLayout(view, keys), [view, keys]);
   const place = useMemo(() => placeNodes(view, keys, auto), [view, keys, auto]);
   const byNode = useMemo(() => {
@@ -354,12 +378,15 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       selBeat: (selN != null && (n.visits.includes(selN) || n.sideOf.includes(selN))) || (!!selBranch && n.sideOf.includes(`branch:${selBranch}`)),
       dim: !!focus && !focus.includes(n.key),
       level: worst(byNode.get(n.key) || []),
-      connectable: canAdd && !!n.ref && !!n.kg && !n.missing,
+      connectable: canAdd && !!n.ref && !!n.kg && !n.missing && writable.has(n.kg),
       curN,
       selN,
       kc: (!n.local && !n.missing && kcOf.get(n.key)) || null,
+      showLevel,
+      hidden: hidden.get(n.key) || 0,
+      opened: openSet.has(n.key),
     },
-  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf]);
+  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf, showLevel, hidden, openSet, writable]);
 
   const builtEdges = useMemo<FlowEdge[]>(() => {
     const labelOf = new Map(view.map.nodes.map((n) => [n.key, n.label || n.key]));
@@ -383,13 +410,16 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
         const src = e.source.replace(/^#/, '');
         const tgt = e.target.replace(/^#/, '');
         const isSel = sel?.kind === 'link' && sel.kg === e.kg && sel.source === src && sel.target === tgt && sel.relation === e.relation;
+        const head = e.head || 'end';
+        const marker = { type: MarkerType.ArrowClosed, width: e.line === 'thick' ? 9 : 11, height: e.line === 'thick' ? 9 : 11, color: isSel ? 'var(--app-accent)' : 'var(--story-kg)' };
         out.push({
           id: `kg\u0001${i}`, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 0, selected: isSel,
           ariaLabel: e.relation
             ? tFor(lang, 'Link ({relation}): {from} → {to}', { relation: e.relation, from: labelOf.get(e.source), to: labelOf.get(e.target) })
             : tFor(lang, 'Link: {from} → {to}', { from: labelOf.get(e.source), to: labelOf.get(e.target) }),
-          markerEnd: { type: MarkerType.ArrowClosed, width: 11, height: 11, color: isSel ? 'var(--app-accent)' : 'var(--story-kg)' },
-          data: { type: 'kg', label: e.relation || undefined, prereq: e.prereq, ...offsetOf('kg', e.source, e.target), sel: isSel, lit: false, dim, pick: { kind: 'link', kg: e.kg, source: src, target: tgt, relation: e.relation } },
+          ...(head !== 'none' ? { markerEnd: marker } : {}),
+          ...(head === 'both' ? { markerStart: marker } : {}),
+          data: { type: 'kg', label: e.relation || undefined, line: e.line || 'solid', head, ...offsetOf('kg', e.source, e.target), sel: isSel, lit: false, dim, pick: { kind: 'link', kg: e.kg, source: src, target: tgt, relation: e.relation } },
         });
       } else if (e.type === 'route') {
         const id = beatId.get(e.beat) || null;
@@ -427,7 +457,8 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
   useEffect(() => { setEdges(builtEdges); }, [builtEdges, setEdges]);
 
   const pick = useCallback((s: StorySel) => cb.current.onSelect(s), []);
-  const actions = useMemo(() => ({ pick }), [pick]);
+  const toggleOpen = useCallback((k: string) => cb.current.onToggleOpen(k), []);
+  const actions = useMemo(() => ({ pick, toggleOpen }), [pick, toggleOpen]);
 
   // the first view of a deck: everything when it can still be read, else the current
   // beat's nodes (or the route's start) at a size that can — again whenever the canvas

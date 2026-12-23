@@ -6,10 +6,12 @@ import { splitMarkdownToBlocks } from '../../../features/slide/parser/slideParse
 import type { Stroke } from '../../drawing/components/DrawingOverlay';
 import { apiClient } from '../../../api/apiClient';
 import { registerModule } from '../../modules/moduleManager';
-import { reportError, confirmDialog, choiceDialog } from '../../../components/error/errorReporter';
+import { reportError, confirmDialog, choiceDialog, notify } from '../../../components/error/errorReporter';
+import { isInGitLink } from '../gitLinkPaths';
+import { announceAiChange } from '../../aiSupport/aiEvents';
 import { stripDrawingData } from '../../../utils/drawingBaseline';
 import { urlForFile, urlForNoFile } from '../../../utils/fileUrl';
-import { mergeTree, replaceChildren, relistTargets, listedRemoteDirs, touchesSlideAssets } from '../treeMerge';
+import { mergeTree, replaceChildren, relistTargets, listedRemoteDirs, touchesSlideAssets, patchNode } from '../treeMerge';
 import { t, useLang } from '../../../i18n';
 
 interface UseFileManagerProps {
@@ -237,6 +239,7 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
   const relistDir = useCallback(async (dir: string) => {
     try {
       const sub = await apiClient.getSubTree(dir);
+      if (sub?.git) setFileTree(prev => patchNode(prev, dir, (n) => (n.isLink ? { ...n, git: sub.git, linkProblem: sub.problem } : n)));
       if (sub?.error) return;
       listedAtRef.current.set(dir, Date.now());
       setFileTree(prev => replaceChildren(prev, dir, sub?.nodes || []));
@@ -324,7 +327,14 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     try {
       const sub = await apiClient.getSubTree(targetPath);
       if (!sub.error) listedAtRef.current.set(targetPath, Date.now());
-      apply(n => ({ ...n, children: sub.nodes || [], lazy: false, linkError: sub.error || undefined }));
+      // a git link (and only the link itself) carries the commit it shows; a git or an SSH link
+      // what the person can act on when it could not be read (a host key, a passphrase or a
+      // password this computer lacks — see LinkProblem)
+      apply(n => ({
+        ...n, children: sub.nodes || [], lazy: false, linkError: sub.error || undefined,
+        ...(n.isLink && n.linkType === 'git' ? { git: sub.git || n.git, linkProblem: sub.problem } : {}),
+        ...(n.isLink && n.linkType === 'ssh' ? { linkProblem: sub.problem } : {}),
+      }));
     } catch (err) {
       apply(n => ({ ...n, lazy: false, linkError: (err as Error).message }));
     }
@@ -552,6 +562,12 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
 
     const { path: saveFileName, type: saveFileType, content: saveMarkdown } = currentTab;
     if (saveFileType === 'image' || saveFileType === 'binary' || saveFileType === 'video' || saveFileType === 'limit-exceeded') return { status: 'nothing', path: saveFileName };
+    // A file in a git link (`.mdpgitrepos`) is read-only here: it is changed in the repository.
+    if (isInGitLink(saveFileName)) {
+      const why = t('This file is in a read-only git link: change it in the repository (KJPortal, or a clone of it).');
+      if (!fromMcp) notify(why, { severity: 'info' });
+      return { status: 'error', path: saveFileName, error: why };
+    }
 
     // External-change guard: the file may have been edited/replaced on disk by
     // another program since we loaded or last saved it. Compare disk text (ignoring
@@ -632,7 +648,7 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     const want = paths ? new Set(paths) : null;
     const out: DiskSync[] = [];
     for (const tab of stateRef.current.tabs) {
-      if (tab.type !== 'markdown' && tab.type !== 'text') continue;
+      if (tab.type !== 'markdown' && tab.type !== 'text' && tab.type !== 'doc') continue;
       if (want && !want.has(tab.path)) continue;
       let disk: string;
       try { disk = await apiClient.readFileText(tab.path); }
@@ -647,6 +663,26 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
     }
     return out;
   }, [reloadTabFromDisk]);
+
+  // A git link found a newer commit of its branch (desktop: main pushes it after a check): each
+  // link node reading that branch is listed again in place (its commit shown), the open files
+  // in it are reloaded (they are read-only, so never edited), and the panels that show its
+  // graphs read them again.
+  useEffect(() => apiClient.onGitLinkChanged((ev) => {
+    const links: string[] = [];
+    const walk = (nodes: FileNode[]) => {
+      for (const n of nodes) {
+        if (n.isLink && n.linkType === 'git' && n.git && n.git.url === ev.url && n.git.branch === ev.branch) links.push(n.path);
+        else if (n.children && !n.lazy && !(n.isLink && n.linkType === 'git')) walk(n.children);
+      }
+    };
+    walk(treeRef.current);
+    if (!links.length) return;
+    for (const p of links) void relistDir(p);
+    const inside = stateRef.current.tabs.map((tb) => tb.path).filter((p) => links.some((l) => p.startsWith(`${l}/`)));
+    if (inside.length) void syncTabsWithDisk(inside);
+    announceAiChange([]);
+  }), [relistDir, syncTabsWithDisk]);
 
   // An AI's save_deck merged the file's changes on disk into the editor's: the merged
   // text goes into the tab (one undoable edit) and the disk's text (`baseline`, in the

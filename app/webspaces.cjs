@@ -122,7 +122,27 @@ function load(configPath) {
     spaces,
     home: home[0],
     mdp: shared[0] || null,
+    gitPortal: gitPortalOf(raw.gitPortal),
   };
+}
+
+// KJPortal's read API for git links (docs/spec-knowledge-graph.md §5.2): a `.mdpgitrepos` whose
+// host is one of `hosts` is read through `api` (the portal on the server's internal network)
+// as the person who opens it — their name in `header`. Missing or wrong: such links are read
+// as public repositories only (said once at start).
+function gitPortalOf(g) {
+  if (!g) return null;
+  const hosts = Array.isArray(g.hosts) ? g.hosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean) : [];
+  let api = '';
+  try {
+    const u = new URL(String(g.api || ''));
+    if (/^https?:$/.test(u.protocol)) api = u.toString().replace(/\/+$/, '');
+  } catch { /* below */ }
+  if (!hosts.length || !api) {
+    console.warn('mdp-web.config: "gitPortal" needs "hosts" and an http(s) "api" — it is ignored.');
+    return null;
+  }
+  return { hosts, api, header: String(g.header || 'X-Preferred-Username') };
 }
 
 function userOf(cfg, req) {

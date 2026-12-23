@@ -58,7 +58,7 @@ const INSTRUCTIONS = [
 ].join(' ');
 
 function mount(app, deps) {
-  const { spaces, webspaces, walk, lockHolder, pokeClients, assetDir } = deps;
+  const { spaces, webspaces, walk, lockHolder, pokeClients, assetDir, gitTarget } = deps;
 
   // ---- the workspace a call runs against ------------------------------------
   const workspaceFor = (req, user) => ({
@@ -67,6 +67,12 @@ function mount(app, deps) {
     // outside what this user may reach reports "not found" — the same answer the
     // file tree gives them, revealing nothing about what exists elsewhere.
     resolve(rel, mode) {
+      // inside a read-only git link (`<name>.mdpgitrepos/…`): read as this person, never written
+      const g = gitTarget ? gitTarget(req, rel) : null;
+      if (g) {
+        if (mode === 'w') throw new Error(`"${rel}" is inside a read-only link to a git repository: change it in the repository (KJPortal, or a clone of it).`);
+        return g;
+      }
       const loc = webspaces.locate(spaces, req, rel);
       if (!loc || !webspaces.canRead(spaces, req, loc) || !loc.abs) {
         throw new Error(`"${rel}" is not in your workspace (see list_decks).`);

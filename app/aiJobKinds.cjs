@@ -32,7 +32,7 @@ const KINDS = {
     minutes: [3, 10],
     steps: (job) => [
       `1. get_story {path: "${job.deck}"} to see the story as it is (its notation comes with it; a deck whose story is still in an old flow file: move it in first with patch_story importFlow), and read the deck with read_deck (a few slides at a time).`,
-      '2. The knowledge: the graphs the deck names (get_knowledge); none → find the folder\'s (list_files {glob: "**/*.kg.json"}) or make one where the decks that share it can reach it (patch_knowledge {create: true}): the concepts, definitions, examples and results the deck rests on, with prerequisite relations (前提) and others in free words. Then patch_story setKnowledgeFiles.',
+      '2. The knowledge: the graphs the deck names (get_knowledge); none → find the folder\'s (list_files {glob: "**/*.kg.json"}) or make one where the decks that share it can reach it (patch_knowledge {create: true}): the concepts, definitions, examples and results the deck rests on, with relations named in free words (前提 where one must be understood before the other, 含む, 例 … — name them as the graph already does). Then patch_story setKnowledgeFiles.',
       '3. Write the story with patch_story: the sheet (setSheet; setSheetField goal / assumed — what the audience already knows needs no slide), then a beat per stretch of slides (addBeat {slide, knowledge, fields: 問い / 腹落ち / つなぎ}), side paths where something off the route should stay in mind, branches for backup slides. Keep the author\'s text where there is one.',
       '4. analyze_story and fix what it reports that you can; list the rest in the summary.',
     ],
@@ -74,15 +74,17 @@ const KINDS = {
           `1. get_knowledge_checks {path: "${job.deck}"} — the newest knowledge check of each graph the deck names, with its open findings; get_knowledge_checks {path: <the graph>, run} has each finding in full (detail, suggestion, ops).`,
           '2. For each open finding: when its operations fit, apply them (record_knowledge_check {path: <the graph>, run, apply: [n]} — one write, the finding marked applied); otherwise make the change with patch_knowledge and mark it applied (record_knowledge_check {path, run, decisions: [{finding: n, status: "applied", note}]}). A finding you judge wrong: dismiss it with the reason as its note (status "dismissed"). Major ones first.',
           `3. Then check the graph again: start_knowledge_check {path: "${job.deck}", job: "${job.id}"} and follow its procedure (record_knowledge_check … done: true).`,
-          '4. The summary: the findings applied, dismissed (why) and left, and what the new check found.',
+          '4. A graph kept in KJPortal (get_story marks it read only, its knowledge check with `kjportal`: repo, path, ref) has its check THERE: with KJPortal\'s MCP tools, kg_checks {repo, path, ref} gives its findings; make the changes in your KJPortal workspace (workspace_open {repo}, kg_edit, workspace_commit), record each decision with kg_check_record {repo, path, run, decisions: [{finding, status, note}]} and check it again with kg_check_start. Without those tools, list in the summary what its findings ask for.',
+          '5. The summary: the findings applied, dismissed (why) and left, and what the new check found.',
         ];
       }
       return [
         `1. get_story {path: "${job.deck}"} — the graphs the deck names (@knowledge) and its beats; get_knowledge {path: <each graph>} — their nodes and links. None named: look for the folder's (list_files {glob: "**/*.kg.json"}).`,
         `2. What the graph should hold: what this deck (and the decks of its subject) rests on — read the deck (read_deck, a few slides at a time)${p.sources ? `, and the sources the person named: ${String(p.sources)}` : ' and the material beside it the folder points to (read_file, list_files)'}.`,
-        '3. Build it up with patch_knowledge: a node per concept, definition, theorem, example or result — its kind, a one-line summary, its content (Markdown; formulas in TeX \\(…\\)), its sources — and the links, a prerequisite link (a relation starting with 前提 / prerequisite) where one must be understood before the other. Reuse the nodes there are (by id); do not add twins. No graph yet: create one (patch_knowledge {path: "<folder>/<subject>.kg.json", create: true, label}) where the decks of the subject can share it — the folder\'s paradigms may say where —, then patch_story setKnowledgeFiles.',
-        '4. get_knowledge again: fix the problems its analysis reports (a prerequisite loop, an isolated node that should be linked). Do not write slides or beats here.',
-        '5. The summary: the graph(s), the nodes and links added or changed, what the deck uses that the graph still lacks.',
+        '3. Build it up with patch_knowledge: a node per concept, definition, theorem, example or result — its kind, a one-line summary, its content (Markdown; formulas in TeX \\(…\\)), its sources — its level (1 = a main road, larger = more detail) — and the relations, named in free words (前提 where one must be understood before the other; name them as the graph already does — get_knowledge lists its `relations`). Reuse the nodes there are (by id); do not add twins. No graph yet: create one (patch_knowledge {path: "<folder>/<subject>.kg.json", create: true, label}) where the decks of the subject can share it — the folder\'s paradigms may say where —, then patch_story setKnowledgeFiles.',
+        '4. get_knowledge again: fix the problems its check reports (`analysis`: a relation to no node, an isolated node that should be linked, a node without a summary, relation names that vary). Do not write slides or beats here.',
+        '5. A graph read through a git link is read only here (get_knowledge says so). One kept in KJPortal (get_knowledge\'s `kjportal`: repo, path, ref) is changed there: with KJPortal\'s MCP tools, workspace_open {repo}, kg_edit (the same operations as patch_knowledge), workspace_commit — the person takes it into the branch. Without them, list in the summary what should change.',
+        '6. The summary: the graph(s), the nodes and links added or changed, what the deck uses that the graph still lacks.',
       ];
     },
   },
@@ -96,7 +98,8 @@ const KINDS = {
       return [
         `1. start_knowledge_check {path: "${target}", job: "${job.id}"} — ${p.graph ? 'a run for this graph' : 'a run for each graph the deck names'}, with the procedure; the deck's goals and story are the context.`,
         '2. Follow the procedure for each graph: read it whole (get_knowledge {path, content: true}), record the findings with record_knowledge_check as you go — with ops where graph operations make the fix — and end each run with overall and done: true (update_ai_job: progress {done, total} = the graphs). Do not change the graphs.',
-        '3. The summary for the person: per graph the findings by severity, the major ones in a line each (at most five lines), and which can be applied with one click.',
+        '3. A graph kept in KJPortal gets no run from MDP: start_knowledge_check gives its `kjportal` (repo, path, ref) instead. It is checked THERE: with KJPortal\'s MCP tools, kg_check_start with those arguments and its procedure (kg_check_record … done: true) — the person sees the findings on its checks page in KJPortal. Without those tools, say in the summary that it was not checked.',
+        '4. The summary for the person: per graph the findings by severity, the major ones in a line each (at most five lines), and which can be applied with one click.',
       ];
     },
   },

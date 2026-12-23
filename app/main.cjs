@@ -14,10 +14,11 @@ const sshTunnel = require('./sshTunnel.cjs');
 const { openPartFile } = require('./partFile.cjs');
 // Resolve a workspace-relative path through any `.mdplink` it crosses.
 const vresolve = (rel) => mdplink.resolve(currentBaseDir, rel || '');
-// Resolve to the FILE itself when the path is a `.mdplink` (so delete/rename act on
-// the link file, not its target); otherwise resolve normally through the link.
+// Resolve to the FILE itself when the path is a `.mdplink` or a `.mdpgitrepos` (so
+// delete/rename act on the link file, not its target); otherwise resolve normally
+// through the link.
 const vresolveSelf = (rel) =>
-  /\.mdplink$/i.test(rel || '') ? mdplink.resolveLinkFile(currentBaseDir, rel) : vresolve(rel);
+  /\.(mdplink|mdpgitrepos)$/i.test(rel || '') ? mdplink.resolveLinkFile(currentBaseDir, rel) : vresolve(rel);
 
 process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
 
@@ -176,6 +177,18 @@ app.whenReady().then(async () => {
   // SSH jump host for the TTS-server relay: pinned host keys and secrets encrypted with
   // the OS keystore, machine-local (see sshTunnel.cjs).
   sshTunnel.init({ file: path.join(app.getPath('userData'), 'mdp-ssh.json'), safeStorage: require('electron').safeStorage });
+  // Read-only git links (`.mdpgitrepos`, app/gitLink.cjs): the commits fetched are kept in
+  // userData (no `.git` in the workspace); host keys and secrets in the same store as above.
+  // A check that finds a newer commit tells the windows (the tree lists the link again).
+  mdplink.initGit({
+    cacheDir: path.join(app.getPath('userData'), 'git-links'),
+    ssh: sshTunnel,
+    onChange: (_link, info) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!w.isDestroyed()) w.webContents.send('git-link-changed', { url: info.url, branch: info.branch, commit: info.commit });
+      }
+    },
+  });
   // AI jobs (app/aiJobs.cjs): kept on this computer across restarts; each one's
   // transcript and pictures in userData/ai-jobs.
   aiJobsLib.configure({ file: path.join(app.getPath('userData'), 'mdp-ai-jobs.json'), transcriptDir: path.join(app.getPath('userData'), 'ai-jobs') });
@@ -396,9 +409,21 @@ const sshReply = (fn) => async (_event, req) => {
   catch (e) { return { ok: false, problem: (e && e.sshProblem) || { code: 'error', message: String((e && e.message) || e) } }; }
 };
 ipcMain.handle('ttsSshInfo', sshReply((req) => sshTunnel.info(req)));
-ipcMain.handle('ttsSshSecret', sshReply((req) => sshTunnel.setSecret(req)));
-ipcMain.handle('ttsSshTrust', sshReply((req) => sshTunnel.trust(req)));
-ipcMain.handle('ttsSshForget', sshReply((req) => sshTunnel.forget(req)));
+ipcMain.handle('ttsSshSecret', sshReply((req) => { const r = sshTunnel.setSecret(req); mdplink.gitCredentialsChanged(); return r; }));
+ipcMain.handle('ttsSshTrust', sshReply((req) => { const r = sshTunnel.trust(req); mdplink.gitCredentialsChanged(); return r; }));
+ipcMain.handle('ttsSshForget', sshReply((req) => { const r = sshTunnel.forget(req); mdplink.gitCredentialsChanged(); return r; }));
+// The same store serves the read-only git links (and their bastions): the same four,
+// under names that are not the TTS panel's.
+ipcMain.handle('sshInfo', sshReply((req) => sshTunnel.info(req)));
+ipcMain.handle('sshSecret', sshReply((req) => { const r = sshTunnel.setSecret(req); mdplink.gitCredentialsChanged(); return r; }));
+ipcMain.handle('sshTrust', sshReply((req) => { const r = sshTunnel.trust(req); mdplink.gitCredentialsChanged(); return r; }));
+ipcMain.handle('sshForget', sshReply((req) => { const r = sshTunnel.forget(req); mdplink.gitCredentialsChanged(); return r; }));
+// A git link's state — the commit shown, when it was checked, offline or the problem;
+// `force` asks the server now (the tree's 「最新にする」).
+ipcMain.handle('gitLinkInfo', async (_event, { path: rel, force } = {}) => {
+  if (!currentBaseDir) return null;
+  return mdplink.gitLinkInfo(currentBaseDir, rel || '', { force: !!force });
+});
 
 // The output window (`#/output`) asks to keep its CONTENT at the deck's aspect
 // ratio, so a drag-resize can never letterbox what a screen share captures.
@@ -1390,6 +1415,11 @@ const storyService = storyServiceLib.createStoryService({
   write: (rel, text) => mdplink.vfsWrite(vresolve(rel), Buffer.from(text, 'utf-8')),
   remove: (rel) => mdplink.vfsRemove(vresolve(rel)),
   key: (rel) => storyServiceLib.targetKey(vresolve(rel)),
+  // a graph in a git link is read only; one in a git working copy is checked where it is kept
+  readOnly: (rel) => mdplink.readOnlyReason(currentBaseDir, rel),
+  inGit: (rel) => mdplink.gitRepoOf(currentBaseDir, rel),
+  portalUrl: (rel) => mdplink.portalUrlOf(vresolve(rel)),
+  gitCommit: (rel) => mdplink.gitCommitOf(vresolve(rel)),
 });
 ipcMain.handle('storyCompute', async (event, req) => {
   if (!currentBaseDir) throw new Error('No workspace is open.');

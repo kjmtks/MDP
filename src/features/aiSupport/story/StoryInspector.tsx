@@ -4,10 +4,10 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { RichText } from '../../review/RichText';
 import { apiClient } from '../../../api/apiClient';
 import type {
-  KgApplyResult, KgCheckChangeResult, KgFinding, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
+  KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
 } from './storyTypes';
 import { BEAT_FIELDS, fieldOf, kindColor } from './storyTypes';
-import { FIELD_NAMES, KG_KIND_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath, whenText } from './storyText';
+import { FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath, relationSuggestions, whenText } from './storyText';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from './storyStyles';
 import { SlidePicture } from './SlidePicture';
 import { t, tRich, useLang } from '../../../i18n';
@@ -47,11 +47,17 @@ export interface StoryInspectorProps {
 let focusedToken = 0;
 const menuProps = { slotProps: { paper: { sx: { ...storyMenuPaper.sx, maxHeight: 320 } } } };
 const baseName = (p: string) => p.split('/').pop() || p;
+/** Why a graph cannot be changed here, in the UI's words (the service gives it in English, as it
+ *  gives it to an AI): a git link's own reason is reworded, anything else is shown as given. */
+const roWhy = (why: string) => {
+  const m = /^a read-only link to (.+)$/.exec(why);
+  return m ? t('a read-only link to {where}', { where: m[1] }) : why;
+};
 type KgEdge = Extract<MapEdge, { type: 'kg' }>;
 
 /** A text written when it loses the focus. One line: Enter writes. `lines`: Enter is a
  *  new line, Ctrl+Enter writes. Esc puts the value back. */
-const FieldEdit: React.FC<{ value: string; onCommit(v: string): void; multiline?: boolean; lines?: boolean; placeholder?: string; autoFocusToken?: number; label?: string; minRows?: number; disabled?: boolean }> = ({ value, onCommit, multiline = true, lines = false, placeholder, autoFocusToken, label, minRows = 1, disabled }) => {
+const FieldEdit: React.FC<{ value: string; onCommit(v: string): void; multiline?: boolean; lines?: boolean; placeholder?: string; autoFocusToken?: number; label?: string; minRows?: number; disabled?: boolean; list?: string }> = ({ value, onCommit, multiline = true, lines = false, placeholder, autoFocusToken, label, minRows = 1, disabled, list }) => {
   const [v, setV] = useState(value);
   const [was, setWas] = useState(value);
   if (was !== value) { setWas(value); setV(value); }
@@ -66,7 +72,7 @@ const FieldEdit: React.FC<{ value: string; onCommit(v: string): void; multiline?
   return (
     <TextField
       inputRef={ref} size="small" fullWidth multiline={multiline || lines} minRows={minRows} maxRows={lines ? 14 : 6} value={v} placeholder={placeholder} disabled={disabled}
-      inputProps={{ 'aria-label': label }}
+      inputProps={{ 'aria-label': label, ...(list ? { list } : {}) }}
       onChange={(e) => setV(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -109,21 +115,27 @@ const EntryAdder: React.FC<{ view: StoryView; placeholder: string; onAdd(entry: 
 };
 
 /** Entries as chips: a click selects the node on the map, × takes it out. */
-const EntryChips: React.FC<{ entries: StoryEntry[]; onPick(key: string): void; onRemove?(e: StoryEntry): void; disabled?: boolean }> = ({ entries, onPick, onRemove, disabled }) => {
+const EntryChips: React.FC<{ entries: StoryEntry[]; onPick(key: string): void; onRemove?(e: StoryEntry): void; onRename?(e: StoryEntry): void; disabled?: boolean }> = ({ entries, onPick, onRemove, onRename, disabled }) => {
   useLang();
   if (!entries.length) return <div className="mdp-ai-muted">{t('(none)')}</div>;
   return (
     <div className="mdp-story-chips">
       {entries.map((e, i) => {
-        const cls = e.malformed || (e.ref && !e.known) ? 'bad' : !e.ref ? 'local' : '';
+        const cls = e.malformed || (e.ref && !e.known) ? 'bad' : !e.ref ? 'local' : e.renamedFrom ? 'renamed' : '';
         const title = e.malformed
           ? t('Not an id: letters, digits, _ . - only')
           : e.ref && !e.known
             ? t('No knowledge graph of the deck has #{id}', { id: e.ref })
-            : !e.ref ? t('The deck\'s own words (in no knowledge graph)') : `#${e.ref}${e.kg ? ` · ${baseName(e.kg)}` : ''}`;
+            : !e.ref ? t('The deck\'s own words (in no knowledge graph)')
+              : e.renamedFrom ? t('Written #{old}: the node is called #{id} in its graph now — the old id still finds it', { old: e.renamedFrom, id: e.ref })
+                : `#${e.ref}${e.kg ? ` · ${baseName(e.kg)}` : ''}`;
         return (
-          <span key={`${e.key}-${i}`} className={`mdp-story-chip ${cls}`} title={title}>
+          <span key={`${e.key}-${i}`} className={`mdp-story-chip ${cls}`} title={title} data-renamed={e.renamedFrom || undefined}>
             <button type="button" className="go" onClick={() => onPick(e.key)}>{e.label || e.name || e.raw}{e.note ? <span className="note">（{e.note}）</span> : null}</button>
+            {e.renamedFrom && onRename && (
+              <button type="button" className="ren" disabled={disabled} onClick={() => onRename(e)} data-act="rename-ref"
+                title={t('Write #{id} in the deck (everywhere it says #{old})', { id: e.ref || '', old: e.renamedFrom })} aria-label={t('Rename in the deck')}>✎</button>
+            )}
             {onRemove && <button type="button" disabled={disabled} onClick={() => onRemove(e)} aria-label={t('Remove')}>×</button>}
           </span>
         );
@@ -171,6 +183,16 @@ const DeleteButton: React.FC<{ label: string; confirm: string; onDelete(): void;
     <Button size="small" color="error" disabled={disabled} startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} sx={{ textTransform: 'none', mt: 1.5 }} onClick={() => setAsk(true)}>{label}</Button>
   );
 };
+
+/** A chip's ✎: the deck's #old written as the id its graph has now (patch_story renameRef —
+ *  everywhere in the deck). */
+const renameRef = (p: StoryInspectorProps) => (e: StoryEntry) => {
+  if (!e.renamedFrom || !e.ref) return;
+  void p.apply([{ op: 'renameRef', from: e.renamedFrom, to: e.ref }], t('rename'));
+};
+
+/** Why a graph cannot be changed here (a git link's), or ''. */
+const readOnlyOf = (res: StoryViewResult, path: string | null | undefined) => (path && res.knowledge.find((k) => k.path === path)?.readOnly) || '';
 
 // ---- the checks: ① a knowledge check's findings, ② the story check's verdicts ------------
 
@@ -251,6 +273,14 @@ const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps 
   useLang();
   const [showClosed, setShowClosed] = useState(false);
   const c = kc.check;
+  if (kc.elsewhere && !c) {
+    return (
+      <div className="mdp-story-kgcheck none" data-part="kg-check" data-state="elsewhere">
+        <span className="mdp-ai-muted">{t('Checked where it is kept (KJPortal) — MDP records no knowledge check in it.')}</span>
+        {kc.portal && <> · <a className="mdp-ai-link" data-part="kg-portal-checks" href={`${kc.portal}?tab=checks`} target="_blank" rel="noopener noreferrer">{t('Open its checks in KJPortal')}</a></>}
+      </div>
+    );
+  }
   if (!c) {
     return (
       <div className="mdp-story-kgcheck none" data-part="kg-check" data-state="none">
@@ -278,7 +308,7 @@ const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps 
         </button>
       )}
       {showClosed && closed.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} p={p} />)}
-      {p.onAction && c.status === 'done' && (
+      {p.onAction && c.status === 'done' && !kc.elsewhere && (
         <div className="mdp-story-row">
           {open.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-fix')} data-act="kg-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Fix them with AI…')}</button>}
           <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-check')} data-act="kg-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check again…')}</button>
@@ -383,6 +413,7 @@ const Overview: React.FC<StoryInspectorProps> = (p) => {
   const goals = sheet?.goals || [];
   const assumed = sheet?.assumed || [];
   const pick = (k: string) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); };
+  const rename = renameRef(p);
   return (
     <div className="mdp-story-insp" data-part="overview">
       <div className="mdp-story-insp-head"><span className="t">{res.deckTitle || baseName(res.deck)}</span></div>
@@ -406,13 +437,13 @@ const Overview: React.FC<StoryInspectorProps> = (p) => {
       />
 
       <Label>{t('Goals')}</Label>
-      <EntryChips entries={goals} disabled={busy} onPick={pick}
+      <EntryChips entries={goals} disabled={busy} onPick={pick} onRename={rename}
         onRemove={(e) => setEntries('goal', goals.filter((x) => x !== e).map((x) => x.raw))} />
       <EntryAdder view={view} listId="mdp-story-goal-list" disabled={busy} placeholder={t('A goal: #id or words')} onAdd={(e) => setEntries('goal', [...goals.map((x) => x.raw), e])} />
 
       <Label>{t('Assumed known')}</Label>
       <div className="mdp-ai-hint">{t('Known before this deck (an earlier lecture…): the route need not visit it. Write why in brackets: #var（前回の授業）.')}</div>
-      <EntryChips entries={assumed} disabled={busy} onPick={pick}
+      <EntryChips entries={assumed} disabled={busy} onPick={pick} onRename={rename}
         onRemove={(e) => setEntries('assumed', assumed.filter((x) => x !== e).map((x) => x.raw))} />
       <EntryAdder view={view} listId="mdp-story-assumed-list" disabled={busy} placeholder={t('Assumed known: #id or words')} onAdd={(e) => setEntries('assumed', [...assumed.map((x) => x.raw), e])} />
 
@@ -423,7 +454,7 @@ const Overview: React.FC<StoryInspectorProps> = (p) => {
         <div data-part="analysis">
           <Label>{p.narrow ? t('Analysis') : t('To look at')}</Label>
           {(p.narrow ? [...big, ...notes] : big.slice(0, 6)).map((f, i) => (
-            <div key={i} className="mdp-story-finding" style={{ cursor: 'pointer' }} onClick={() => p.onFinding(f)} data-code={f.code}>
+            <div key={i} className="mdp-story-finding" style={{ cursor: 'pointer' }} onClick={() => p.onFinding(f)} data-code={f.code} data-level={f.level}>
               <span className={`lv ${f.level}`}>{f.level === 'error' ? '✗' : f.level === 'warn' ? '⚠' : 'i'}</span><span>{findingText(f)}</span>
             </div>
           ))}
@@ -472,9 +503,13 @@ const Graphs: React.FC<StoryInspectorProps> = (p) => {
             <button type="button" className="mdp-ai-link" onClick={() => p.onOpenFile(k.path)}>{t('Open')}</button>
             <button type="button" className="mdp-ai-link" disabled={busy} onClick={() => void apply([{ op: 'setKnowledgeFiles', paths: written.filter((_, j) => j !== i) }], t('detach a knowledge graph'))}>{t('Detach')}</button>
           </div>
-          <div className="mdp-ai-muted">{k.ok ? `${k.written} · ${t('{nodes} nodes, {edges} links', { nodes: k.nodes ?? 0, edges: k.edges ?? 0 })}` : `${k.written} · ${k.error || t('cannot be read')}`}</div>
+          <div className="mdp-ai-muted">{k.ok
+            ? `${k.written} · ${t('{nodes} nodes, {edges} links', { nodes: k.nodes ?? 0, edges: k.edges ?? 0 })}${(k.levels ?? 1) > 1 ? ` · ${t('{n} levels', { n: k.levels ?? 1 })}` : ''}`
+            : `${k.written} · ${k.error || t('cannot be read')}`}</div>
+          {k.readOnly && <div className="mdp-story-kg-ro" data-part="kg-readonly" title={k.readOnly}><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(k.readOnly) })}{k.portal && <> · <a className="mdp-ai-link" data-part="kg-portal" href={k.portal} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
+          {!k.readOnly && k.inGit && <div className="mdp-ai-hint" data-part="kg-ingit">{t('Kept in git ({repo}): a change here is a change of the working tree — commit it there. Knowledge checks are made where the graph is kept.', { repo: k.inGit })}</div>}
           {(k.problems || []).map((pr, j) => <div key={j} className="mdp-story-kg-problem">{pr}</div>)}
-          {k.ok && <KgCheckBox kc={(res.knowledgeChecks || []).find((x) => x.path === k.path) || { path: k.path, written: k.written, label: k.label || '', runs: [], check: null }} p={p} />}
+          {k.ok && <KgCheckBox kc={(res.knowledgeChecks || []).find((x) => x.path === k.path) || { path: k.path, written: k.written, label: k.label || '', runs: [], check: null, ...(k.readOnly || k.inGit ? { elsewhere: k.readOnly || k.inGit } : {}), ...(k.portal ? { portal: k.portal } : {}) }} p={p} />}
         </div>
       ))}
       <div className="mdp-story-row">
@@ -508,7 +543,8 @@ const Tips: React.FC = () => {
   useLang();
   return (
     <ul className="mdp-story-tips">
-      <li>{t('The map: the knowledge graphs\' nodes and links; the thick line is this deck\'s route through them, numbered by beat; dashed lines are side paths and branches.')}</li>
+      <li>{t('The map: the knowledge graphs\' nodes and relations (faint, each with its own line and head); the thick line is this deck\'s route through them, numbered by beat; dashed lines are side paths and branches.')}</li>
+      <li>{t('What the map shows: around the route, down to a level of the graphs (1 = the trunk), or all. +N on a node shows the nodes it is linked to.')}</li>
       <li>{tRich('Double-click the map: a new node in the graph · drag a node\'s right dot to another node: a link · to an empty place: a new linked node · <0>Delete</0> · <0>Ctrl+Z</0>', { 0: <kbd /> })}</li>
       <li>{t('A beat is written in the deck (<!-- @beat: … -->) and runs to the next beat; its knowledge is the route\'s stops.')}</li>
       <li>{t('An AI edits the same story with get_story / patch_story and the graphs with get_knowledge / patch_knowledge.')}</li>
@@ -569,7 +605,7 @@ const BeatInspector: React.FC<StoryInspectorProps & { beat: StoryBeat }> = (p) =
       </div>
 
       <Label>{t('Knowledge (the route\'s stops)')}</Label>
-      <EntryChips entries={b.knowledge} disabled={busy} onPick={(k) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); }}
+      <EntryChips entries={b.knowledge} disabled={busy} onPick={(k) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); }} onRename={renameRef(p)}
         onRemove={(e) => void apply([{ op: 'unvisit', beat: b.id, key: e.key }], t('remove from the beat'))} />
       <EntryAdder view={view} listId={`mdp-story-k-${b.id}`} disabled={busy} placeholder={t('#id of a node, or the deck\'s own words')} onAdd={(e) => void apply([{ op: 'visit', beat: b.id, entry: e }], t('add to the beat'))} />
 
@@ -680,7 +716,7 @@ const BranchInspector: React.FC<StoryInspectorProps & { branch: StoryBranch }> =
       <Label>{t('What it is for')}</Label>
       <FieldEdit value={x.purpose} disabled={busy} label={t('What it is for')} onCommit={(v) => set({ purpose: v }, t('what it is for'))} />
       <Label>{t('Knowledge')}</Label>
-      <EntryChips entries={x.knowledge} disabled={busy} onPick={(k) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); }}
+      <EntryChips entries={x.knowledge} disabled={busy} onPick={(k) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); }} onRename={renameRef(p)}
         onRemove={(e) => set({ knowledge: x.knowledge.filter((y) => y !== e).map((y) => y.raw) }, t('knowledge'))} />
       <EntryAdder view={view} listId={`mdp-story-x-${x.id}`} disabled={busy} placeholder={t('#id of a node, or the deck\'s own words')} onAdd={(e) => set({ knowledge: [...x.knowledge.map((y) => y.raw), e] }, t('knowledge'))} />
       <Label>{t('Slides')}{x.slides.length ? ` · ${pagesLabel(view, x.slides)}` : ''}</Label>
@@ -710,7 +746,7 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
     const next = on ? [...list.map((e) => e.raw), entryRaw(n.key)] : list.filter((e) => e.key !== n.key).map((e) => e.raw);
     void apply([{ op: 'setSheetField', field, entries: next }], field === 'goal' ? t('goals') : t('assumed known'));
   };
-  const kgs = res.knowledge.filter((k) => k.ok);
+  const kgs = res.knowledge.filter((k) => k.ok && !k.readOnly);
   const [intoKgRaw, setIntoKg] = useState('');
   const intoKg = kgs.some((k) => k.path === intoKgRaw) ? intoKgRaw : kgs[0]?.path || '';
   const links = view.map.edges.filter((e): e is KgEdge => e.type === 'kg' && (e.source === n.key || e.target === n.key));
@@ -799,13 +835,19 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
 
   const kg = n.kg;
   const ref = n.ref;
+  const ro = readOnlyOf(res, kg);
+  const portal = ro ? res.knowledge.find((k) => k.path === kg)?.portal : undefined;
+  const off = busy || !!ro;
+  const levels = Math.max(1, ...view.map.nodes.filter((x) => x.kg === kg).map((x) => x.level || 1));
   return (
-    <div className="mdp-story-insp" data-part="node" data-key={n.key}>
+    <div className="mdp-story-insp" data-part="node" data-key={n.key} data-readonly={ro ? '1' : undefined}>
       <div className="mdp-story-insp-head" style={{ '--kind': kindColor(n.kind) } as React.CSSProperties}>
         <span className="mdp-story-kindbar" />
         <span className="t">{n.label}</span>
       </div>
       <div className="mdp-ai-muted">#{ref} · <button type="button" className="mdp-ai-link" onClick={() => p.onOpenFile(kg)} title={kg}>{kgName(kg)}</button></div>
+      {ro && <div className="mdp-story-kg-ro" data-part="node-readonly"><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(ro) })}{portal && <> · <a className="mdp-ai-link" data-part="node-portal" href={`${portal}?n=${encodeURIComponent(ref)}`} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
+      {n.aliases && n.aliases.length > 0 && <div className="mdp-ai-muted" data-part="aliases">{t('Former ids: {ids} (decks that name one still find it)', { ids: n.aliases.map((a) => `#${a}`).join(', ') })}</div>}
       {nodeChecks && nodeFindings.length > 0 && (
         <div className="mdp-story-kgcheck" data-part="node-findings">
           <div className="head"><span>{t('The knowledge check says')}</span></div>
@@ -813,24 +855,47 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
         </div>
       )}
       <Label>{t('Name')}</Label>
-      <FieldEdit value={n.label} multiline={false} disabled={busy} label={t('Name')} autoFocusToken={p.titleFocus} onCommit={(v) => { if (v) void kgSet({ label: v }, t('name')); }} />
+      <FieldEdit value={n.label} multiline={false} disabled={off} label={t('Name')} autoFocusToken={ro ? undefined : p.titleFocus} onCommit={(v) => { if (v) void kgSet({ label: v }, t('name')); }} />
       <Label>{t('Kind')}</Label>
       <div className="mdp-story-kinds">
         {QUICK_NODE_KINDS[view.lang].map((k) => (
-          <button key={k} type="button" className={n.kind === k ? 'on' : ''} style={{ '--kind': kindColor(k) } as React.CSSProperties} disabled={busy} onClick={() => void kgSet({ kind: n.kind === k ? '' : k }, t('kind'))}>{k}</button>
+          <button key={k} type="button" className={n.kind === k ? 'on' : ''} style={{ '--kind': kindColor(k) } as React.CSSProperties} disabled={off} onClick={() => void kgSet({ kind: n.kind === k ? '' : k }, t('kind'))}>{k}</button>
         ))}
       </div>
       {n.kind && !QUICK_NODE_KINDS[view.lang].includes(n.kind) && <div className="mdp-ai-muted" style={{ marginTop: 3 }}>{n.kind}</div>}
+      <div className="mdp-story-row" style={{ marginTop: 6 }}>
+        <label className="mdp-story-mini">
+          <span>{t('Level')}</span>
+          <Select size="small" value={String(n.level || 1)} disabled={off} onChange={(e) => void kgSet({ level: Number(e.target.value) === 1 ? null : Number(e.target.value) }, t('level'))}
+            sx={{ ...selectSx, minWidth: 64 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Level') }} data-act="node-level">
+            {Array.from({ length: Math.min(8, Math.max(levels, n.level || 1) + 1) }, (_, i) => i + 1).map((l) => (
+              <MenuItem key={l} value={String(l)} sx={{ fontSize: 12.5 }}>{l === 1 ? t('1 (the trunk)') : String(l)}</MenuItem>
+            ))}
+          </Select>
+        </label>
+        <label className="mdp-story-mini">
+          <span>{t('Origin')}</span>
+          <Select size="small" value={n.origin || ''} disabled={off} displayEmpty onChange={(e) => void kgSet({ origin: String(e.target.value) }, t('origin'))}
+            sx={{ ...selectSx, minWidth: 96 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Origin') }} data-act="node-origin">
+            <MenuItem value="" sx={{ fontSize: 12.5 }}><i>{t('(not said)')}</i></MenuItem>
+            {Object.keys(ORIGIN_NAMES).map((o) => <MenuItem key={o} value={o} sx={{ fontSize: 12.5 }}>{t(ORIGIN_NAMES[o])}</MenuItem>)}
+          </Select>
+        </label>
+      </div>
+      <div className="mdp-ai-hint">{t('Level 1 is the trunk of the field; a higher level is finer detail, shown when the map goes down to it.')}</div>
       <Label>{t('In one line')}</Label>
-      <FieldEdit value={n.summary} disabled={busy} label={t('In one line')} placeholder={t('What it is, in one line')} onCommit={(v) => void kgSet({ summary: v }, t('summary'))} />
+      <FieldEdit value={n.summary} disabled={off} label={t('In one line')} placeholder={t('What it is, in one line')} onCommit={(v) => void kgSet({ summary: v }, t('summary'))} />
       <Label>{t('Content')}</Label>
-      <FieldEdit value={n.content} lines minRows={2} disabled={busy} label={t('Content')} placeholder={t('Definitions, formulas (TeX), examples… Markdown — Ctrl+Enter writes')} onCommit={(v) => void kgSet({ content: v }, t('content'))} />
+      <FieldEdit value={n.content} lines minRows={2} disabled={off} label={t('Content')} placeholder={t('Definitions, formulas (TeX), examples… Markdown — Ctrl+Enter writes')} onCommit={(v) => void kgSet({ content: v }, t('content'))} />
       {n.content && <div className="mdp-story-preview"><RichText text={n.content} block /></div>}
       <Label>{t('Sources')}</Label>
-      <FieldEdit value={n.sources} lines disabled={busy} label={t('Sources')} placeholder={t('A textbook\'s section, a paper, an earlier deck…')} onCommit={(v) => void kgSet({ sources: v }, t('sources'))} />
+      <FieldEdit value={n.sources} lines disabled={off} label={t('Sources')} placeholder={t('A textbook\'s section, a paper, an earlier deck… (one a line)')} onCommit={(v) => void kgSet({ sources: v }, t('sources'))} />
+      <Label>{t('Tags')}</Label>
+      <FieldEdit value={(n.tags || []).join(', ')} multiline={false} disabled={off} label={t('Tags')} placeholder={t('Words to find it by, comma-separated')}
+        onCommit={(v) => void kgSet({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('tags'))} />
       {route}
-      <Label>{t('Links in the graph')}</Label>
-      {!links.length && <div className="mdp-ai-muted">{t('None — drag the node\'s right dot to another node.')}</div>}
+      <Label>{t('Relations in the graph')}</Label>
+      {!links.length && <div className="mdp-ai-muted">{ro ? t('None.') : t('None — drag the node\'s right dot to another node.')}</div>}
       {links.map((e, i) => {
         const out = e.source === n.key;
         const other = out ? e.target : e.source;
@@ -838,17 +903,19 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
         const tg = e.target.replace(/^#/, '');
         return (
           <div key={i} className="mdp-story-arrow">
-            <span className={`sym ${e.prereq ? 'pre' : 'kg'}`}>{out ? '→' : '←'}</span>
+            <span className={`sym kg ${e.line || 'solid'}`} title={`${t(LINE_NAMES[e.line || 'solid'])} · ${t(HEAD_NAMES[e.head || 'end'])}`}>{arrowSym(e.head || 'end', out)}</span>
             <button type="button" className="to" onClick={() => p.onSelect({ kind: 'link', kg: e.kg, source: s, target: tg, relation: e.relation })}>
-              {labelOf(other)}{e.relation ? <span className="lab">（{e.relation}）</span> : null}
+              {labelOf(other)}{e.relation ? <span className="lab">（{e.relation}）</span> : <span className="lab unnamed">（{t('no name')}）</span>}
             </button>
-            <button type="button" className="x" disabled={busy} aria-label={t('Remove the link')}
-              onClick={() => void applyKg(e.kg, [{ op: 'removeEdge', source: s, target: tg, relation: e.relation }], t('remove a link'))}>×</button>
+            {!ro && (
+              <button type="button" className="x" disabled={busy} aria-label={t('Remove the link')}
+                onClick={() => void applyKg(e.kg, [{ op: 'removeEdge', source: s, target: tg, relation: e.relation }], t('remove a link'))}>×</button>
+            )}
           </div>
         );
       })}
       <Label>{t('Id')}</Label>
-      <FieldEdit value={ref} multiline={false} disabled={busy} label={t('Id')}
+      <FieldEdit value={ref} multiline={false} disabled={off} label={t('Id')}
         onCommit={async (v) => {
           if (!v || v === ref) return;
           const r = await kgSet({ newId: v }, t('rename'));
@@ -857,47 +924,96 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
           if (named) await apply([{ op: 'renameRef', from: ref, to: v }], t('rename'));
           p.onSelect({ kind: 'node', key: `#${v}` });
         }} />
-      <div className="mdp-ai-hint">{t('Renamed here, the deck follows; other decks that name #{id} do not.', { id: ref })}</div>
-      <DeleteButton label={t('Delete the node from the graph')}
-        confirm={beatsHere.length ? t('Beats {beats} visit it — they will name an id no graph has.', { beats: beatsHere.map((b) => b.n).join(', ') }) : t('The node and its links go from {graph}.', { graph: baseName(kg) })}
-        disabled={busy}
-        onDelete={() => { void applyKg(kg, [{ op: 'removeNode', id: ref }], t('delete {name}', { name: n.label })); p.onSelect(null); }} />
+      <div className="mdp-ai-hint">{t('Renamed here, the deck follows; the graph keeps #{id} as a former id, so other decks that name it still find it (and are told to rename it).', { id: ref })}</div>
+      {!ro && (
+        <DeleteButton label={t('Delete the node from the graph')}
+          confirm={beatsHere.length ? t('Beats {beats} visit it — they will name an id no graph has.', { beats: beatsHere.map((b) => b.n).join(', ') }) : t('The node and its links go from {graph}.', { graph: baseName(kg) })}
+          disabled={busy}
+          onDelete={() => { void applyKg(kg, [{ op: 'removeNode', id: ref }], t('delete {name}', { name: n.label })); p.onSelect(null); }} />
+      )}
     </div>
   );
 };
+
+/** A relation's arrow as one sign, seen from the node: → / ← (one head), ↔ (both), — (none). */
+const arrowSym = (head: KgHead, out: boolean) => (head === 'both' ? '↔' : head === 'none' ? '—' : out ? '→' : '←');
 
 // ---- a link of a graph ----------------------------------------------------------------------
 
 const LinkInspector: React.FC<StoryInspectorProps & { link: Extract<StorySel, { kind: 'link' }> }> = (p) => {
   useLang();
-  const { link: l, view, applyKg, busy } = p;
+  const { link: l, view, applyKg, busy, res } = p;
   const labelOf = (k: string) => view.map.nodes.find((x) => x.key === k)?.label || k;
+  const e = view.map.edges.find((x): x is KgEdge => x.type === 'kg' && x.kg === l.kg && x.source === `#${l.source}` && x.target === `#${l.target}` && x.relation === l.relation);
+  const line: KgLine = e?.line || 'solid';
+  const head: KgHead = e?.head || 'end';
+  const ro = readOnlyOf(res, l.kg);
+  const portal = ro ? res.knowledge.find((k) => k.path === l.kg)?.portal : undefined;
+  const off = busy || !!ro;
+  // the names to offer: this graph's (most used first, with the arrow they usually have), then the other graphs'
+  const sugg = useMemo(() => relationSuggestions(view, l.kg), [view, l.kg]);
+  const set = (patch: Omit<Extract<KgOp, { op: 'setEdge' }>, 'op' | 'source' | 'target' | 'relation'>, label: string) =>
+    applyKg(l.kg, [{ op: 'setEdge', source: l.source, target: l.target, relation: l.relation, ...patch }], label);
   return (
-    <div className="mdp-story-insp" data-part="link">
-      <div className="mdp-story-insp-head"><span className="t">{t('A link of the knowledge graph')}</span></div>
+    <div className="mdp-story-insp" data-part="link" data-readonly={ro ? '1' : undefined}>
+      <div className="mdp-story-insp-head"><span className="t">{t('A relation of the knowledge graph')}</span></div>
       <div className="mdp-story-arrow">
         <button type="button" className="to" onClick={() => p.onSelect({ kind: 'node', key: `#${l.source}` })}>{labelOf(`#${l.source}`)}</button>
-        <span className="sym kg">→</span>
+        <span className={`sym kg ${line}`}>{arrowSym(head, true)}</span>
         <button type="button" className="to" onClick={() => p.onSelect({ kind: 'node', key: `#${l.target}` })}>{labelOf(`#${l.target}`)}</button>
       </div>
+      {ro && <div className="mdp-story-kg-ro" data-part="link-readonly"><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(ro) })}{portal && <> · <a className="mdp-ai-link" data-part="link-portal" href={`${portal}?n=${encodeURIComponent(l.source)}`} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
       <Label>{t('Relation')}</Label>
-      <FieldEdit value={l.relation} multiline={false} disabled={busy} label={t('Relation')} placeholder={t('前提, 例, 一般化, 対比… (free words)')} autoFocusToken={p.titleFocus}
+      <FieldEdit value={l.relation} multiline={false} disabled={off} label={t('Relation')} list="mdp-story-rel-list" placeholder={t('前提, 例, 一般化, 対比… (free words)')} autoFocusToken={ro ? undefined : p.titleFocus}
         onCommit={async (v) => {
-          const r = await applyKg(l.kg, [{ op: 'setEdge', source: l.source, target: l.target, relation: l.relation, newRelation: v }], t('relation'));
+          // a name the graph already uses: its usual arrow too, while this one still has the default
+          const known = sugg.find((x) => x.name === v);
+          const arrow = known && line === 'solid' && head === 'end' && (known.line !== line || known.head !== head) ? { line: known.line, head: known.head } : {};
+          const r = await set({ newRelation: v, ...arrow }, t('relation'));
           if (r) p.onSelect({ ...l, relation: v });
         }} />
-      <div className="mdp-ai-hint">{t('A relation that begins with 前提 / prerequisite / requires / needs / depends on is a dependency: the analysis checks that the route visits it first.')}</div>
-      <div className="mdp-story-row" style={{ marginTop: 8 }}>
-        <Tooltip title={t('The link the other way round')}>
-          <span><Button size="small" variant="outlined" disabled={busy} sx={{ textTransform: 'none' }}
-            onClick={async () => {
-              const r = await applyKg(l.kg, [{ op: 'setEdge', source: l.source, target: l.target, relation: l.relation, newSource: l.target, newTarget: l.source }], t('reverse the link'));
-              if (r) p.onSelect({ ...l, source: l.target, target: l.source });
-            }}>{t('Reverse')}</Button></span>
-        </Tooltip>
+      <datalist id="mdp-story-rel-list">
+        {sugg.map((x) => <option key={x.name} value={x.name}>{x.other ? t('in another graph') : `×${x.count}`}</option>)}
+      </datalist>
+      <div className="mdp-ai-hint">{t('Free words: what the relation means is what its words say — MDP reads no meaning into it; the AI\'s checks read the words. The names this graph already uses are offered as you type.')}</div>
+      <div className="mdp-story-row" style={{ marginTop: 6 }}>
+        <label className="mdp-story-mini">
+          <span>{t('Line')}</span>
+          <Select size="small" value={line} disabled={off} onChange={(ev) => void set({ line: ev.target.value as KgLine }, t('line'))}
+            sx={{ ...selectSx, minWidth: 108 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Line') }} data-act="link-line">
+            {(['solid', 'dashed', 'dotted', 'thick'] as KgLine[]).map((x) => (
+              <MenuItem key={x} value={x} sx={{ fontSize: 12.5 }}><span className={`mdp-line-sample ${x}`} aria-hidden />{t(LINE_NAMES[x])}</MenuItem>
+            ))}
+          </Select>
+        </label>
+        <label className="mdp-story-mini">
+          <span>{t('Head')}</span>
+          <Select size="small" value={head} disabled={off} onChange={(ev) => void set({ head: ev.target.value as KgHead }, t('head'))}
+            sx={{ ...selectSx, minWidth: 108 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Head') }} data-act="link-head">
+            {(['end', 'both', 'none'] as KgHead[]).map((x) => (
+              <MenuItem key={x} value={x} sx={{ fontSize: 12.5 }}><span className="mdp-head-sample" aria-hidden>{arrowSym(x, true)}</span>{t(HEAD_NAMES[x])}</MenuItem>
+            ))}
+          </Select>
+        </label>
       </div>
-      <DeleteButton label={t('Delete the link')} confirm={t('The link goes from {graph}.', { graph: baseName(l.kg) })} disabled={busy}
-        onDelete={() => { void applyKg(l.kg, [{ op: 'removeEdge', source: l.source, target: l.target, relation: l.relation }], t('remove a link')); p.onSelect(null); }} />
+      <div className="mdp-ai-hint">{t('The line and the head are its look only.')}</div>
+      <Label>{t('Note')}</Label>
+      <FieldEdit value={e?.note || ''} disabled={off} label={t('Note')} placeholder={t('A word on this relation (optional)')} onCommit={(v) => void set({ note: v }, t('note'))} />
+      {!ro && (
+        <div className="mdp-story-row" style={{ marginTop: 8 }}>
+          <Tooltip title={t('The relation the other way round')}>
+            <span><Button size="small" variant="outlined" disabled={busy} sx={{ textTransform: 'none' }}
+              onClick={async () => {
+                const r = await set({ newSource: l.target, newTarget: l.source }, t('reverse the link'));
+                if (r) p.onSelect({ ...l, source: l.target, target: l.source });
+              }}>{t('Reverse')}</Button></span>
+          </Tooltip>
+        </div>
+      )}
+      {!ro && (
+        <DeleteButton label={t('Delete the relation')} confirm={t('The relation goes from {graph}.', { graph: baseName(l.kg) })} disabled={busy}
+          onDelete={() => { void applyKg(l.kg, [{ op: 'removeEdge', source: l.source, target: l.target, relation: l.relation }], t('remove a link')); p.onSelect(null); }} />
+      )}
     </div>
   );
 };

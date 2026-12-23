@@ -30,6 +30,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   ttsSshSecret: (req) => ipcRenderer.invoke('ttsSshSecret', req),
   ttsSshTrust: (req) => ipcRenderer.invoke('ttsSshTrust', req),
   ttsSshForget: (req) => ipcRenderer.invoke('ttsSshForget', req),
+  // The same store for the read-only git links (`.mdpgitrepos`) and their bastions, and a
+  // link's state (`force` asks the server now); a newer commit found is announced.
+  sshInfo: (req) => ipcRenderer.invoke('sshInfo', req),
+  sshSecret: (req) => ipcRenderer.invoke('sshSecret', req),
+  sshTrust: (req) => ipcRenderer.invoke('sshTrust', req),
+  sshForget: (req) => ipcRenderer.invoke('sshForget', req),
+  gitLinkInfo: (req) => ipcRenderer.invoke('gitLinkInfo', req),
+  onGitLinkChanged: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('git-link-changed', handler);
+    return () => ipcRenderer.removeListener('git-link-changed', handler);
+  },
   // Streamed binary writes (the video export): open a workspace file, write
   // chunks at positions, then commit (rename into place) or discard.
   streamFileOpen: (relPath) => ipcRenderer.invoke('streamFileOpen', relPath),

@@ -36,4 +36,7 @@ docs
 # Machine-local app state (SSH jump bypass toggle, etc.)
 .mdp-local.json
 .mdp-cache/
+# the single-user web server's git links: pinned host keys, fetched commits
+.mdp-ssh.json
+.mdp-git/
 .mcp.json

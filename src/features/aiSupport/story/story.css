@@ -76,6 +76,24 @@
 }
 .mdp-story-banner > span { flex: 1; min-width: 0; }
 .mdp-story-banner.muted { background: var(--app-bg-elevated); color: var(--app-text-secondary); }
+/* a graph read through a git link changed after the deck last saw it (kgSeen) */
+.mdp-story-banner.mdp-story-kgchanges {
+  display: block;
+  max-height: 32%;
+  overflow: auto;
+  background: color-mix(in srgb, #2b7fd9 12%, var(--app-bg-panel));
+}
+.mdp-kgchg + .mdp-kgchg { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--app-border); }
+.mdp-kgchg-head { display: flex; align-items: center; gap: 8px; }
+.mdp-kgchg-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mdp-kgchg-acts { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.mdp-kgchg-list { margin: 3px 0 0; padding-left: 18px; }
+.mdp-kgchg-list li { margin: 1px 0; overflow-wrap: anywhere; }
+.mdp-kgchg-list li > button { font-weight: 600; }
+.mdp-kgchg-part { color: var(--app-text-secondary); }
+.mdp-kgchg-list li > button + .mdp-kgchg-part::before { content: ': '; }
+:lang(ja) .mdp-kgchg-list li > button + .mdp-kgchg-part::before { content: '：'; }
+.mdp-kgchg-part + .mdp-kgchg-part::before { content: ' · '; }
 
 .mdp-story-main { flex: 1; min-height: 0; display: flex; }
 .mdp-story-canvas { flex: 1; min-width: 0; min-height: 0; position: relative; }
@@ -788,3 +806,70 @@
 .mdp-story-shortbeat .n { color: var(--app-text-muted); }
 .mdp-story-shortbeat .ttl { font-weight: 600; white-space: nowrap; }
 .mdp-story-shortbeat .ln { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-text-secondary); }
+
+/* ---- levels, opening, relations' looks, read-only graphs (spec-knowledge-graph §5.3) ---- */
+/* what the map shows: around the route / down to a level / all */
+.mdp-story-scope {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--app-border-strong);
+  background: transparent;
+  color: var(--app-text);
+  max-width: 150px;
+  cursor: pointer;
+}
+.mdp-story-scope option { background: var(--app-bg-elevated); color: var(--app-text); }
+.mdp-story-scope:disabled { opacity: 0.5; cursor: default; }
+.mdp-story-scope:focus-visible { outline: 2px solid var(--app-accent); }
+.mdp-story-count { font-size: 11px; color: var(--app-text-muted); font-variant-numeric: tabular-nums; }
+/* a node's level: 1 the trunk, a deeper level lighter */
+.mdp-map-level {
+  min-width: 14px; height: 14px; line-height: 14px; border-radius: 3px; text-align: center;
+  font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--app-bg-elevated); background: var(--app-text-muted);
+}
+.mdp-map-level.l1 { background: var(--app-text-strong); }
+.mdp-map-level.l3, .mdp-map-level.l4 { background: color-mix(in srgb, var(--app-text-muted) 60%, transparent); }
+.mdp-map-origin { font-size: 9.5px; color: var(--app-text-muted); border: 1px solid var(--app-border-strong); border-radius: 3px; padding: 0 3px; white-space: nowrap; }
+/* "+N": the nodes linked to it that are not drawn — a click draws them; "−" hides them again */
+.mdp-map-more {
+  all: unset;
+  position: absolute;
+  right: -9px;
+  bottom: -9px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  color: var(--app-text-strong);
+  background: var(--app-bg-elevated);
+  border: 1px solid var(--app-border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+.mdp-map-more:hover { border-color: var(--app-accent); color: var(--app-accent); }
+.mdp-map-more:focus-visible { outline: 2px solid var(--app-accent); }
+.mdp-map-more.open { color: var(--app-text-muted); }
+/* a graph that cannot be written here (a git link's) */
+.mdp-story-kg-ro { font-size: 11.5px; color: var(--app-text-muted); margin-top: 2px; padding: 3px 6px; border-radius: 4px; background: color-mix(in srgb, var(--app-text-muted) 10%, transparent); }
+.mdp-story-insp[data-readonly] .mdp-story-insp-head .t::after { content: ' 🔒'; font-size: 11px; }
+/* a small labelled control in a row (a node's level and origin, a relation's line and head) */
+.mdp-story-mini { display: inline-flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--app-text-muted); }
+.mdp-line-sample { display: inline-block; width: 22px; margin-right: 7px; vertical-align: middle; border-top: 1.5px solid currentColor; }
+.mdp-line-sample.dashed { border-top-style: dashed; }
+.mdp-line-sample.dotted { border-top: 2px dotted currentColor; }
+.mdp-line-sample.thick { border-top-width: 3.5px; }
+.mdp-head-sample { display: inline-block; width: 22px; margin-right: 7px; text-align: center; }
+.mdp-story-arrow .sym.kg.thick { color: var(--app-text-strong); font-weight: 700; }
+.mdp-story-arrow .lab.unnamed { font-style: italic; opacity: 0.75; }
+/* an entry written with a node's former id: found, but the deck should say the new one */
+.mdp-story-chip.renamed { border-style: dashed; border-color: #ef8f00; }
+.mdp-story-chip .ren { color: #ef8f00; font-weight: 700; }

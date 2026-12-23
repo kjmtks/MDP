@@ -17,6 +17,8 @@ export interface StoryEntry {
   kg: string | null;
   known: boolean;
   malformed?: boolean;
+  /** Written as this old id, which the graph keeps as an alias of `ref` (renamed since). */
+  renamedFrom?: string;
 }
 export interface StoryField { label: string; value: string; role: string | null }
 export interface StorySidePath { path: StoryEntry[]; label: string; raw: string }
@@ -53,6 +55,13 @@ export interface MapNode {
   kg: string | null;
   label: string;
   kind: string;
+  /** Its level in the graph: 1 = the trunk, more = finer detail (the deck's own words: 1). */
+  level: number;
+  /** 既存 (known in the field) / 独自 (the lab's own), when the graph says. */
+  origin?: string;
+  tags?: string[];
+  /** Its former ids (a node renamed keeps them: decks that name one still find it). */
+  aliases?: string[];
   summary: string;
   content: string;
   sources: string;
@@ -65,7 +74,7 @@ export interface MapNode {
   goal: boolean;
 }
 export type MapEdge =
-  | { type: 'kg'; source: string; target: string; relation: string; prereq: boolean; kg: string }
+  | { type: 'kg'; source: string; target: string; relation: string; line: KgLine; head: KgHead; note?: string; kg: string }
   | { type: 'route'; source: string; target: string; beat: number; from: number; step: number }
   | { type: 'side'; source: string; target: string; beat?: number; branch?: string; path?: number; label?: string };
 export interface StoryFinding {
@@ -95,7 +104,22 @@ export interface StoryView {
   map: { nodes: MapNode[]; edges: MapEdge[] };
   analysis: { summary: StorySummary; findings: StoryFinding[] };
 }
-export interface StoryKgInfo { written: string; path: string; ok: boolean; error?: string; label?: string; nodes?: number; edges?: number; problems?: string[] }
+/** How a relation is drawn — its look only (the author: what it means is its words). */
+export type KgLine = 'solid' | 'dashed' | 'dotted' | 'thick';
+export type KgHead = 'end' | 'both' | 'none';
+export interface StoryKgInfo {
+  written: string; path: string; ok: boolean; error?: string; label?: string; nodes?: number; edges?: number; problems?: string[];
+  /** The deepest level its nodes have (1: no levels). */
+  levels?: number;
+  /** The view the graph opens with (the portal's start view): the map starts at its level. */
+  startView?: { name: string; level: number | null; open: string[] } | null;
+  /** Why it cannot be written here (a git link's graph). */
+  readOnly?: string;
+  /** The portal's page of it (a git link to a KJPortal repository): where it is changed. */
+  portal?: string;
+  /** The git working tree it is kept in (no knowledge check is recorded in it). */
+  inGit?: string;
+}
 
 // ---- the author's four steps (app/storyFlow.cjs) and their checks: the knowledge check
 // (app/knowledgeChecks.cjs), the story check (app/storyChecks.cjs), the slide check
@@ -202,6 +226,11 @@ export interface KnowledgeChecksOfGraph {
   path: string; written: string; label: string;
   runs: { id: string; at: string; status: string; metrics: { findings: number; open: number; major: number } }[];
   check: KnowledgeCheckView | null;
+  /** Checked where it is kept (read only, or kept in git): MDP records no check in it. */
+  elsewhere?: string;
+  readOnly?: string;
+  /** KJPortal's page of the graph (its checks: `?tab=checks`) when it is kept there. */
+  portal?: string;
 }
 /** A slide (as it is now) where the newest audience check found personas below their target. */
 export interface AudienceShort { slide: number; short: { name: string; target: number; value: number; shortfall: number }[]; changed?: boolean }
@@ -227,6 +256,29 @@ export interface StoryViewResult {
   /** The newest slide check (③), its beats placed in the deck as it is now. */
   slideCheck?: SlideCheckView | null;
   audienceShort?: AudienceShort[];
+  /** Graphs read through a git link with a newer commit than the deck last saw, and the
+   *  nodes the story names that changed since (app/kgSeen.cjs). */
+  kgChanges?: KgChangesOfGraph[];
+}
+/** What changed in one node the story names, since the commit the deck last saw. */
+export interface KgNodeChange {
+  id: string;
+  label: string;
+  what: ('removed' | 'id' | 'name' | 'summary' | 'content' | 'level' | 'relations')[];
+  idWas?: string;
+  nameWas?: string;
+  level?: { from: number; to: number };
+  added?: { source: string; target: string; relation: string }[];
+  removed?: { source: string; target: string; relation: string }[];
+}
+export interface KgChangesOfGraph {
+  path: string;
+  written: string;
+  label: string;
+  seen: { commit: string; short?: string; at?: number };
+  now: { commit: string; short?: string };
+  changes: KgNodeChange[];
+  portal?: string;
 }
 /** A knowledge check's finding decided or applied in the panel: the graph's text before and after (the panel's undo). */
 export interface KgCheckChangeResult { path: string; before: string; text: string; changed: boolean; ids?: string[]; check: KnowledgeCheckView }
@@ -276,11 +328,11 @@ export type StoryOp =
   | { op: 'clearStory' };
 
 export type KgOp =
-  | { op: 'addNode'; label: string; id?: string; kind?: string; summary?: string; content?: string; sources?: string; x?: number; y?: number }
-  | { op: 'setNode'; id: string; label?: string; kind?: string; summary?: string; content?: string; sources?: string; newId?: string }
+  | { op: 'addNode'; label: string; id?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; x?: number; y?: number }
+  | { op: 'setNode'; id: string; label?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; newId?: string }
   | { op: 'removeNode'; id: string }
-  | { op: 'addEdge'; source: string; target: string; relation?: string }
-  | { op: 'setEdge'; source: string; target: string; relation?: string; newRelation?: string; newSource?: string; newTarget?: string }
+  | { op: 'addEdge'; source: string; target: string; relation?: string; line?: KgLine; head?: KgHead; note?: string }
+  | { op: 'setEdge'; source: string; target: string; relation?: string; newRelation?: string; newSource?: string; newTarget?: string; line?: KgLine; head?: KgHead; note?: string }
   | { op: 'removeEdge'; source: string; target: string; relation?: string }
   | { op: 'moveNodes'; positions: Record<string, { x: number; y: number } | null> }
   | { op: 'setGraph'; label?: string; description?: string; lang?: string };
@@ -296,7 +348,8 @@ export type StoryRequest =
   | { fn: 'kgRelative'; deckPath: string; path: string }
   | { fn: 'kgChecks'; path: string; run?: string }
   | { fn: 'kgCheckDecide'; path: string; run: string; finding: number; status: KgFinding['status']; note?: string }
-  | { fn: 'kgCheckApply'; path: string; run: string; finding: number };
+  | { fn: 'kgCheckApply'; path: string; run: string; finding: number }
+  | { fn: 'kgSeen'; deckPath: string; path?: string; deckText?: string };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type StoryResult = any;
 

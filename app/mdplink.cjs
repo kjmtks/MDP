@@ -18,14 +18,24 @@
 // In the file tree a `.mdplink` is shown as a DIRECTORY whose children are the
 // target's contents. Any workspace path that crosses a `.mdplink` segment (e.g.
 // `a/b/server1.mdplink/sub/deck.slide.md`) is routed to the link target.
+//
+// A `<name>.mdpgitrepos` (app/gitLink.cjs) is a READ-ONLY link to a branch of a git
+// repository: a target {kind: 'git', file: <the link file's target>, rpath: '/a/b'}. It is
+// followed in a local folder at any depth and inside an SSH link (unlike a `.mdplink`), never
+// inside another git link; every write into it is refused (code READ_ONLY).
 
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { Client } = require('ssh2');
+const { Client, utils: sshUtils } = require('ssh2');
 const records = require('./deckRecords.cjs');
+const gitLink = require('./gitLink.cjs');
+
+const GITLINK_RE = /\.mdpgitrepos$/i;
+/** A workspace path that crosses a git link (the renderer and the bridge test it the same way). */
+const isGitPath = (rel) => /\.mdpgitrepos(\/|\\|$)/i.test(String(rel || ''));
 
 const expandHome = (p) => (p && p.startsWith('~')) ? path.join(os.homedir(), p.slice(1)) : p;
 const isFileSync = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -112,10 +122,18 @@ function resolveSegs(localBase, segs, depth) {
   let cur = localBase;
   for (let i = 0; i < segs.length; i++) {
     const candidate = path.join(cur, segs[i]);
+    if (GITLINK_RE.test(segs[i]) && isFileSync(candidate)) {
+      return { kind: 'git', file: { kind: 'local', abs: candidate }, rpath: posixJoin('/', segs.slice(i + 1)) };
+    }
     if (segs[i].toLowerCase().endsWith('.mdplink') && isFileSync(candidate)) {
       const link = parseLink(fs.readFileSync(candidate, 'utf8'), candidate);
       const rest = segs.slice(i + 1);
-      if (link.type === 'ssh') return { kind: 'ssh', cfg: link, rpath: posixJoin(link.path, rest) };
+      if (link.type === 'ssh') {
+        // a git link inside the SSH link is followed (its file is read over SFTP when used)
+        const g = rest.findIndex((s) => GITLINK_RE.test(s));
+        if (g >= 0) return { kind: 'git', file: { kind: 'ssh', cfg: link, rpath: posixJoin(link.path, rest.slice(0, g + 1)) }, rpath: posixJoin('/', rest.slice(g + 1)) };
+        return { kind: 'ssh', cfg: link, rpath: posixJoin(link.path, rest) };
+      }
       const targetBase = path.isAbsolute(link.path) ? link.path : path.join(path.dirname(candidate), link.path);
       return resolveSegs(targetBase, rest, depth + 1);
     }
@@ -162,6 +180,7 @@ function getBypassJump() { return bypassJump; }
 function setBypassJump(v) {
   bypassJump = !!v;
   closeAll(); // drop pooled connections so they rebuild with/without the jump hop
+  gitLink.forgetProblems();   // a git link asked through the other route next time
   persistLocalState();
 }
 
@@ -264,7 +283,12 @@ function cachePrune(cfg, dir, listing) {
 // answered — except 6/7 (no connection / connection lost), which are transport
 // failures like a refused or dropped connection (string codes, or none).
 const SFTP_NO_SUCH_FILE = 2, SFTP_PERMISSION_DENIED = 3;
-const serverAnswered = (e) => !!e && typeof e.code === 'number' && e.code !== 6 && e.code !== 7;
+// A password or a passphrase this computer lacks (or that was not accepted), or a key file that
+// cannot be used, is no transport failure either: the last cached copy would hide it (the
+// tree asks for the secret; an MCP tool says why).
+const SIGN_IN_PROBLEMS = new Set(['no-secret', 'auth', 'key']);
+const serverAnswered = (e) => !!e && ((typeof e.code === 'number' && e.code !== 6 && e.code !== 7)
+  || !!(e.sshProblem && SIGN_IN_PROBLEMS.has(e.sshProblem.code)));
 const serverSaysGone = (e) => !!e && (e.code === SFTP_NO_SUCH_FILE || e.code === SFTP_PERMISSION_DENIED);
 function clearCache() {
   for (const k of Object.keys(cacheIndex)) { if (!cacheIndex[k].dir) { try { fs.unlinkSync(blobPath(k)); } catch { /* ignore */ } } }
@@ -290,6 +314,55 @@ const jumpKey = (j) => j ? [j.host, j.port, j.user, j.identityFile || ''] : 0;
 // a pooled connection (also defensively re-keyed; closeAll already clears on toggle).
 const poolKey = (c) => JSON.stringify([c.host, c.port, c.user, c.identityFile || '', c.password ? 1 : 0, bypassJump ? 0 : jumpKey(c.proxyJump)]);
 
+// The passwords and key passphrases kept on this computer (app/sshTunnel.cjs, set by initGit):
+// the link settings and the tree's prompt put them there, never into a link file.
+let sshStore = null;
+
+// A sign-in problem of an SSH link the renderer can act on (the tree asks for the secret,
+// app/sshTunnel.cjs's codes and fields): `code` stable, `message` shown as is.
+function linkProblem(code, message, extra) {
+  const e = new Error(message);
+  e.sshProblem = { code, message, ...(extra || {}) };
+  return e;
+}
+
+/** How `cfg` signs in: the key (with the first passphrase that opens it) or a password. A
+ *  secret kept on this computer comes first, one still written in the link file is read as
+ *  before (the spec: KJNAS links keep working until their settings are saved again). */
+function signInOf(cfg) {
+  const port = cfg.port || 22;
+  const where = `${cfg.host}:${port}`;
+  const at = { role: 'link', host: cfg.host, port, user: cfg.user || '' };
+  const out = { at, where, privateKey: null, passphrase: '', password: '', passwordFromStore: false };
+  if (cfg.identityFile) {
+    let keyData;
+    try { keyData = fs.readFileSync(expandHome(cfg.identityFile)); } catch (e) {
+      throw linkProblem('key', `Cannot read the key file ${cfg.identityFile} (${e.code || e.message}).`, { ...at, keyPath: cfg.identityFile });
+    }
+    const stored = sshStore ? sshStore.passphraseFor(cfg.identityFile) : '';
+    const tries = [...new Set([stored, cfg.passphrase || ''])].filter(Boolean);
+    let parsed = sshUtils.parseKey(keyData);
+    if (parsed instanceof Error) {
+      for (const p of tries) { parsed = sshUtils.parseKey(keyData, p); if (!(parsed instanceof Error)) { out.passphrase = p; break; } }
+    }
+    if (parsed instanceof Error) {
+      const msg = String(parsed.message || parsed);
+      if (!tries.length && /no passphrase given|encrypted/i.test(msg)) {
+        throw linkProblem('no-secret', `The key file ${cfg.identityFile} is protected and this computer has no passphrase for it — enter it once (MDP keeps it on this computer).`, { ...at, need: 'passphrase', keyPath: cfg.identityFile });
+      }
+      if (tries.length && /passphrase|decrypt|integrity|encrypted/i.test(msg)) {
+        throw linkProblem('no-secret', `The passphrase ${stored ? 'kept on this computer' : 'in the link file'} does not open the key file ${cfg.identityFile} — enter it again.`, { ...at, need: 'passphrase', keyPath: cfg.identityFile, ...(stored ? { wrong: true } : {}) });
+      }
+      throw linkProblem('key', `Cannot use the key file ${cfg.identityFile}: ${msg}`, { ...at, keyPath: cfg.identityFile });
+    }
+    out.privateKey = keyData;
+  }
+  const storedPw = sshStore && cfg.user ? sshStore.passwordFor({ host: cfg.host, port, user: cfg.user }) : '';
+  out.password = storedPw || cfg.password || '';
+  out.passwordFromStore = !!storedPw;
+  return out;
+}
+
 // Open one SSH connection. `sock` (a stream from a jump host's forwarded channel)
 // makes this connection tunnel through that host. Resolves with the ready Client;
 // every Client is tracked on `entry.conns` for cleanup.
@@ -298,12 +371,27 @@ function connectClient(cfg, sock, entry, onDead) {
     const conn = new Client();
     entry.conns.push(conn);
     const fail = (e) => { onDead(); rejectP(e); };
-    conn.on('ready', () => resolveP(conn)).on('error', fail).on('close', onDead);
+    let how;
+    try { how = signInOf(cfg); } catch (e) { fail(e); return; }
+    const { at, where } = how;
+    conn.on('ready', () => resolveP(conn)).on('close', onDead).on('error', (err) => {
+      if (err && err.level === 'client-authentication') {
+        if (how.privateKey) return fail(linkProblem('auth', `${where} did not accept the key for ${cfg.user} — is its public key registered there?`, at));
+        if (!how.password) return fail(linkProblem('no-secret', `Enter the password for ${cfg.user}@${where} (MDP keeps it on this computer).`, { ...at, need: 'password' }));
+        return fail(linkProblem('no-secret', `${where} did not accept the password for ${cfg.user} — enter it again.`, { ...at, need: 'password', ...(how.passwordFromStore ? { wrong: true } : {}) }));
+      }
+      fail(err);
+    });
     const opts = { host: cfg.host, port: cfg.port || 22, username: cfg.user, readyTimeout: 20000, keepaliveInterval: 15000 };
     try {
-      if (cfg.identityFile) opts.privateKey = fs.readFileSync(expandHome(cfg.identityFile));
-      if (cfg.passphrase) opts.passphrase = cfg.passphrase;
-      if (cfg.password) opts.password = cfg.password;
+      if (how.privateKey) opts.privateKey = how.privateKey;
+      if (how.passphrase) opts.passphrase = how.passphrase;
+      if (how.password) {
+        opts.password = how.password;
+        // Many servers take the password only as keyboard-interactive (PAM).
+        opts.tryKeyboard = true;
+        conn.on('keyboard-interactive', (_name, _instr, _lang, prompts, finish) => finish(prompts.map(() => how.password)));
+      }
       if (sock) opts.sock = sock;
       conn.connect(opts);
     } catch (e) { fail(e); }
@@ -358,8 +446,45 @@ function closeAll() {
   }
 }
 
+// ---- git links (app/gitLink.cjs) ---------------------------------------------
+// The link file is read when the link is used (over SFTP inside an SSH link), and its
+// reading kept for a few seconds (a tree listing resolves it once per folder).
+const gitLinkMemo = new Map();    // the link file's key → {at, link, err}
+const linkFileKey = (f) => (f.kind === 'ssh' ? `ssh:${f.cfg.user || ''}@${f.cfg.host}:${f.cfg.port || 22}${f.rpath}` : `local:${f.abs}`);
+async function gitLinkOf(target) {
+  const link = await gitLinkFileOf(target);
+  // the shared server reads a link to KJPortal as the person (app/gitLink.cjs): a COPY names
+  // them — the memo's reading is everyone's
+  return target.user ? { ...link, asUser: target.user } : link;
+}
+async function gitLinkFileOf(target) {
+  const f = target.file;
+  const key = linkFileKey(f);
+  const m = gitLinkMemo.get(key);
+  if (m && Date.now() - m.at < 3000) { if (m.err) throw m.err; return m.link; }
+  let link = null;
+  let err = null;
+  try {
+    const name = f.kind === 'ssh' ? f.rpath.split('/').pop() : path.basename(f.abs);
+    link = gitLink.parseGitLink((await rawReadBuffer(f)).toString('utf8'), name);
+  } catch (e) { err = e; }
+  gitLinkMemo.set(key, { at: Date.now(), link, err });
+  if (gitLinkMemo.size > 200) gitLinkMemo.delete(gitLinkMemo.keys().next().value);
+  if (err) throw err;
+  return link;
+}
+const forgetGitLinkFile = (f) => { if (f && GITLINK_RE.test(f.kind === 'ssh' ? f.rpath || '' : f.abs || '')) gitLinkMemo.delete(linkFileKey(f)); };
+
+/** The refusal of any change inside a git link. */
+async function refuseGit(target) {
+  let link = null;
+  try { link = await gitLinkOf(target); } catch { /* the words without the address */ }
+  throw Object.assign(new Error(`This is a read-only link to ${link ? gitLink.displayOf(link) : 'a git repository'}: nothing in it can be changed here. Change it in the repository (KJPortal, or a clone of it); the link shows the newest commit of its branch.`), { code: 'READ_ONLY', status: 403 });
+}
+
 // ---- VFS ops (target-aware: local fs or remote sftp) -----------------------
 async function vfsList(target) {
+  if (target.kind === 'git') return gitLink.list(await gitLinkOf(target), target.rpath);
   if (target.kind === 'ssh') {
     const key = (cacheEnabled && cacheDir) ? cacheKey(target.cfg, 'DIR:' + target.rpath) : null;
     try {
@@ -391,6 +516,7 @@ async function vfsList(target) {
 }
 
 async function rawReadBuffer(target) {
+  if (target.kind === 'git') return gitLink.read(await gitLinkOf(target), target.rpath);
   if (target.kind === 'ssh') {
     if (!cacheEnabled || !cacheDir) { const sftp = await getSftp(target.cfg); return await sftpCall(sftp, 'readFile', target.rpath); }
     const key = cacheKey(target.cfg, target.rpath);
@@ -419,6 +545,7 @@ async function rawReadBuffer(target) {
 
 
 async function vfsMkdirp(target) {
+  if (target.kind === 'git') return refuseGit(target);
   if (target.kind === 'ssh') {
     const sftp = await getSftp(target.cfg);
     const parts = target.rpath.split('/').filter(Boolean);
@@ -430,6 +557,8 @@ async function vfsMkdirp(target) {
 }
 
 async function rawWrite(target, buffer) {
+  if (target.kind === 'git') return refuseGit(target);
+  forgetGitLinkFile(target);      // a git link's own file changed: read it again
   if (target.kind === 'ssh') {
     const sftp = await getSftp(target.cfg);
     const dir = target.rpath.replace(/\/[^/]*$/, '') || '/';
@@ -453,6 +582,8 @@ async function rawWrite(target, buffer) {
 }
 
 async function rawRemove(target) {
+  if (target.kind === 'git') return refuseGit(target);
+  forgetGitLinkFile(target);
   if (target.kind === 'ssh') {
     const sftp = await getSftp(target.cfg);
     cacheForget(target.cfg, target.rpath);
@@ -467,12 +598,16 @@ async function rawRemove(target) {
   await fsp.rm(target.abs, { recursive: true, force: true });
 }
 
-const childOf = (target, name) => target.kind === 'ssh'
-  ? { kind: 'ssh', cfg: target.cfg, rpath: posixJoin(target.rpath, [name]) }
-  : { kind: 'local', abs: path.join(target.abs, name) };
+const childOf = (target, name) => {
+  if (target.kind === 'git') return { ...target, rpath: posixJoin(target.rpath, [name]) };
+  return target.kind === 'ssh'
+    ? { kind: 'ssh', cfg: target.cfg, rpath: posixJoin(target.rpath, [name]) }
+    : { kind: 'local', abs: path.join(target.abs, name) };
+};
 
-// `mtime` is in milliseconds (SFTP reports seconds).
+// `mtime` is in milliseconds (SFTP reports seconds; a git link's is its commit's).
 async function rawStat(target) {
+  if (target.kind === 'git') return gitLink.stat(await gitLinkOf(target), target.rpath);
   if (target.kind === 'ssh') { const sftp = await getSftp(target.cfg); const s = await sftpCall(sftp, 'stat', target.rpath); return { isDir: s.isDirectory(), size: s.size, mtime: (s.mtime || 0) * 1000 }; }
   const s = await fsp.stat(target.abs); return { isDir: s.isDirectory(), size: s.size, mtime: s.mtimeMs };
 }
@@ -488,6 +623,7 @@ async function vfsCopy(src, dst) {
 }
 
 async function vfsRename(src, dst) {
+  if (src.kind === 'git' || dst.kind === 'git') return refuseGit(src.kind === 'git' ? src : dst);
   if (records.sideOfTarget(src) || records.sideOfTarget(dst)) {
     await vfsWrite(dst, await vfsReadBuffer(src));
     await vfsRemove(src);
@@ -548,10 +684,59 @@ async function vfsAbsorbSide(sideTarget) {
 // every remote subdirectory are NOT walked here — they're marked `lazy` so the tree
 // renders without waiting on the (slow) SFTP connection; their children are fetched
 // on demand (see buildSubTree). Errors in a subtree degrade to an empty/error node.
+const IMAGE_RE = /\.(png|jpe?g|gif|svg|webp|bmp|ico|heic|heif|avif|tiff?)$/i;
+const problemOf = (e) => (e && (e.gitProblem || e.sshProblem)) || null;
+
+/** A git link's node (lazy: never fetched while the tree is built). `link` = its reading when
+ *  at hand (a local link file), for the commit last fetched — no network. */
+function gitLinkNode(name, nodePath, link, linkError) {
+  const node = { name: name.replace(GITLINK_RE, ''), path: nodePath, type: 'directory', isLink: true, linkType: 'git', remote: true, readOnly: true, lazy: true, children: [] };
+  if (link) { try { node.git = gitLink.infoOf(link); } catch { /* not available here */ } }
+  if (linkError) node.linkError = linkError;
+  return node;
+}
+
+/** The folders and files of a git link (or a folder in it): all of the commit is on this
+ *  computer, so subfolders are listed at once (never lazy), every node read-only. The link
+ *  (depth 0) carries `git` — the commit, when it was checked, offline / the problem. */
+async function buildGitTree(baseDir, relPath, target, depth) {
+  let link = null;
+  let entries;
+  try {
+    link = await gitLinkOf(target);
+    entries = await gitLink.list(link, target.rpath);
+  } catch (e) {
+    const out = { error: e.message, nodes: [] };
+    const p = problemOf(e);
+    if (p) out.problem = { ...p };
+    if (link && depth === 0) { try { out.git = gitLink.infoOf(link); } catch { /* none */ } }
+    return out;
+  }
+  const nodes = [];
+  for (const e of entries) {
+    if (e.name.startsWith('.') && e.name !== '.mdp' && e.name !== '.mdpignore') continue;
+    const nodePath = relPath ? `${relPath}/${e.name}` : e.name;
+    if (e.isDir) {
+      const sub = depth < 12 ? await buildGitTree(baseDir, nodePath, childOf(target, e.name), depth + 1) : { nodes: [] };
+      const sealed = sub.nodes.some((n) => n.name === '.mdpignore' && n.type === 'file');
+      nodes.push(sealed
+        ? { name: e.name, path: nodePath, type: 'directory', children: [], slideIgnored: true, sealed: true, readOnly: true, remote: true }
+        : { name: e.name, path: nodePath, type: 'directory', children: sub.nodes, readOnly: true, remote: true });
+    } else {
+      nodes.push({ name: e.name, path: nodePath, type: 'file', isBinary: IMAGE_RE.test(e.name), readOnly: true, remote: true });
+    }
+  }
+  nodes.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : (a.type === 'directory' ? -1 : 1)));
+  const out = { nodes };
+  if (depth === 0) { try { out.git = gitLink.infoOf(link); } catch { /* none */ } }
+  return out;
+}
+
 async function buildTree(baseDir, relPath = '', depth = 0) {
   const target = resolve(baseDir, relPath);
+  if (target.kind === 'git') return buildGitTree(baseDir, relPath, target, depth);
   let entries;
-  try { entries = await vfsList(target); } catch (e) { return { error: e.message, nodes: [] }; }
+  try { entries = await vfsList(target); } catch (e) { return { error: e.message, nodes: [], ...(problemOf(e) ? { problem: { ...problemOf(e) } } : {}) }; }
   const remote = target.kind === 'ssh';
 
   // One task per entry, run CONCURRENTLY (subdirectory recursion in parallel and
@@ -559,6 +744,15 @@ async function buildTree(baseDir, relPath = '', depth = 0) {
   // process for seconds on large NAS-mounted workspaces.
   const tasks = entries.map(async (e) => {
     const nodePath = relPath ? `${relPath}/${e.name}` : e.name;
+    if (!e.isDir && GITLINK_RE.test(e.name)) {
+      // a git link: its file read here when it is local (the last commit fetched, no network);
+      // one inside an SSH link is read when it is opened
+      if (remote) return gitLinkNode(e.name, nodePath, null, null);
+      let link = null;
+      let linkError = null;
+      try { link = gitLink.parseGitLink(await fsp.readFile(path.join(target.abs, e.name), 'utf8'), e.name); } catch (err) { linkError = err.message; }
+      return gitLinkNode(e.name, nodePath, link, linkError);
+    }
     const isLink = target.kind === 'local' && !e.isDir && e.name.toLowerCase().endsWith('.mdplink');
     if (isLink) {
       let linkType = 'local', children = [], linkError, lazy = false;
@@ -596,7 +790,7 @@ async function buildTree(baseDir, relPath = '', depth = 0) {
       const sub = depth < 12 ? await buildTree(baseDir, nodePath, depth + 1) : { nodes: [] };
       return { name: e.name, path: nodePath, type: 'directory', children: sub.nodes };
     }
-    return { name: e.name, path: nodePath, type: 'file', isBinary: /\.(png|jpe?g|gif|svg|webp|bmp|ico|heic|heif|avif|tiff?)$/i.test(e.name), ...(remote ? { remote: true } : {}) };
+    return { name: e.name, path: nodePath, type: 'file', isBinary: IMAGE_RE.test(e.name), ...(remote ? { remote: true } : {}) };
   });
 
   const nodes = (await Promise.all(tasks)).filter(Boolean);
@@ -605,10 +799,111 @@ async function buildTree(baseDir, relPath = '', depth = 0) {
 }
 
 // Load one lazily-deferred subtree on demand: the children of a `.mdplink` link or
-// of a remote subdirectory at `relPath`. Returns `{ nodes, error }`.
+// of a remote subdirectory at `relPath`. Returns `{ nodes, error }` (a git link's also
+// `git` — its commit and state — and `problem` when the renderer can act on it).
 async function buildSubTree(baseDir, relPath) {
   return await buildTree(baseDir, relPath, 0);
 }
+
+// ---- git links: what the app and the tools ask -------------------------------------
+
+/** cacheDir (a folder of this computer), ssh (app/sshTunnel.cjs), onChange(info) when a
+ *  check found a newer commit. The shared web server: portal ({api, hosts} — KJPortal's read
+ *  API, read as the person a git target names) and publicOnly (other links: public HTTPS). */
+function initGit({ cacheDir: gitCache, ssh, onChange, portal, publicOnly } = {}) {
+  sshStore = ssh || null;
+  gitLink.init({ cacheDir: gitCache, ssh, getBypassJump: () => bypassJump, onChange, portal: portal || null, publicOnly: !!publicOnly });
+}
+
+/** Why the resolved `t` cannot be written (it is inside a git link), else null. */
+async function readOnlyReasonOf(t) {
+  if (!t || t.kind !== 'git') return null;
+  let link = null;
+  try { link = await gitLinkOf(t); } catch { /* the words without the address */ }
+  return `a read-only link to ${link ? gitLink.displayOf(link) : 'a git repository'}`;
+}
+/** KJPortal's page of the file in the git link `t` (a graph's own page), else null. */
+async function portalUrlOf(t) {
+  if (!t || t.kind !== 'git') return null;
+  try { return gitLink.portalUrlOf(await gitLinkOf(t), t.rpath) || null; } catch { return null; }
+}
+/** The graph in the git link `t` as KJPortal's MCP tools name it ({repo, ref, path}), else null. */
+async function portalRefOf(t) {
+  if (!t || t.kind !== 'git') return null;
+  try { return gitLink.portalRefOf(await gitLinkOf(t), t.rpath) || null; } catch { return null; }
+}
+/** The commit a path inside a git link is read from ({commit, short}), else null. No network:
+ *  the state the last read used (a story's knowledge graphs: what the deck saw — app/kgSeen.cjs). */
+async function gitCommitOf(t) {
+  if (!t || t.kind !== 'git') return null;
+  try {
+    const info = gitLink.infoOf(await gitLinkOf(t));
+    return info.commit ? { commit: info.commit, short: info.short } : null;
+  } catch { return null; }
+}
+/** Why `rel` cannot be written (it is inside a git link), else null. */
+async function readOnlyReason(baseDir, rel) {
+  let t;
+  try { t = resolve(baseDir, rel); } catch { return null; }
+  return readOnlyReasonOf(t);
+}
+
+/** The git repository a file is kept in: a git link's address, or the folder of a local
+ *  working copy (a `.git` above the file); null otherwise (and for a file behind an SSH link). */
+const repoMemo = new Map();       // folder → {at, repo}
+async function gitRepoOf(baseDir, rel) {
+  let t;
+  try { t = resolve(baseDir, rel); } catch { return null; }
+  return gitRepoOfTarget(t);
+}
+async function gitRepoOfTarget(t) {
+  if (!t) return null;
+  if (t.kind === 'git') {
+    try { return gitLink.displayOf(await gitLinkOf(t)); } catch { return 'a git repository'; }
+  }
+  if (t.kind !== 'local') return null;
+  const start = path.dirname(t.abs);
+  const m = repoMemo.get(start);
+  if (m && Date.now() - m.at < 10000) return m.repo;
+  let dir = start;
+  let repo = null;
+  for (let i = 0; i < 64; i++) {
+    if (await fsp.stat(path.join(dir, '.git')).then(() => true, () => false)) { repo = dir; break; }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  repoMemo.set(start, { at: Date.now(), repo });
+  if (repoMemo.size > 500) repoMemo.delete(repoMemo.keys().next().value);
+  return repo;
+}
+
+/** A git link's state ({display, branch, commit, short, subject, time, checkedAt, offline,
+ *  problem, portal, inFileSecrets}) for `rel` (the link, or a path inside it). `force` asks the
+ *  server now (「最新にする」); otherwise at most once a minute. null when `rel` is not in one. */
+async function gitLinkInfo(baseDir, rel, opts = {}) {
+  return gitLinkInfoOf(resolve(baseDir, rel), opts);
+}
+/** The same for a resolved target (the shared server resolves its own). */
+async function gitLinkInfoOf(t, { force = false } = {}) {
+  if (!t || t.kind !== 'git') return null;
+  let link;
+  try { link = await gitLinkOf(t); } catch (e) {
+    return { error: e.message, ...(problemOf(e) ? { problem: { ...problemOf(e) } } : {}) };
+  }
+  let failed = null;
+  try { await gitLink.current(link, { force }); } catch (e) { failed = e; }
+  const info = gitLink.infoOf(link);
+  const portal = gitLink.portalUrlOf(link, t.rpath);
+  if (portal) info.portal = portal;
+  if (failed && !info.problem) info.problem = problemOf(failed) || { code: 'other', message: failed.message };
+  if (failed) info.error = failed.message;
+  return info;
+}
+
+/** A trusted host key or a secret stored: the git links' remembered problems are dropped, so
+ *  the next access asks again. */
+function gitCredentialsChanged() { gitLink.forgetProblems(); }
 
 // Asset references a deck points at (relative/absolute workspace paths). Skips
 // http/data/aliases (those are embedded or local, not remote files to cache).
@@ -662,4 +957,7 @@ module.exports = {
   vfsReadBufferRaw, vfsWriteRaw, vfsDeckRecords, vfsAbsorbSide,
   initLocalState, getBypassJump, setBypassJump,
   getCacheInfo, setCacheConfig, clearCache, prefetchDeck,
+  GITLINK_RE, isGitPath, initGit, readOnlyReason, readOnlyReasonOf, gitRepoOf, gitRepoOfTarget,
+  gitLinkInfo, gitLinkInfoOf, gitCredentialsChanged, portalUrlOf, portalRefOf, gitCommitOf,
+  gitLinkNode, buildGitTree, normalizeSegs,
 };

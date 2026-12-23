@@ -18,14 +18,26 @@ export const FILES_PREFIX = `${WEB_BASE}/files/`;
 // callers get `false` until the answer arrives (features appear rather than
 // flicker away). Electron never asks (it has no shared server).
 let shared = false;
-let asked = false;
+let portalHosts: string[] = [];
+// ONE question for every caller: a second caller while the answer is on its way waits for it
+// (it was given `false` — the file tree, asking second, offered `.mdplink` on the shared server).
+let answer: Promise<boolean> | null = null;
 export const isSharedMode = (): boolean => shared;
-export const askSharedMode = async (): Promise<boolean> => {
-  if (asked) return shared;
-  asked = true;
-  try {
-    const res = await fetch(`${WEB_BASE}/api/server-info`);
-    if (res.ok) shared = !!(await res.json()).sharedMode;
-  } catch { /* keep false */ }
-  return shared;
+/** The shared server: the hosts whose git links it reads as the person (KJPortal). */
+export const sharedGitPortalHosts = (): string[] => portalHosts;
+export const askSharedMode = (): Promise<boolean> => {
+  if (!answer) {
+    answer = (async () => {
+      try {
+        const res = await fetch(`${WEB_BASE}/api/server-info`);
+        if (res.ok) {
+          const info = await res.json();
+          shared = !!info.sharedMode;
+          portalHosts = Array.isArray(info.gitPortalHosts) ? info.gitPortalHosts.map(String) : [];
+        }
+      } catch { /* keep false */ }
+      return shared;
+    })();
+  }
+  return answer;
 };

@@ -3,6 +3,7 @@ import { splitMarkdownToBlocks } from '../../../features/slide/parser/slideParse
 import type { Stroke } from '../../../features/drawing/components/DrawingOverlay';
 import { apiClient } from '../../../api/apiClient';
 import { stripDrawingData } from '../../../utils/drawingBaseline';
+import { isInGitLink } from '../../../features/fileTree/gitLinkPaths';
 
 interface UseAppActionsProps {
   currentFileName: string | null;
@@ -106,6 +107,8 @@ export const useAppActions = ({
     // Only a deck carries drawings. This write ran for WHATEVER file was open — a HEIC
     // photo opened as text was written back as text and destroyed (2026-12-17).
     if (!/\.(md|markdown)$/i.test(currentFileName)) return false;
+    // A deck in a git link is read-only here (its drawings are not written back).
+    if (isInGitLink(currentFileName)) return false;
 
     // Guard against clobbering external edits. This is an AUTOMATIC write-back of
     // the in-memory markdown, so only proceed when the on-disk TEXT (ignoring

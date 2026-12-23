@@ -5,8 +5,8 @@
 // its audience? app/storyChecks.cjs), ③ the slide check (do the slides carry the story?
 // app/slideChecks.cjs)).
 //
-// An AI reads a knowledge graph whole — every node's content, the links, MDP's own analysis
-// of it (prerequisite loops, isolated nodes …) and, when the check was started from a deck,
+// An AI reads a knowledge graph whole — every node's content, the links, the format's own check
+// of it (an id twice, a relation to no node, isolated nodes …) and, when the check was started from a deck,
 // that deck's goals and audience — and records FINDINGS: content that is wrong or imprecise,
 // knowledge that is missing, links that are missing or wrong, a node holding several ideas
 // or two nodes for one, a statement without a source, notation that differs. A finding may
@@ -16,7 +16,9 @@
 //
 // Pure: a run lives IN the graph file it checks (`graph.metadata.checks`, newest first —
 // the graph is shared by the decks of its field, and so is what was found in it; no side
-// file). app/storyService.cjs reads and writes it under the graph's lock; the MCP tools are
+// file) — but never in a graph kept in git (a git link's, or one in a working tree: a check is
+// not knowledge and does not go into the history — spec §4.3; storyService refuses those).
+// app/storyService.cjs reads and writes it under the graph's lock; the MCP tools are
 // start_knowledge_check / record_knowledge_check / get_knowledge_checks (app/storyTools.cjs).
 
 const kgLib = require('./knowledge.cjs');
@@ -274,12 +276,12 @@ function summary(run) {
 
 // ---- what the AI is told ------------------------------------------------------------------------
 const PROCEDURE = [
-  'You check a KNOWLEDGE GRAPH itself — what a field knows, shared by the decks that route through it — not a deck\'s slides. Its nodes are pieces of knowledge (a concept, definition, theorem, method, example, misconception …: kind, summary, content in Markdown + TeX, sources); its links carry a relation in words, and one that starts with 前提 / prerequisite means the source must be understood before the target.',
-  '1. get_knowledge {path: <the graph>, content: true} — every node in full, the links and MDP\'s own analysis (prerequisite loops, isolated nodes, nodes without material, two nodes of one name). Take that analysis into account; do not repeat it as a finding unless you have more to say.',
+  'You check a KNOWLEDGE GRAPH itself — what a field knows, shared by the decks that route through it — not a deck\'s slides. Its nodes are pieces of knowledge (a concept, definition, theorem, method, example, misconception …: kind, a level — 1 the main roads, larger = more detail —, summary, content in Markdown + TeX, sources, origin 既存 / 独自); its relations are named in free words (前提, 含む, 例 …) — what a relation means is what its words say; MDP reads no meaning into them.',
+  '1. get_knowledge {path: <the graph>, content: true} — every node in full, the relations, the names relations use (`relations`) and the format\'s own check (`analysis`: an id twice, a relation to no node, isolated nodes, names that vary, a node without a summary …). Take that check into account; do not repeat it as a finding unless you have more to say.',
   '2. When the check was started from a deck (`deck` below): get_story {path: <deck>} — its goals and what its audience is assumed to know — and who the audience is (get_slide_plan, get_persona; or get_audience {deck}). Judge what is MISSING against what those goals need for that audience.',
   '3. Read the folder\'s guides that fit (bootstrap lists the slide skills and paradigms; get_paradigm): what a good graph of this field is, is theirs.',
-  '4. Look for: content (a statement, definition or formula that is wrong, imprecise, or not the field\'s usage), missing (knowledge a goal or a deck needs that no node holds — a step between two nodes, a definition used but never given), relation (a prerequisite that is missing, reversed or no prerequisite at all; a relation whose words say nothing), granularity (a node holding several ideas — split it; nodes too fine to stand alone — merge them), duplicate (two nodes for one idea), source (a statement that needs a source and has none), notation (one thing written differently across nodes; a symbol without its name).',
-  `5. Record with record_knowledge_check {path: <the graph>, run, findings: [...]} as you go (the person watches them arrive): each {kind, severity: major (the audience would learn something wrong, or a goal cannot be reached) | minor | nit, line: ONE short sentence, the gist (about 40 full-width characters), nodes: [the ids it is about], edge?: {source, target, relation}, detail (Markdown; formulas as \\(…\\), never Unicode), suggestion, ops: the patch_knowledge operations that would fix it when they can be written (addNode, setNode, addEdge, setEdge, removeEdge … — MDP checks them; the person applies them with one click)}. At most ${MAX_FINDINGS} findings, the weightiest first.`,
+  '4. Look for: content (a statement, definition or formula that is wrong, imprecise, or not the field\'s usage), missing (knowledge a goal or a deck needs that no node holds — a step between two nodes, a definition used but never given), relation (a relation that is missing, reversed or wrong — one thing needed before another and not linked, above all —; a relation whose words say nothing, or two names for one meaning), granularity (a node holding several ideas — split it; nodes too fine to stand alone — merge them), duplicate (two nodes for one idea), source (a statement that needs a source and has none), notation (one thing written differently across nodes; a symbol without its name).',
+  `5. Record with record_knowledge_check {path: <the graph>, run, findings: [...]} as you go (the person watches them arrive): each {kind, severity: major (the audience would learn something wrong, or a goal cannot be reached) | minor | nit, line: ONE short sentence, the gist (about 40 full-width characters), nodes: [the ids it is about], edge?: {source, target, relation}, detail (Markdown; formulas as \\(…\\), never Unicode), suggestion, ops: the patch_knowledge operations that would fix it when they can be written (addNode, setNode, renameId, addLink, setLink, removeLink … — MDP checks them; the person applies them with one click)}. At most ${MAX_FINDINGS} findings, the weightiest first.`,
   '6. End with overall {line: one sentence on the graph as a whole} and done: true.',
   'Do not change the graph during the check (no patch_knowledge) — the person decides. Write in the language of the graph.',
 ];

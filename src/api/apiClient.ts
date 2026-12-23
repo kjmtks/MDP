@@ -5,6 +5,8 @@ import type { GlossaryFile, GlossaryEditArgs, GlossaryEditResult } from '../feat
 import type { AudiencePersona } from '../features/audience/audience';
 import type { ClaudeReviewKit } from '../features/review/reviewModel';
 import type { StoryRequest, StoryResult } from '../features/aiSupport/story/storyTypes';
+import type { GitLinkInfo, LinkProblem } from '../types';
+import { GIT_LINK_CHANGED_EVENT } from '../features/fileTree/gitLinkPaths';
 import { t } from '../i18n';
 declare const __APP_VERSION__: string;
 // Baked in at build time (Vite `define`). Falls back gracefully if undefined.
@@ -127,10 +129,11 @@ export const apiClient = {
     return res.json();
   },
 
-  // Lazily fetch the children of a deferred tree node (an SSH `.mdplink` or a
-  // remote subdirectory). Returns the subtree's nodes (and an optional error).
+  // Lazily fetch the children of a deferred tree node (an SSH `.mdplink`, a git link or a
+  // remote subdirectory). Returns the subtree's nodes (and an optional error); a git link's
+  // also `git` (the commit it shows) and `problem` (what the person can act on).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  getSubTree: async (relPath: string): Promise<{ nodes: any[]; error?: string }> => {
+  getSubTree: async (relPath: string): Promise<{ nodes: any[]; error?: string; git?: GitLinkInfo; problem?: LinkProblem }> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (isElectron()) return await (window as any).electronAPI.getSubTree(relPath);
     const res = await fetch(`${WEB_BASE}/api/subtree?path=${encodeURIComponent(relPath)}`);
@@ -183,6 +186,39 @@ export const apiClient = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (isElectron()) { await (window as any).electronAPI.setLinkConfig({ path: relPath, content }); return; }
     await fetch(WEB_BASE + '/api/linkConfig', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: relPath, content }) });
+  },
+  // A read-only git link (`.mdpgitrepos`, app/gitLink.cjs): the commit it shows and its state;
+  // `force` asks the server now (「最新にする」). null when the path is in no git link.
+  gitLinkInfo: async (relPath: string, force = false): Promise<GitLinkInfo | null> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = isElectron() ? (window as any).electronAPI : null;
+    if (api?.gitLinkInfo) return await api.gitLinkInfo({ path: relPath, force });
+    const res = await fetch(`${WEB_BASE}/api/gitLink?path=${encodeURIComponent(relPath)}${force ? '&force=1' : ''}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  },
+  // The host keys and secrets of the hosts a link signs in to (app/sshTunnel.cjs — the same
+  // store as the TTS bastion's): what is stored (never a secret), store or clear a password
+  // or a key's passphrase, pin a host key the person compared, forget a pinned one.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sshAction: async (action: 'info' | 'secret' | 'trust' | 'forget', req: Record<string, unknown>): Promise<{ ok: boolean; info?: any; problem?: LinkProblem }> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = isElectron() ? (window as any).electronAPI : null;
+    const name = { info: 'sshInfo', secret: 'sshSecret', trust: 'sshTrust', forget: 'sshForget' }[action];
+    if (api?.[name]) return await api[name](req);
+    const res = await fetch(`${WEB_BASE}/api/ssh/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });
+    if (!res.ok) return { ok: false, problem: { code: 'error', message: (await res.json().catch(() => ({}))).error || res.statusText } };
+    return res.json();
+  },
+  // A git link found a newer commit: pushed by main (desktop), or announced in this window
+  // after the person's 「最新にする」 (GIT_LINK_CHANGED_EVENT — the web build has no push).
+  onGitLinkChanged: (cb: (e: { url: string; branch: string; commit?: string }) => void): (() => void) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = isElectron() ? (window as any).electronAPI : null;
+    const off = api?.onGitLinkChanged ? api.onGitLinkChanged(cb) : () => {};
+    const onEvent = (e: Event) => cb((e as CustomEvent<{ url: string; branch: string; commit?: string }>).detail);
+    window.addEventListener(GIT_LINK_CHANGED_EVENT, onEvent);
+    return () => { off(); window.removeEventListener(GIT_LINK_CHANGED_EVENT, onEvent); };
   },
   // MCP integration (Electron only): start/stop the local control bridge that the
   // stdio MCP proxy (Claude Desktop) forwards tool calls to, and read its status

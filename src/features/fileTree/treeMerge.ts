@@ -112,6 +112,27 @@ export function replaceChildren(tree: FileNode[], dirPath: string, fresh: FileNo
   return changed ? out : tree;
 }
 
+/** The tree with the node at `path` replaced by `fn(node)` (the same tree when `fn` returns
+ *  the node itself or no node is there). */
+export function patchNode(tree: FileNode[], path: string, fn: (n: FileNode) => FileNode): FileNode[] {
+  let changed = false;
+  const walk = (nodes: FileNode[]): FileNode[] => {
+    let touched = false;
+    const out = nodes.map((n) => {
+      if (n.path === path) { const m = fn(n); if (m !== n) touched = true; return m; }
+      if (n.children && path.startsWith(`${n.path}/`)) {
+        const kids = walk(n.children);
+        if (kids !== n.children) { touched = true; return { ...n, children: kids }; }
+      }
+      return n;
+    });
+    if (touched) changed = true;
+    return touched ? out : nodes;
+  };
+  const out = walk(tree);
+  return changed ? out : tree;
+}
+
 /** Every listed folder behind an SSH link (the explorer's Refresh lists them again). */
 export function listedRemoteDirs(tree: FileNode[]): string[] {
   const out: string[] = [];

@@ -317,7 +317,9 @@ const isSkeleton = (blockText) => !String(blockText).replace(/<!--[\s\S]*?-->/g,
 
 // ---- the knowledge graphs ----------------------------------------------------------------------
 
-/** The graphs a deck names, merged by node id (the first file listed wins an id). */
+/** The graphs a deck names, merged by node id (the first file listed wins an id). `alias` =
+ *  an id a node had before (its `aliases`) → {id: the id now, path}: a deck that still names
+ *  the old one finds the node, and is told to rename it. */
 function kgIndex(kgs) {
   const byId = new Map();
   const dup = new Map();
@@ -328,16 +330,29 @@ function kgIndex(kgs) {
       byId.set(n.id, { node: n, path: k.path });
     }
   }
-  const pre = new Map();
+  const alias = new Map();
   for (const k of kgs || []) {
     if (!k || !k.ok || !k.model) continue;
-    for (const e of k.model.edges) {
-      if (!kgLib.isPrereq(e.relation)) continue;
-      if (!pre.has(e.target)) pre.set(e.target, []);
-      if (!pre.get(e.target).includes(e.source)) pre.get(e.target).push(e.source);
+    for (const n of k.model.nodes) {
+      for (const a of n.aliases || []) if (!byId.has(a) && !alias.has(a)) alias.set(a, { id: n.id, path: k.path });
     }
   }
-  return { byId, dup, pre };
+  return { byId, dup, alias };
+}
+
+/** Every `#old` entry of a parsed deck whose node was renamed → `#now` (`renamedFrom` keeps
+ *  what the deck says). In place; the model is the caller's own parse. */
+function resolveAliases(model, idx) {
+  if (!idx.alias.size) return model;
+  const fix = (e) => {
+    if (!e || !e.ref || idx.byId.has(e.ref) || !idx.alias.has(e.ref)) return;
+    e.renamedFrom = e.ref;
+    e.ref = idx.alias.get(e.ref).id;
+  };
+  for (const b of model.beats) { b.knowledge.forEach(fix); for (const p of b.sidePaths) p.path.forEach(fix); }
+  for (const x of model.branches) x.knowledge.forEach(fix);
+  if (model.sheet) { model.sheet.goals.forEach(fix); model.sheet.assumed.forEach(fix); }
+  return model;
 }
 
 /** Relative paths the way a deck writes them: from its folder; `/x` = from the workspace's. */
@@ -387,15 +402,17 @@ function analyzeStory(model, kgs, facts) {
   const findings = [];
   const add = (level, code, params, text, extra = {}) => findings.push({ level, code, params, text, beats: extra.beats || [], nodes: extra.nodes || [], slides: extra.slides || [] });
   const idx = kgIndex(kgs);
+  resolveAliases(model, idx);
   const labelOf = (ref) => (idx.byId.has(ref) ? idx.byId.get(ref).node.label : `#${ref}`);
   const beats = model.beats;
 
   for (const k of kgs || []) if (k && !k.ok) add('error', 'kg-unreadable', { path: k.written || k.path, error: k.error || 'cannot be read' }, `The knowledge graph ${k.written || k.path} cannot be read: ${k.error || 'cannot be read'}`);
-  // each graph's own findings (knowledge.cjs analyzeKnowledge: a dangling edge, a prerequisite
-  // loop, an isolated node …) — the graph is ① of the author's flow; counted apart below
+  // each graph's own findings (knowledge.cjs analyzeKnowledge: the portal's check of the file —
+  // an id twice, a relation to no node, an isolated node …) — the graph is ① of the author's
+  // flow; counted apart below
   for (const k of kgs || []) {
     if (!k || !k.ok || !k.model) continue;
-    for (const g of kgLib.analyzeKnowledge(k.model)) add(g.level, g.code, { ...g.params, graph: k.written || k.path }, `${k.written || k.path}: ${g.text}`, { nodes: (g.nodes || []).map((id) => `#${id}`) });
+    for (const g of kgLib.analyzeKnowledge(k.model, { readOnly: k.readOnly, inGit: k.inGit })) add(g.level, g.code, { ...g.params, graph: k.written || k.path }, `${k.written || k.path}: ${g.text}`, { nodes: (g.nodes || []).map((id) => `#${id}`) });
   }
   for (const m of model.misplaced) add('warn', 'misplaced', { directive: m.directive, slide: m.slide }, m.slide === 0 ? `@${m.directive} belongs on a slide, not on the meta page — ignored` : `@${m.directive} belongs on the meta page (it is on slide ${m.slide}) — ignored`, { slides: m.slide ? [m.slide] : [] });
 
@@ -409,7 +426,18 @@ function analyzeStory(model, kgs, facts) {
 
   // references to the graphs
   const allRefs = [];
-  const refSites = (list, where) => { for (const e of list) if (e.ref) allRefs.push({ ref: e.ref, where }); else if (e.malformed) add('warn', 'ref-malformed', { entry: e.raw, where }, `"${e.raw}" (${where}) is no #id — an id is letters, digits, _ . - only`); };
+  const renamedRefs = new Map();   // the old id → {now, where[]}
+  const refSites = (list, where) => {
+    for (const e of list) {
+      if (e.ref) {
+        allRefs.push({ ref: e.ref, where });
+        if (e.renamedFrom) {
+          if (!renamedRefs.has(e.renamedFrom)) renamedRefs.set(e.renamedFrom, { now: e.ref, where: [] });
+          if (!renamedRefs.get(e.renamedFrom).where.includes(where)) renamedRefs.get(e.renamedFrom).where.push(where);
+        }
+      } else if (e.malformed) add('warn', 'ref-malformed', { entry: e.raw, where }, `"${e.raw}" (${where}) is no #id — an id is letters, digits, _ . - only`);
+    }
+  };
   for (const b of beats) { refSites(b.knowledge, `beat ${b.n}`); for (const p of b.sidePaths) refSites(p.path, `beat ${b.n}`); }
   for (const x of model.branches) refSites(x.knowledge, `branch ${x.title || x.id}`);
   if (model.sheet) { refSites(model.sheet.goals, 'the story sheet'); refSites(model.sheet.assumed, 'the story sheet'); }
@@ -421,38 +449,15 @@ function analyzeStory(model, kgs, facts) {
     for (const r of allRefs) if (!idx.byId.has(r.ref)) { if (!unknown.has(r.ref)) unknown.set(r.ref, []); if (!unknown.get(r.ref).includes(r.where)) unknown.get(r.ref).push(r.where); }
     for (const [ref, where] of unknown) add('error', 'ref-unknown', { ref, where: where.join(', ') }, `#${ref} (${where.join(', ')}) is in no knowledge graph the deck names`, { nodes: [`#${ref}`] });
     for (const [ref, paths] of idx.dup) if (allRefs.some((r) => r.ref === ref)) add('warn', 'ref-ambiguous', { ref, paths: paths.join(', ') }, `#${ref} is in ${paths.length} graphs (${paths.join(', ')}) — the first is used`, { nodes: [`#${ref}`] });
+    for (const [old, r] of renamedRefs) add('warn', 'ref-renamed', { ref: old, now: r.now, where: r.where.join(', ') }, `#${old} (${r.where.join(', ')}) is called #${r.now} in its graph now — the old id still finds it; rename it in the deck (patch_story renameRef {from: "${old}", to: "${r.now}"})`, { nodes: [`#${r.now}`] });
   }
 
-  // the route: what each beat visits, and what it needs
+  // the route: what each beat visits. What a node needs before it is the relations' words,
+  // read by the AI's story check, not by MDP (the author, 2026-12-23: no machine checks of
+  // prerequisites — a relation means what its words say)
   const assumed = new Set((model.sheet ? model.sheet.assumed : []).map(entryKey));
   const visitsOf = new Map();   // key → [beat n]
   beats.forEach((b) => { for (const e of b.knowledge) { const k = entryKey(e); if (!visitsOf.has(k)) visitsOf.set(k, []); if (!visitsOf.get(k).includes(b.n)) visitsOf.get(k).push(b.n); } });
-  const reported = new Set();
-  const redisplayed = new Set();
-  beats.forEach((b) => {
-    for (const e of b.knowledge) {
-      if (!e.ref || !idx.byId.has(e.ref)) continue;
-      for (const need of idx.pre.get(e.ref) || []) {
-        if (assumed.has(`#${need}`)) continue;
-        const at = visitsOf.get(`#${need}`) || [];
-        const before = at.filter((n) => n <= b.n);
-        const pair = `${need}>${e.ref}`;
-        if (!before.length) {
-          if (reported.has(pair)) continue;
-          reported.add(pair);
-          const later = at.find((n) => n > b.n);
-          if (later) add('warn', 'prereq-later', { beat: beatName(b), node: labelOf(e.ref), need: labelOf(need), later }, `Beat ${beatName(b)} uses ${labelOf(e.ref)} before what it needs, ${labelOf(need)} (beat ${later})`, { beats: [b.id], nodes: [`#${e.ref}`, `#${need}`], slides: [b.slide] });
-          else add('warn', 'prereq-missing', { beat: beatName(b), node: labelOf(e.ref), need: labelOf(need) }, `Beat ${beatName(b)} uses ${labelOf(e.ref)}, which needs ${labelOf(need)} — the route never visits it and the story sheet does not assume it`, { beats: [b.id], nodes: [`#${e.ref}`, `#${need}`], slides: [b.slide] });
-          continue;
-        }
-        const last = Math.max(...before);
-        if (last < b.n && b.n - last >= 3 && !redisplayed.has(`${need}@${b.n}`)) {
-          redisplayed.add(`${need}@${b.n}`);
-          add('info', 'redisplay', { beat: beatName(b), node: labelOf(need), last }, `Beat ${beatName(b)} builds on ${labelOf(need)}, last on screen at beat ${last} — bring it back here (its name and the line that matters)`, { beats: [b.id], nodes: [`#${need}`], slides: [b.slide] });
-        }
-      }
-    }
-  });
 
   // the goals
   const goals = (model.sheet ? model.sheet.goals : []);
@@ -466,20 +471,6 @@ function analyzeStory(model, kgs, facts) {
     if (visitsOf.has(k)) { reached++; }
     else if (inBranch.has(k)) add('warn', 'goal-branch-only', { goal: name }, `The goal ${name} is reached only off the route (a branch) — the audience following the route never gets there`, { nodes: [k] });
     else add('warn', 'goal-unvisited', { goal: name }, `The route never reaches the goal ${name}`, { nodes: [k] });
-    if (!gl.ref || !idx.byId.has(gl.ref)) continue;
-    // what the goal needs, all the way down, that the route skips
-    const need = [];
-    const seen = new Set([gl.ref]);
-    const stack = [...(idx.pre.get(gl.ref) || [])];
-    while (stack.length) {
-      const id = stack.pop();
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (assumed.has(`#${id}`)) continue;   // known already: what it needs is known too
-      if (!visitsOf.has(`#${id}`) && ![...reported].some((p) => p.startsWith(`${id}>`))) need.push(id);
-      for (const p of idx.pre.get(id) || []) stack.push(p);
-    }
-    if (need.length) add('warn', 'goal-needs', { goal: name, nodes: need.slice(0, 8).map(labelOf).join(', '), count: need.length }, `To reach ${name} the audience needs ${need.slice(0, 8).map(labelOf).join(', ')}${need.length > 8 ? ` (+${need.length - 8})` : ''} — the route neither visits nor assumes ${need.length > 1 ? 'them' : 'it'}`, { nodes: [k, ...need.map((x) => `#${x}`)] });
   }
 
   // the beats themselves
@@ -548,9 +539,10 @@ function storyView(text0, kgs = [], positions = {}) {
   const texts = model.blocks.map((b) => b.text);
   const facts = review.slideFacts(texts);
   const idx = kgIndex(kgs);
+  resolveAliases(model, idx);
   const entryView = (e) => {
     const hit = e.ref ? idx.byId.get(e.ref) : null;
-    return { key: entryKey(e), ref: e.ref, name: e.name, note: e.note, raw: e.raw, label: hit ? hit.node.label : (e.ref ? `#${e.ref}` : e.name), kg: hit ? hit.path : null, known: !!hit, ...(e.malformed ? { malformed: true } : {}) };
+    return { key: entryKey(e), ref: e.ref, name: e.name, note: e.note, raw: e.raw, label: hit ? hit.node.label : (e.ref ? `#${e.ref}` : e.name), kg: hit ? hit.path : null, known: !!hit, ...(e.renamedFrom ? { renamedFrom: e.renamedFrom } : {}), ...(e.malformed ? { malformed: true } : {}) };
   };
   const pageOf = (s) => (facts[s - 1] ? facts[s - 1].page : null);
   const beats = model.beats.map((b) => ({
@@ -577,7 +569,14 @@ function storyView(text0, kgs = [], positions = {}) {
     for (const n of k.model.nodes) {
       const key = keyOfRef(n.id);
       if (nodes.has(key)) continue;
-      nodes.set(key, { key, ref: n.id, local: false, kg: k.path, label: n.label, kind: n.kind, summary: n.summary, content: n.content, sources: n.sources, x: n.x, y: n.y, visits: [], sideOf: [], assumed: false, goal: false });
+      // where the graph puts it — or the deck's own place for it (a read-only graph's node
+      // moved on this deck's map is kept in the deck's records)
+      const own = positions && positions[key];
+      nodes.set(key, {
+        key, ref: n.id, local: false, kg: k.path, label: n.label, kind: n.kind, level: n.level || 1, summary: n.summary, content: n.content, sources: n.sources,
+        ...(n.origin ? { origin: n.origin } : {}), ...(n.tags && n.tags.length ? { tags: n.tags } : {}), ...(n.aliases && n.aliases.length ? { aliases: n.aliases } : {}),
+        x: own ? own.x : n.x, y: own ? own.y : n.y, visits: [], sideOf: [], assumed: false, goal: false,
+      });
     }
   }
   const touch = (e) => {
@@ -585,7 +584,7 @@ function storyView(text0, kgs = [], positions = {}) {
     if (!nodes.has(key)) {
       const p = positions && positions[key];
       nodes.set(key, {
-        key, ref: e.ref || null, local: !e.ref, missing: !!e.ref, kg: null, label: e.ref ? `#${e.ref}` : e.name, kind: '', summary: '', content: '', sources: '',
+        key, ref: e.ref || null, local: !e.ref, missing: !!e.ref, kg: null, label: e.ref ? `#${e.ref}` : e.name, kind: '', level: 1, summary: '', content: '', sources: '',
         x: p ? p.x : null, y: p ? p.y : null, visits: [], sideOf: [], assumed: false, goal: false,
       });
     }
@@ -594,7 +593,10 @@ function storyView(text0, kgs = [], positions = {}) {
   const edges = [];
   for (const k of kgs || []) {
     if (!k || !k.ok || !k.model) continue;
-    for (const e of k.model.edges) if (nodes.has(keyOfRef(e.source)) && nodes.has(keyOfRef(e.target))) edges.push({ type: 'kg', source: keyOfRef(e.source), target: keyOfRef(e.target), relation: e.relation, prereq: kgLib.isPrereq(e.relation), kg: k.path });
+    for (const e of k.model.edges) {
+      if (!nodes.has(keyOfRef(e.source)) || !nodes.has(keyOfRef(e.target))) continue;
+      edges.push({ type: 'kg', source: keyOfRef(e.source), target: keyOfRef(e.target), relation: e.relation, line: e.line || 'solid', head: e.head || 'end', ...(e.note ? { note: e.note } : {}), kg: k.path });
+    }
   }
   if (model.sheet) {
     for (const e of model.sheet.assumed) touch(e).assumed = true;

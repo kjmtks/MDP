@@ -127,6 +127,8 @@ function protectedReason(rel, action) {
     return 'a deck — write it with write_deck / patch_deck / replace_slide / batch_set_slides (they keep the open editor, the embedded images and the backups in step)';
   }
   if (lower.endsWith('.mdplink')) return 'a folder link (.mdplink) — where it points and how it is reached is the person\'s to set (MDP: Link settings)';
+  if (lower.endsWith('.mdpgitrepos')) return 'a git link (.mdpgitrepos) — which repository and branch it shows, and how it is reached, is the person\'s to set (MDP: the link\'s settings)';
+  if (/\.mdpgitrepos\//.test(lower)) return 'inside a read-only git link (.mdpgitrepos): it shows the newest commit of a branch — change the file in the repository (KJPortal, or a clone of it)';
   if (segs.includes('.git')) return 'inside a .git folder';
   if (/(^|\/)\.mdp\/mcp-backups(\/|$)/.test(lower)) return 'MDP\'s backups (.mdp/mcp-backups) — read one with read_file, put one back with write_file or put_file {path, copy}';
   if (/(^|\/)\.mdp\/review-snapshots(\/|$)/.test(lower)) return 'a review snapshot (snapshot_deck takes them)';

@@ -30,9 +30,15 @@ export interface FileNode {
   // A `.mdplink` file presented as a directory: its children are the linked
   // target's contents (a local path or an SSH remote dir). `linkType` is
   // 'local' | 'ssh'; `linkError` is set when the target could not be read.
+  // 'git' = a `.mdpgitrepos`: a READ-ONLY link to a branch of a git repository
+  // (app/gitLink.cjs) — `git` says which commit it shows; every node in it is readOnly.
   isLink?: boolean;
-  linkType?: 'local' | 'ssh';
+  linkType?: 'local' | 'ssh' | 'git';
   linkError?: string;
+  git?: GitLinkInfo;
+  // What the user can act on when a link could not be read (trust a host key, enter a
+  // passphrase or a password) — app/sshTunnel.cjs / app/gitClient.cjs problems.
+  linkProblem?: LinkProblem;
   // A deferred node (an SSH link or a remote subdirectory) whose children are not
   // loaded yet — they're fetched on demand when the node is first expanded.
   lazy?: boolean;
@@ -42,6 +48,45 @@ export interface FileNode {
   // Shared mode: a folder this user may read but not write — e.g. a deployment-wide
   // root `.mdp` (see app/webspaces.cjs) that only its maintainers change.
   readOnly?: boolean;
+}
+
+/** A problem the person can act on (app/sshTunnel.cjs, app/gitClient.cjs): `code` is stable,
+ *  `message` is shown as it is. */
+export interface LinkProblem {
+  code: string;               // hostkey-unknown | hostkey-mismatch | no-secret | auth | key | connect | forward | config | no-branch | server | not-found | …
+  message: string;
+  role?: 'git' | 'bastion' | 'link';
+  host?: string;
+  port?: number;
+  user?: string;
+  fingerprint?: string;
+  keyType?: string;
+  expected?: string;
+  need?: 'password' | 'passphrase';
+  keyPath?: string;
+  wrong?: boolean;
+  branches?: string[];
+}
+
+/** A git link's state (app/gitLink.cjs infoOf). */
+export interface GitLinkInfo {
+  url: string;
+  display: string;
+  branch: string;
+  path?: string;
+  portal?: string;
+  commit?: string;
+  short?: string;
+  subject?: string;
+  time?: number;
+  author?: string;
+  checkedAt?: number;
+  fetchedAt?: number;
+  offline?: boolean;
+  problem?: LinkProblem;
+  inFileSecrets?: string[];
+  jump?: string;              // the bastion (user@host[:port]) — the per-computer "connect directly" switch skips it
+  error?: string;
 }
 
 export interface TabPanelProps {

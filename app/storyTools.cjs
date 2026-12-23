@@ -10,6 +10,8 @@
 //   get_knowledge / patch_knowledge — a knowledge graph (.kg.json, anywhere)
 //   absorb_deck_files — move a folder's per-deck side files (review, rehearsals, AI
 //               records, and on request retired flow files) into their decks
+//   confirm_knowledge_changes — what get_story lists as changed in a graph read through a
+//               git link since the deck last saw it, taken as seen (app/kgSeen.cjs)
 //   the three checks of the author's flow — each of ① the graph, ② the story, ③ the slides
 //   is made, then checked:
 //   start_knowledge_check / record_knowledge_check / get_knowledge_checks — is the graph right
@@ -27,12 +29,13 @@ const story = require('./story.cjs');
 const kgLib = require('./knowledge.cjs');
 const review = require('./review.cjs');
 const records = require('./deckRecords.cjs');
+const kgSeen = require('./kgSeen.cjs');
 const { createStoryService, targetKey } = require('./storyService.cjs');
 const { createAiService } = require('./aiService.cjs');
 const jobsLib = require('./aiJobs.cjs');
 
 const METHODS = new Set([
-  'get_story', 'patch_story', 'analyze_story', 'get_knowledge', 'patch_knowledge', 'absorb_deck_files',
+  'get_story', 'patch_story', 'analyze_story', 'get_knowledge', 'patch_knowledge', 'absorb_deck_files', 'confirm_knowledge_changes',
   'start_knowledge_check', 'record_knowledge_check', 'get_knowledge_checks',
   'start_story_check', 'record_story_check', 'get_story_checks',
   'start_slide_check', 'record_slide_check', 'get_slide_checks',
@@ -43,11 +46,11 @@ const FLOW_NOTE = 'The way a deck is made (the author\'s four steps), each of th
 
 const FORMAT_NOTE = 'A deck\'s STORY is written IN the deck (MDP 1.6; the old `<deck>.flow.md` is retired — get_story says when a deck still has one, and patch_story {ops: [{op: "importFlow"}]} moves it in). On the meta page (slide 0): `<!-- @knowledge path.kg.json[, other.kg.json] -->` = the KNOWLEDGE GRAPHS the deck routes through (relative to the deck\'s folder; `/x` = from the workspace root), and `<!-- @story: … -->` = the story sheet (free Markdown — the scene, the conclusion said first, the deeper point… — with `- ゴール: #id, …` the goals and `- 前提: #id（前回の授業で扱った）, …` what the audience already knows: kept in mind, needs no slide). On a slide: `<!-- @beat: title {id}` + field lines + `-->` = a BEAT of the ROUTE (the one path the talk takes through the knowledge, never branching), from that slide to the slide before the next beat or branch. Its fields: `- 知識: #id, #id（note）, words of this deck` (what it visits, in order — `#id` = a graph node, plain words = something of this deck only), `- 問い:` (the audience\'s question at that point), `- 仕掛け:`, `- 腹落ち:` (what they come to hold), `- つなぎ:` (the question it leaves for the next beat), `- 時間:`, `- 種類:` (free words), and `- 枝: #a → #b（label）` = a dashed SIDE PATH off the route, one per line, its label free words (what it is for — 質疑で聞かれたら, 余談…). `<!-- @branch: title {id}` with `- から: <beat id>`, `- 用途: …`, `- 知識: …` marks slides OFF the route (backup, appendix). English labels work too (knowledge, question, device, insight, link, time, kind, branch; goal, assumes; from, purpose). Write a `-->` inside a value as `--&gt;`. Beats have no numbers to keep: they are counted in order.';
 
-const KG_NOTE = 'A KNOWLEDGE GRAPH is a `.kg.json` file anywhere in the workspace (JSON Graph Format: {"graph": {"label", "directed": true, "metadata": {"version": 1, "lang"}, "nodes": {"<id>": {"label", "metadata": {"kind", "summary", "content", "sources", "x", "y"}}}, "edges": [{"source", "target", "relation"}]}}) — what a field knows, shared by every deck that routes through it (the more it holds, the faster decks are made from it). Ids: letters, digits, `_ . -`. `relation` is free words; one that starts with 前提 / prerequisite / requires / needs / depends on means the source must be understood before the target (the story\'s analysis checks the route against those). `kind` is free words. `content` = Markdown + TeX \\( \\): the material slides are made from; `sources` = where it comes from. Edit it with patch_knowledge (never write_file: the layout and unknown fields are kept).';
+const KG_NOTE = 'A KNOWLEDGE GRAPH is one `.kg.json` file — anywhere in the workspace, or in a git repository read through a git link (`<name>.mdpgitrepos`: read only) — what a field knows, shared by every deck that routes through it (the more it holds, the faster decks are made from it). Its format is KJPortal\'s (JSON Graph Format, written in one canonical layout that diffs well — MDP and the portal write the same bytes): {"graph": {"label", "type": "mdp-knowledge", "directed": true, "metadata": {"version": 2, "lang", "description", …, "views": {name: {"settings": {"level", "open"}, "positions": {id: [x, y]}}}}, "nodes": {"<id>": {"label", "metadata": {"kind", "level", "summary", "origin", "tags", "sources", "aliases", "content": [lines]}}}, "edges": [{"source", "target", "relation", "metadata": {"line", "head", "origin", "tags", "note"}}]}}. Ids: letters, digits, `_ . -` (never digits only). `kind` and `relation` are free words — name a relation as the graph already does (`relations` lists its names with their usual arrow); what a relation means is what its words say: MDP reads no meaning into any (前提 too — the story check, an AI, reads them). `level`: 1 = the main roads, larger = more detail (the map shows the levels chosen and opens a node to its details). `line` (solid, dashed, dotted, thick) and `head` (end, both, none) are the arrow\'s look only. `origin`: 既存 (known in the field: give its sources) or 独自 (the lab\'s own). `aliases`: ids a node had before — a deck naming one still finds it and is told to rename it. `content` = Markdown + TeX \\( \\): the material slides are made from; `sources` = where it comes from. Edit it with patch_knowledge (never write_file: the layout, the relations and views of a renamed id and unknown fields are kept).';
 
 const OPS_NOTE = 'ops (in order, all or nothing): {op:"addBeat", title, id?, kind?, knowledge?:[entries], fields?:{label: value}, sidePaths?:[{path:[entries], label?} or "#a → #b（label）"], slide?:N | after?:beatId|null} (slide = on that slide; else on a NEW slide after that beat\'s slides — after:null = before the first beat; neither = a new slide at the end) · {op:"setBeat", id, title?, kind?, knowledge?, fields?:{label: value, or null to remove}, sidePaths?, newId?} · {op:"removeBeat", id} (a slide it leaves blank goes too) · {op:"setBeatSlide", id, slide} · {op:"setBeatSlides", beat, slides:[markdown, …]} (the beat\'s slides written anew, one Markdown text per slide without `---` and without story marks; the beat\'s mark stays on the first — how slides are made beat by beat) · {op:"moveBeat", id, after: beatId|null} (its slides move with it) · {op:"visit", beat, entry, index?} · {op:"unvisit", beat, key} (key = "#id" or "local:words") · {op:"addSidePath", beat, path:[entries], label?} · {op:"removeSidePath", beat, index} · {op:"addBranch", title, id?, from?, purpose?, knowledge?, slide? | after?} · {op:"setBranch", id, title?, from?, purpose?, knowledge?, fields?} · {op:"removeBranch", id} · {op:"setSheet", text} · {op:"setSheetField", field:"goal"|"assumed", entries} · {op:"setKnowledgeFiles", paths} · {op:"renameRef", from, to} (a graph id renamed: every #from in the deck) · {op:"promote", name, to} (the deck\'s own words → #to, once the graph has it) · {op:"importFlow", replace?} (the retired flow file → beats; a step without slides gets a new slide) · {op:"clearStory"}. An entry = "#id", "#id（note）" or plain words; fields take the labels above or their roles (question, insight, link, device, time). A side path = {path:[entries], label?} or its text "#a → #b（label）"; every other value is text (an object there is refused). Titles and fields: one line, Markdown + TeX \\( \\).';
 
-const KG_OPS_NOTE = 'ops (in order, all or nothing): {op:"addNode", label, id?, kind?, summary?, content?, sources? (text, one per line, or a list of texts), x?, y?} (id from the label when not given) · {op:"setNode", id, label?, kind?, summary?, content?, sources?, newId?} (newId renames it and its edges — decks that name #old need patch_story renameRef) · {op:"removeNode", id} (its edges go) · {op:"addEdge", source, target, relation?} · {op:"setEdge", source, target, relation?, newRelation?, newSource?, newTarget?} · {op:"removeEdge", source, target, relation?} · {op:"moveNodes", positions:{id:{x,y}|null}} · {op:"setGraph", label?, description?, lang?}.';
+const KG_OPS_NOTE = 'ops (in order, all or nothing — KJPortal\'s kg_edit operations): {op:"addNode", label, id?, kind?, level?, summary?, content? (text or lines), sources? (text, one per line, or a list), origin?, tags?, links?: [{from | to, relation, line?, head?}], x?, y?} (id from the label when not given; links = relations to existing nodes) · {op:"setNode", id, label?, kind?, level?, summary?, content?, sources?, origin?, tags?, aliases?} ("" or null clears a field) · {op:"renameId", id, newId} (its relations and views follow; the old id is kept in aliases — decks still find it, and get_story tells them to rename: patch_story renameRef) · {op:"removeNode", id} (its relations go) · {op:"addLink", source, target, relation, line?, head?, origin?, note?} · {op:"setLink", source, target, relation? (which one, when there are several), newRelation?, newSource?, newTarget?, line?, head?, note?} · {op:"removeLink", source, target, relation?} (no relation = every one) · {op:"moveNodes", positions: {id: [x, y] | null}} (in the view the map uses) · {op:"setView", name?, settings?: {level, open}, positions?} · {op:"setGraph", label?, description?, lang?}. addEdge / setEdge / removeEdge = the *Link ones. Every value is text (or a list of texts where said; an object is refused). A relation without a name, or one whose name looks like a variant of one the graph has, comes back as a warning.';
 
 function createStoryTools(h) {
   const { mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, requireDeckPath, activeDeckPath, backupFiles } = h;
@@ -57,6 +60,12 @@ function createStoryTools(h) {
     write: (rel, text) => mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(text, 'utf-8')),
     remove: (rel) => mdplink.vfsRemove(vres(baseDir, rel, 'w')),
     key: (rel) => targetKey(vres(baseDir, rel)),
+    // a graph in a git link is read only; one in a git working copy is checked where it is kept
+    readOnly: async (rel) => mdplink.readOnlyReasonOf(vres(baseDir, rel)),
+    inGit: async (rel) => mdplink.gitRepoOfTarget(vres(baseDir, rel)),
+    portalUrl: async (rel) => mdplink.portalUrlOf(vres(baseDir, rel)),
+    portalRef: async (rel) => mdplink.portalRefOf(vres(baseDir, rel)),
+    gitCommit: async (rel) => mdplink.gitCommitOf(vres(baseDir, rel)),
     // the editor's text when the deck is open (its unsaved edits count)
     deckText: async (deckPath) => {
       const cur = await currentDeckText(baseDir, deckPath);
@@ -97,7 +106,36 @@ function createStoryTools(h) {
       })),
       ...(v.branches.length ? { branches: v.branches.map((x) => ({ id: x.id, title: x.title, slides: slidesOut(x, v), ...(x.from ? { from: x.from } : {}), ...(x.purpose ? { purpose: x.purpose } : {}), knowledge: x.knowledge.map(entryOut) })) } : {}),
       slidesInNoBeat: v.slides.filter((s) => !s.hidden && !s.cover && !s.beat && !s.branch).map((s) => ({ slide: s.slide, ...(s.page ? { page: s.page } : {}), heading: s.heading })),
+      ...(compact ? {} : relationsOut(v)),
       analysis: v.analysis,
+    };
+  }
+
+  // The graphs' relations among the nodes the story touches (the route, side paths, branches,
+  // the sheet's goals and what it assumes), with their names and directions: MDP reads no
+  // meaning into them (the author, 2026-12-23) — the story check, an AI, does.
+  function relationsOut(v) {
+    const touched = new Map(v.map.nodes.filter((n) => n.ref && !n.missing && (n.visits.length || n.sideOf.length || n.assumed || n.goal)).map((n) => [n.key, n]));
+    const out = [];
+    for (const e of v.map.edges) {
+      if (e.type !== 'kg' || !touched.has(e.source) || !touched.has(e.target)) continue;
+      const a = touched.get(e.source);
+      const b = touched.get(e.target);
+      const head = e.head === 'both' ? ' ↔ ' : e.head === 'none' ? ' — ' : ' → ';
+      out.push(`#${a.ref}（${a.label}）${head}#${b.ref}（${b.label}）: ${e.relation || '(no name)'}`);
+    }
+    return out.length ? { relations: out } : {};
+  }
+
+  // What changed in the graphs read through a git link since the deck last saw them.
+  function knowledgeChangesOut(list) {
+    return {
+      graphs: list.map((g) => ({
+        path: g.path, label: g.label, seen: g.seen.short || g.seen.commit.slice(0, 7), now: g.now.short || g.now.commit.slice(0, 7),
+        ...(g.portal ? { portal: g.portal } : {}),
+        changes: g.changes.map(kgSeen.changeLine),
+      })),
+      note: 'These knowledge graphs are read through a git link (read only here; changed in KJPortal) and have a newer commit than this deck last saw. Listed: the nodes this story names that changed since — removed, a new id, renamed, a new summary or text, another level, relations added or taken away. Look at each beat that visits one (get_knowledge for the node now; its slides) and mend the deck where the change matters (patch_story renameRef for a new id). The person sees the same list at the head of the Story panel and takes it as seen with 「確認した」; once you have dealt with them, confirm_knowledge_changes {path} does the same.',
     };
   }
 
@@ -105,6 +143,8 @@ function createStoryTools(h) {
   function checksOut(r) {
     const kc = (r.knowledgeChecks || []).map((k) => {
       const v = k.check;
+      if (!v && k.kjportal) return { graph: k.path, check: 'kept in KJPortal: checked there, not by MDP (KJPortal\'s MCP kg_checks / kg_check_start with kjportal)', kjportal: k.kjportal, ...(k.portal ? { page: `${k.portal}?tab=checks` } : {}) };
+      if (!v && k.elsewhere) return { graph: k.path, check: `checked where it is kept (${k.elsewhere}), not by MDP` };
       if (!v) return { graph: k.path, check: 'none yet (start_knowledge_check)' };
       const m = v.metrics;
       return { graph: k.path, id: v.id, at: v.at, status: v.status, findings: m.findings, open: m.open, major: m.major, ...(v.stale ? { stale: 'the graph changed since' } : {}) };
@@ -179,7 +219,15 @@ function createStoryTools(h) {
         else out.note = `${FORMAT_NOTE} Edit with patch_story; the graphs with patch_knowledge (get_knowledge reads one). The analysis is the list the person sees in the Story panel.`;
         out.flow = { ...r.flow, note: FLOW_NOTE };
         out.checks = checksOut(r);
+        if (r.kgChanges && r.kgChanges.length) out.knowledgeChanges = knowledgeChangesOut(r.kgChanges);
         return out;
+      }
+
+      case 'confirm_knowledge_changes': {
+        const deckPath = await deckPathOf(p, baseDir);
+        const res = await svc.kgSeenConfirm(deckPath, p.graph || null);
+        changed(baseDir, [deckPath]);
+        return { ...res, note: 'Recorded: get_story and the Story panel list only what changes after these commits.' };
       }
 
       case 'analyze_story': {
@@ -189,7 +237,7 @@ function createStoryTools(h) {
         return {
           path: deckPath, summary: r.view.analysis.summary, findings: r.view.analysis.findings, slidesInNoBeat: a.slidesInNoBeat,
           route: r.view.beats.map((b) => `${b.n}. ${b.title}${b.explicitId ? ` {${b.id}}` : ''} — ${b.knowledge.map((e) => (e.ref ? `#${e.ref}` : e.name)).join(', ') || '(visits nothing)'}`),
-          note: 'Findings: error = broken (an id no graph has, a graph that cannot be read, a prerequisite loop); warn = the audience will feel it (knowledge used before what it needs, a goal never reached, something used again long after it was last shown, beats in a row with no question, a slide in no beat); info = worth a look. No score: judge with the folder\'s skills.',
+          note: 'Findings: error = broken (an id no graph has, a graph that cannot be read, an error in a graph\'s file); warn = the audience will feel it (a goal never reached, beats in a row with no question, a slide in no beat, an id renamed in its graph); info = worth a look. What a node needs before it is not checked here — a relation means what its words say: the story check (start_story_check) reads the relations get_story lists. No score: judge with the folder\'s skills.',
         };
       }
 
@@ -228,13 +276,23 @@ function createStoryTools(h) {
           if (!r.exists) return { path: r.path, exists: false, note: `No such graph. Make it with patch_knowledge {"path": ${JSON.stringify(r.path)}, "create": true, "label": "…", "ops": [{"op": "addNode", …}]}. ${KG_NOTE}` };
           const v = r.view;
           const full = p.content === true;
+          const arrow = (e) => (e.line !== 'solid' || e.head !== 'end' ? ` [${e.line}${e.head !== 'end' ? `, head ${e.head}` : ''}]` : '');
           return {
             path: v.path, label: v.label, ...(v.description ? { description: v.description } : {}), ...(v.lang ? { lang: v.lang } : {}),
-            nodes: v.nodes.map((n) => ({ id: n.id, label: n.label, ...(n.kind ? { kind: n.kind } : {}), ...(n.summary ? { summary: n.summary } : {}), ...(n.content ? { content: full ? n.content : (n.content.length > 160 ? `${n.content.slice(0, 160)}… (content: true for all)` : n.content) } : {}), ...(n.sources ? { sources: n.sources } : {}) })),
-            edges: v.edges.map((e) => `${e.source} → ${e.target}${e.relation ? `（${e.relation}）` : ''}${e.prereq ? ' [prerequisite]' : ''}`),
+            ...(v.readOnly ? { readOnly: v.readOnly } : {}), ...(v.inGit ? { inGit: v.inGit } : {}), ...(v.portal ? { portal: v.portal } : {}), ...(v.kjportal ? { kjportal: v.kjportal } : {}),
+            levels: v.levels,
+            nodes: v.nodes.map((n) => ({
+              id: n.id, label: n.label, ...(n.kind ? { kind: n.kind } : {}), ...(n.level > 1 ? { level: n.level } : {}), ...(n.summary ? { summary: n.summary } : {}),
+              ...(n.content ? { content: full ? n.content : (n.content.length > 160 ? `${n.content.slice(0, 160)}… (content: true for all)` : n.content) } : {}),
+              ...(n.sources ? { sources: n.sources } : {}), ...(n.origin ? { origin: n.origin } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.aliases ? { aliases: n.aliases } : {}),
+            })),
+            edges: v.edges.map((e) => `${e.source} → ${e.target}${e.relation ? `（${e.relation}）` : '（no name）'}${arrow(e)}${e.note ? ` — ${e.note}` : ''}`),
+            relations: v.relations.map((x) => `${x.name} ×${x.count}${x.line !== 'solid' || x.head !== 'end' ? ` [${x.line}, head ${x.head}]` : ''}`),
+            ...(v.views.length ? { views: v.views, view: v.view } : {}),
             ...(v.problems && v.problems.length ? { problems: v.problems } : {}),
+            ...(v.layout ? { layout: `Not in the canonical layout (${v.layout.join(', ')}) — MDP's next edit rewrites it so.` } : {}),
             analysis: v.analysis,
-            note: `${KG_NOTE} Edit with patch_knowledge.`,
+            note: `${KG_NOTE} ${v.readOnly ? `This graph is read only here (${v.readOnly})${v.portal ? `: change it in KJPortal (${v.portal}${v.kjportal ? `; with KJPortal's MCP tools: workspace_open {repo: "${v.kjportal.repo}"}, kg_edit, workspace_commit — kg_read and kg_check_start take repo, path and ref as kjportal says` : ''})` : ''}.` : 'Edit with patch_knowledge.'}`,
           };
         }
         const deckPath = await deckPathOf({ path: p.deck }, baseDir);
@@ -259,7 +317,8 @@ function createStoryTools(h) {
         return {
           path: r.path, changed: r.changed, ...(r.created ? { createdFile: true } : {}),
           ...(r.ids.length ? { created: r.ids } : {}),
-          ...(r.renamed.length ? { renamed: r.renamed, renameNote: 'Decks that name the old ids: patch_story {op:"renameRef", from, to} in each (get_story shows "(in no graph)" for a missing id).' } : {}),
+          ...(r.renamed.length ? { renamed: r.renamed, renameNote: 'The old ids are kept as aliases: decks that name them still find the nodes, and get_story asks to rename them (patch_story {op:"renameRef", from, to}).' } : {}),
+          ...(r.warnings ? { warnings: r.warnings } : {}), ...(r.notes ? { notes: r.notes } : {}), ...(r.rewritten ? { rewritten: r.rewritten } : {}),
           nodes: r.view.nodes.length, edges: r.view.edges.length,
           findings: r.view.analysis.filter((f) => f.level !== 'info'),
           ...(r.changed && !r.created ? { backup: `.mdp/mcp-backups/${r.path.replace(/[\\/]/g, '__')}.bak` } : {}),
@@ -357,14 +416,21 @@ function createStoryTools(h) {
             procedure = r.procedure;
             runs.push({ graph: g.path, run: r.run, label: r.graph.label, nodes: r.graph.nodes, edges: r.graph.edges, ...(r.goals ? { goals: r.goals } : {}) });
             changed(baseDir, [g.path]);
-          } catch (e) { runs.push({ graph: g.path, error: String(e.message || e) }); }
+          } catch (e) {
+            // a graph of KJPortal's is checked there: the arguments of its kg_check_start
+            runs.push({ graph: g.path, error: String(e.message || e), ...(e.kjportal ? { kjportal: e.kjportal } : {}) });
+          }
         }
         const started = runs.filter((x) => x.run);
+        const there = runs.filter((x) => x.kjportal);
+        const portalNote = there.length
+          ? ` Kept in KJPortal and checked there, not by MDP: ${there.map((x) => x.graph).join(', ')} — with KJPortal's MCP tools, kg_check_start {repo, path, ref} as each one's kjportal says, then its procedure (kg_check_record … done: true); without them, say in your answer that these were not checked.`
+          : '';
         return {
           ...(deck ? { deck } : {}), runs, ...(procedure ? { procedure } : {}),
-          note: started.length
+          note: (started.length
             ? `Check each graph in turn: get_knowledge {path: <graph>, content: true}, then record_knowledge_check {path: <graph>, run: <its id>, findings: [...]} as you go and end it with overall and done: true. Runs: ${started.map((x) => `${x.graph} → ${x.run.id}`).join('; ')}.`
-            : 'No graph could be checked (see runs).',
+            : 'No graph could be checked by MDP (see runs).') + portalNote,
         };
       }
       case 'record_knowledge_check': {

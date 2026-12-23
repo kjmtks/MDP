@@ -15,6 +15,13 @@ const audienceLib = require('./app/audience.cjs');
 // Machine-local SSH state (jump-host bypass toggle, cache config) + offline cache
 // dir, kept next to the server.
 mdplink.initLocalState(path.join(__dirname, '.mdp-local.json'), path.join(__dirname, '.mdp-cache'));
+// Read-only git links (`.mdpgitrepos`, app/gitLink.cjs) in the single-user server: it speaks
+// git itself, with pinned host keys kept next to it. It has no protected storage for secrets,
+// so only keys without a passphrase and public repositories (spec §5.2). The shared server
+// follows no `.mdplink`, and reads git links its own way (see gitIn).
+const sshTunnel = require('./app/sshTunnel.cjs');
+sshTunnel.init({ file: path.join(__dirname, '.mdp-ssh.json'), safeStorage: null });
+mdplink.initGit({ cacheDir: path.join(__dirname, '.mdp-git'), ssh: sshTunnel });
 const os = require('os');
 
 const dotenv = require('dotenv');
@@ -108,6 +115,20 @@ const getSafePath = (targetPath) => {
 const webspaces = require('./app/webspaces.cjs');
 const SPACES = webspaces.load(process.env.MDP_WEB_CONFIG || '');
 const MULTI = !!SPACES;
+// Read-only git links on the SHARED server (docs/spec-knowledge-graph.md §5.2): it holds
+// nobody's keys. A link to KJPortal is read through the portal's read API as the person who
+// opens it — the deployment says where: "gitPortal": {"hosts": [...], "api": "http://…"} in
+// MDP_WEB_CONFIG —; any other link only as a public HTTPS repository. The commits of public
+// repositories are kept in MDP_GIT_CACHE (default: under the system's temp — the app's own
+// folder may be read-only).
+if (MULTI) {
+  mdplink.initGit({
+    cacheDir: process.env.MDP_GIT_CACHE || path.join(os.tmpdir(), 'mdp-git'),
+    ssh: null,
+    portal: SPACES.gitPortal,
+    publicOnly: true,
+  });
+}
 // What the administrator allows, and to whom (video export…): in shared mode the
 // deployment config, re-read when it changes; single-user: config.cjs / env.
 const features = require('./app/webFeatures.cjs').create({
@@ -223,7 +244,8 @@ app.get('/api/server-info', (req, res) => {
   // that don't exist there (`.mdplink` links / SSH / offline cache).
   // The server's interface list and hostname are the operator's business,
   // not the users' -- clients on a shared server connect via location.host.
-  if (MULTI) return res.json({ ips: [], port: PORT, hostname: '', mode: 'local', sharedMode: true });
+  // gitPortalHosts: the hosts whose git links are read as the person (KJPortal); others only public HTTPS
+  if (MULTI) return res.json({ ips: [], port: PORT, hostname: '', mode: 'local', sharedMode: true, gitPortalHosts: SPACES.gitPortal ? SPACES.gitPortal.hosts : [] });
   res.json({ ips: addresses, port: PORT, hostname: os.hostname(), mode: 'local', sharedMode: false });
 });
 
@@ -231,11 +253,51 @@ app.get('/api/server-info', (req, res) => {
 // entirely in the browser via `@plantuml/core` (WASM), so no `java`/plantuml.jar and
 // no server round-trip. See src/features/slide/parser/plantumlPlugin.ts.
 
+// A path inside a git link (`<name>.mdpgitrepos/…`) on the shared server: the link FILE is
+// the person's (found through their spaces, with their permission to read it); what it shows
+// is read AS them (app/gitLink.cjs). The first segment that is such a FILE counts (a folder so
+// named is a folder), as in mdplink.resolve. `self`: a path that ENDS at the link file means the
+// file itself (its settings, rename, delete), not the folder it shows.
+const GITLINK_SEG = /\.mdpgitrepos$/i;
+const gitLinkLib = require('./app/gitLink.cjs');
+const gitIn = (req, rel, { self = false } = {}) => {
+  if (!MULTI) return null;
+  const segs = mdplink.normalizeSegs(rel);
+  for (let i = 0; i < segs.length; i++) {
+    if (!GITLINK_SEG.test(segs[i])) continue;
+    if (self && i === segs.length - 1) return null;
+    const loc = webspaces.locate(SPACES, req, segs.slice(0, i + 1).join('/'));
+    if (!loc || !loc.abs || !webspaces.canRead(SPACES, req, loc)) return null;
+    let isFile = false;
+    try { isFile = fs.statSync(loc.abs).isFile(); } catch { /* none there */ }
+    if (!isFile) continue;
+    return { kind: 'git', file: { kind: 'local', abs: loc.abs }, rpath: mdplink.posixJoin('/', segs.slice(i + 1)), user: webspaces.userOf(SPACES, req) };
+  }
+  return null;
+};
+
 // Resolve a workspace-relative path. Single-user mode goes through the
 // `.mdplink`-aware resolver; shared mode asks the spaces engine (plain local
-// paths only, permission model included).
+// paths only, permission model included) — and follows a git link (gitIn).
 const vres = (req, rel) => {
   if (!MULTI) return mdplink.resolve(rootDir, rel || '');
+  const g = gitIn(req, rel);
+  if (g) return g;
+  const loc = webspaces.locate(SPACES, req, rel);
+  if (!loc || !webspaces.canRead(SPACES, req, loc) || !loc.abs) {
+    const e = new Error('not found'); e.status = 404; throw e;
+  }
+  return { kind: 'local', abs: loc.abs };
+};
+// The link FILE itself when the path ends at one (`.mdplink`, `.mdpgitrepos`): rename, delete,
+// move and copy act on the file, never on what it points at — through a local link, a delete
+// removed the folder it pointed at.
+const LINK_FILE_RE = /\.(mdplink|mdpgitrepos)$/i;
+const vresSelf = (req, rel) => {
+  if (!LINK_FILE_RE.test(mdplink.normalizeSegs(rel).join('/'))) return vres(req, rel);
+  if (!MULTI) return mdplink.resolveLinkFile(rootDir, rel || '');
+  const g = gitIn(req, rel, { self: true });      // a link file inside another git link
+  if (g) return g;
   const loc = webspaces.locate(SPACES, req, rel);
   if (!loc || !webspaces.canRead(SPACES, req, loc) || !loc.abs) {
     const e = new Error('not found'); e.status = 404; throw e;
@@ -244,6 +306,10 @@ const vres = (req, rel) => {
 };
 const assertWritable = (req, rel) => {
   if (!MULTI) return;
+  if (gitIn(req, rel, { self: true })) {
+    const e = new Error('This is inside a read-only link to a git repository: nothing in it can be changed here. Change it in the repository (KJPortal, or a clone of it).');
+    e.status = 403; throw e;
+  }
   const loc = webspaces.locate(SPACES, req, rel);
   if (!loc || !webspaces.canRead(SPACES, req, loc)) {
     const e = new Error('not found'); e.status = 404; throw e;
@@ -259,10 +325,26 @@ const assertWritable = (req, rel) => {
   }
 };
 
+// The shared server's walk: plain (no `.mdplink` is followed — see vres), and a git link FILE
+// shown as its read-only folder, listed when it is opened (/api/subtree reads it as the person).
+// The node says what it points at and the commit THIS person saw last, as the desktop's does —
+// the link file read here, nothing asked over the network.
+const markGitLinks = (nodes, baseDir, user) => nodes.map((n) => {
+  if (n.type === 'directory') return { ...n, children: markGitLinks(n.children || [], baseDir, user) };
+  if (!GITLINK_SEG.test(n.name)) return n;
+  let link = null;
+  let linkError = null;
+  try { link = gitLinkLib.parseGitLink(fs.readFileSync(path.join(baseDir, n.path), 'utf8'), n.name); }
+  catch (e) { linkError = e.message; }
+  return mdplink.gitLinkNode(n.name, n.path, link && user ? { ...link, asUser: user } : link, linkError);
+});
+const walkShared = (dir, baseDir = dir, user = '') => markGitLinks(getFileTree(dir, baseDir), baseDir, user);
+const walkFor = (req) => (dir, baseDir) => walkShared(dir, baseDir, webspaces.userOf(SPACES, req));
+
 app.get('/api/files', async (req, res) => {
   // Multi-user mode: plain walk (no `.mdplink` following -- see vres).
   if (MULTI) {
-    try { return res.json(webspaces.tree(SPACES, req, getFileTree)); }
+    try { return res.json(webspaces.tree(SPACES, req, walkFor(req))); }
     catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
   }
   try { res.json((await mdplink.buildTree(rootDir)).nodes); }
@@ -272,8 +354,14 @@ app.get('/api/files', async (req, res) => {
 // Lazily load a deferred subtree (an SSH link or a remote subdir) on expand.
 app.get('/api/subtree', async (req, res) => {
   if (MULTI) {
-    // No lazy (SSH) nodes exist without links; answer with a plain walk anyway.
-    try { const t = vres(req, req.query.path || ''); return res.json({ nodes: getFileTree(t.abs) }); }
+    // The only lazy nodes here are git links: read as the person. Else a plain walk.
+    try {
+      const rel = String(req.query.path || '');
+      const g = gitIn(req, rel);
+      if (g) return res.json(await mdplink.buildGitTree(null, mdplink.normalizeSegs(rel).join('/'), g, 0));
+      const t = vres(req, rel);
+      return res.json({ nodes: walkFor(req)(t.abs) });
+    }
     catch (e) { return res.status(e.status || 500).json({ error: e.message, nodes: [] }); }
   }
   try { res.json(await mdplink.buildSubTree(rootDir, req.query.path || '')); }
@@ -299,6 +387,8 @@ const takeLock = (abs, user) => { editLocks.set(abs, { user, at: Date.now() }); 
 app.post('/api/lock', (req, res) => {
   if (!MULTI) return res.json({ ok: true, owner: null });
   let abs; try { abs = vres(req, req.body.path).abs; } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  // inside a git link: nobody edits it here, so there is nothing to hold
+  if (!abs) return res.json({ ok: true, owner: null });
   const me = webspaces.userOf(SPACES, req);
   const holder = lockHolder(abs);
   if (holder && holder !== me) return res.json({ ok: false, owner: holder });
@@ -309,6 +399,7 @@ app.post('/api/lock', (req, res) => {
 app.post('/api/unlock', (req, res) => {
   if (!MULTI) return res.json({ ok: true });
   let abs; try { abs = vres(req, req.body.path).abs; } catch { return res.json({ ok: true }); }
+  if (!abs) return res.json({ ok: true });
   const me = webspaces.userOf(SPACES, req);
   if (editLocks.get(abs) && editLocks.get(abs).user === me) editLocks.delete(abs);
   res.json({ ok: true });
@@ -456,7 +547,7 @@ app.post('/api/rename', async (req, res) => {
   const { oldPath, newPath } = req.body;
   try {
     assertWritable(req, oldPath); assertWritable(req, newPath);
-    await mdplink.vfsRename(vres(req, oldPath), vres(req, newPath));
+    await mdplink.vfsRename(vresSelf(req, oldPath), vresSelf(req, newPath));
     if (MULTI) pokeClients(); res.json({ success: true });
   }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -465,9 +556,8 @@ app.post('/api/rename', async (req, res) => {
 app.post('/api/delete', async (req, res) => {
   try {
     for (const p of req.body.paths) assertWritable(req, p);
-    // `vres` (not a `vresSelf` — that name was never defined, so every delete
-    // in shared mode threw ReferenceError and the file simply stayed).
-    for (const p of req.body.paths) await mdplink.vfsRemove(vres(req, p));
+    // A link file is removed itself (vresSelf), never the folder it points at.
+    for (const p of req.body.paths) await mdplink.vfsRemove(vresSelf(req, p));
     if (MULTI) pokeClients(); res.json({ success: true });
   }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -477,9 +567,10 @@ app.post('/api/move', async (req, res) => {
   const { sourcePaths, targetPath } = req.body;
   try {
     assertWritable(req, targetPath);
-    for (const p of sourcePaths) assertWritable(req, p);
+    // each one where it goes too: a target that is a git link's file names the folder it shows
+    for (const p of sourcePaths) { assertWritable(req, p); assertWritable(req, `${targetPath}/${path.basename(p)}`); }
     await mdplink.vfsMkdirp(vres(req, targetPath));
-    for (const p of sourcePaths) await mdplink.vfsRename(vres(req, p), vres(req, `${targetPath}/${path.basename(p)}`));
+    for (const p of sourcePaths) await mdplink.vfsRename(vresSelf(req, p), vresSelf(req, `${targetPath}/${path.basename(p)}`));
     if (MULTI) pokeClients();
     res.json({ success: true });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -508,7 +599,8 @@ app.post('/api/copy', async (req, res) => {
     const created = [];
     for (const p of sourcePaths) {
       const destName = await uniqueCopyNameVfs(targetDir, path.basename(p));
-      await mdplink.vfsCopy(vres(req, p), mdplink.childOf(targetDir, destName));
+      assertWritable(req, targetPath ? `${targetPath}/${destName}` : destName);
+      await mdplink.vfsCopy(vresSelf(req, p), mdplink.childOf(targetDir, destName));
       created.push((targetPath ? `${targetPath}/${destName}` : destName).replace(/^\//, ''));
     }
     if (MULTI) pokeClients();
@@ -522,16 +614,53 @@ app.post('/api/copy', async (req, res) => {
 // (the settings UI polls some of them); writes are refused.
 const multiOff = (res) => res.status(403).json({ error: 'disabled on the shared server' });
 
+// The shared server: a git link's file is the person's own (no secret in it, no `.mdplink`).
 app.get('/api/linkConfig', async (req, res) => {
-  if (MULTI) return multiOff(res);
+  if (MULTI) {
+    const rel = String(req.query.path || '');
+    if (!GITLINK_SEG.test(rel)) return multiOff(res);
+    try { return res.type('text/plain').send(await mdplink.vfsReadText(vresSelf(req, rel))); }
+    catch (e) { return res.status(e.status || (e.code === 'ENOENT' ? 404 : 500)).send(e.status || e.code === 'ENOENT' ? 'not found' : e.message); }
+  }
   try { res.type('text/plain').send(await mdplink.vfsReadText(mdplink.resolveLinkFile(rootDir, req.query.path || ''))); }
   catch (e) { res.status(500).send(e.message); }
 });
 app.post('/api/linkConfig', async (req, res) => {
-  if (MULTI) return multiOff(res);
+  if (MULTI) {
+    const rel = String((req.body && req.body.path) || '');
+    if (!GITLINK_SEG.test(rel)) return multiOff(res);
+    try {
+      assertWritable(req, rel);
+      await mdplink.vfsWrite(vresSelf(req, rel), Buffer.from(String(req.body.content ?? ''), 'utf-8'));
+      pokeClients();
+      return res.json({ success: true });
+    } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  }
   try { await mdplink.vfsWrite(mdplink.resolveLinkFile(rootDir, req.body.path || ''), Buffer.from(String(req.body.content ?? ''), 'utf-8')); res.json({ success: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+// A read-only git link's state (`force` asks the server now), and the host keys and secrets
+// of the hosts it signs in to (those single-user only: the shared server stores none). The
+// shared server answers for the person (gitIn).
+app.get('/api/gitLink', async (req, res) => {
+  const force = req.query.force === '1';
+  if (MULTI) {
+    try { const g = gitIn(req, String(req.query.path || '')); return res.json(g ? await mdplink.gitLinkInfoOf(g, { force }) : null); }
+    catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  }
+  try { res.json(await mdplink.gitLinkInfo(rootDir, String(req.query.path || ''), { force })); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+const sshAnswer = (fn) => (req, res) => {
+  if (MULTI) return multiOff(res);
+  try { const info = fn(req.body || {}); mdplink.gitCredentialsChanged(); res.json({ ok: true, info }); }
+  catch (e) { res.json({ ok: false, problem: (e && e.sshProblem) || { code: 'error', message: String((e && e.message) || e) } }); }
+};
+app.post('/api/ssh/info', sshAnswer((b) => sshTunnel.info(b)));
+app.post('/api/ssh/secret', sshAnswer((b) => sshTunnel.setSecret(b)));
+app.post('/api/ssh/trust', sshAnswer((b) => sshTunnel.trust(b)));
+app.post('/api/ssh/forget', sshAnswer((b) => sshTunnel.forget(b)));
 
 // Machine-local "bypass jump host" toggle for SSH links.
 app.get('/api/sshBypassJump', (req, res) => res.json({ bypassJump: MULTI ? false : mdplink.getBypassJump() }));
@@ -813,6 +942,11 @@ app.post('/api/story', async (req, res) => {
         if (MULTI) pokeClients();
       },
       key: (rel) => storyServiceLib.targetKey(vres(req, rel)),
+      // a graph in a git link is read only; one in a git working copy is checked where it is kept
+      readOnly: async (rel) => mdplink.readOnlyReasonOf(vres(req, rel)),
+      inGit: async (rel) => mdplink.gitRepoOfTarget(vres(req, rel)),
+      portalUrl: async (rel) => mdplink.portalUrlOf(vres(req, rel)),
+      gitCommit: async (rel) => mdplink.gitCommitOf(vres(req, rel)),
     });
     res.json(await svc.compute(req.body || {}));
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
@@ -1038,8 +1172,10 @@ if (MULTI) {
     executablePath: process.env.MDP_MCP_RENDERER === '0' ? '' : mcpRender.findChromium(process.env.MDP_CHROMIUM),
   });
   mcpWeb.mount(app, {
-    spaces: SPACES, webspaces, walk: getFileTree, lockHolder,
+    spaces: SPACES, webspaces, walk: walkShared, lockHolder,
     pokeClients: () => pokeClients(), assetDir: publicDir,
+    // a path inside a git link: read as the person, never written (gitIn)
+    gitTarget: (req, rel) => gitIn(req, rel, { self: true }),
   });
   console.log(`MCP endpoint at POST /mcp${mcpRender.enabled() ? '' : ' (visual tools off: no browser)'}`);
 }

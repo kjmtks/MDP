@@ -52,6 +52,10 @@ import AccountTreeIcon from '@mui/icons-material/AccountTree';
 
 import { Sidebar } from '../../../features/fileTree/components/Sidebar';
 import { EditorPanel } from '../../../features/editor/components/EditorPanel';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { isInGitLink } from '../../../features/fileTree/gitLinkPaths';
+import { GitReadOnlyBar } from '../../../features/fileTree/components/GitReadOnlyBar';
 import { SlideView } from '../../../features/slide/components/SlideView';
 import { outlineOf } from '../../../features/focus/focusCheck';
 import type { FocusOutlineItem } from '../../../features/focus/focusStyles';
@@ -957,6 +961,11 @@ const FileEditorPanelInner: React.FC<{ tab: OpenTab; e: EditorSharedProps; isAct
   const handleEditorUpdate = useCallback((vu: ViewUpdate) => { if (isActive) onEditorUpdate(vu); }, [onEditorUpdate, isActive]);
   const onToggleBookmark = useCallback(() => toggleBookmark(path), [toggleBookmark, path]);
   const onUpdateBookmark = useCallback((changes: { icon?: string; color?: string }) => updateBookmark(path, changes), [updateBookmark, path]);
+  // a file in a git link (`.mdpgitrepos`) is read-only here: it is changed in the repository
+  const readOnly = isInGitLink(path);
+  const extensions = useMemo(
+    () => (readOnly ? [...e.extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)] : e.extensions),
+    [readOnly, e.extensions]);
 
   return (
     <EditorPanel
@@ -964,7 +973,7 @@ const FileEditorPanelInner: React.FC<{ tab: OpenTab; e: EditorSharedProps; isAct
       currentFileType={tab.type}
       editorRef={tab.editorRef}
       editorInitialValue={initialValue}
-      extensions={e.extensions}
+      extensions={extensions}
       onChangeEditor={onChangeEditor}
       onEditorUpdate={handleEditorUpdate}
       onInsertText={e.onInsertText}
@@ -986,6 +995,16 @@ export const FileEditorPanel: React.FC<IDockviewPanelProps<{ tabId: string }>> =
 
   const isActive = tab.path === e.currentFileName;
 
+  if (isInGitLink(tab.path)) {
+    return (
+      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--app-bg-editor)' }}>
+        <GitReadOnlyBar path={tab.path} />
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <FileEditorPanelInner key={tab.id} tab={tab} e={e} isActive={isActive} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ height: '100%', backgroundColor: 'var(--app-bg-editor)' }}>
       <FileEditorPanelInner key={tab.id} tab={tab} e={e} isActive={isActive} />

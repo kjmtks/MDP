@@ -20,7 +20,7 @@
 const PHASES = ['knowledge', 'route', 'slides', 'iterate'];
 
 const NEXT_TEXT = {
-  knowledge: 'Build up the knowledge graph first — what the deck needs, as nodes (content, sources) and prerequisite links: get_knowledge / patch_knowledge (a new graph: create: true, then patch_story setKnowledgeFiles attaches it); fix what its analysis reports as errors.',
+  knowledge: 'Build up the knowledge graph first — what the deck needs, as nodes (content, sources, a level) and relations named in words: get_knowledge / patch_knowledge (a new graph: create: true, then patch_story setKnowledgeFiles attaches it); fix what its check reports as errors. A graph read through a git link cannot be changed here: its errors go to the people who keep it.',
   'knowledge.check': 'Check the knowledge graph: start_knowledge_check {path: <the deck>} — an AI reads each graph whole (content, missing knowledge, links, granularity, sources) and records findings, with the patch_knowledge operations that fix them.',
   'knowledge.fix': 'Fix what the knowledge check found (its major findings first): apply a finding\'s operations (record_knowledge_check {apply: [n]}) or change the graph with patch_knowledge and mark it applied; dismiss what you judge wrong. Then check again.',
   route: 'Draw the route on the graph: the story sheet (goals, what is assumed known) and a beat per stretch of slides with the knowledge it visits, the audience\'s question, the insight and the link — patch_story (addBeat; a beat without slides gets an empty slide to fill), then analyze_story and fix its errors.',
@@ -59,24 +59,30 @@ function flowStatus(input = {}) {
   const nodes = ok.reduce((a, k) => a + (k.nodes || 0), 0);
   const edges = ok.reduce((a, k) => a + (k.edges || 0), 0);
   const unreadable = kgs.length - ok.length;
-  const kc = (input.knowledgeChecks || []).filter((x) => x && x.path);
+  // a graph read through a git link, or kept in git, is checked where it is kept (spec §4.3):
+  // it does not hold step ① up here
+  const kcAll = (input.knowledgeChecks || []).filter((x) => x && x.path);
+  const kc = kcAll.filter((x) => !x.elsewhere);
   const kcDone = kc.filter((x) => x.check && x.check.status === 'done');
   const kcFresh = kcDone.filter((x) => !x.check.stale);
   const sum = (list, key) => list.reduce((a, x) => a + ((x.check.metrics && x.check.metrics[key]) || 0), 0);
-  const kcheck = kc.length ? {
-    graphs: kc.length, checked: kcDone.length, fresh: kcFresh.length,
+  const kcheck = kc.length || kcAll.length ? {
+    graphs: kc.length, checked: kcDone.length, fresh: kcFresh.length, ...(kcAll.length > kc.length ? { elsewhere: kcAll.length - kc.length } : {}),
     running: kc.filter((x) => x.check && x.check.status === 'running').length,
     open: sum(kcDone, 'open'), major: sum(kcDone, 'major'),
     ...(kcDone.length ? { at: kcDone.map((x) => x.check.at).sort().pop() } : {}),
   } : null;
-  const kgErrors = s.kgErrors || 0;
+  // the graphs' own errors — of the graphs that can be fixed here
+  const fixedElsewhere = new Set(kgs.filter((k) => k.readOnly).map((k) => k.written || k.path));
+  const kgErrors = ((sv.analysis && sv.analysis.findings) || [])
+    .filter((f) => f.level === 'error' && f.code.startsWith('kg-') && f.code !== 'kg-unreadable' && !fixedElsewhere.has(f.params && f.params.graph)).length;
   let kState;
   let kNext;
   if (!kgs.length) { kState = 'todo'; kNext = 'knowledge'; }
   else if (unreadable || kgErrors) { kState = 'warn'; kNext = 'knowledge'; }
   else if (!nodes) { kState = 'doing'; kNext = 'knowledge'; }
-  else if (!kcheck || kcheck.fresh < ok.length) { kState = 'doing'; kNext = 'knowledge.check'; }
-  else if (kcheck.major) { kState = 'warn'; kNext = 'knowledge.fix'; }
+  else if (kc.length && (!kcheck || kcheck.fresh < kc.length)) { kState = 'doing'; kNext = 'knowledge.check'; }
+  else if (kcheck && kcheck.major) { kState = 'warn'; kNext = 'knowledge.fix'; }
   else { kState = 'done'; kNext = null; }
   const knowledge = {
     key: 'knowledge', state: kState,

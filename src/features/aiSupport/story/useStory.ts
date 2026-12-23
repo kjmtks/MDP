@@ -102,6 +102,11 @@ export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
     };
     let last = 0;
     const onFocus = () => { if (Date.now() - last > 2000) { last = Date.now(); void load(true); } };
+    // a git link at a new commit: the graphs read through one are read again
+    const offGit = apiClient.onGitLinkChanged(() => {
+      const cur = resRef.current;
+      if (cur && cur.knowledge.some((k) => k.readOnly)) void load(true);
+    });
     window.addEventListener(REVIEW_CHANGED_EVENT, onChanged);
     window.addEventListener(AI_CHANGED_EVENT, onChanged);
     window.addEventListener('mdp-file-saved', onSaved);
@@ -111,6 +116,7 @@ export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
       window.removeEventListener(AI_CHANGED_EVENT, onChanged);
       window.removeEventListener('mdp-file-saved', onSaved);
       window.removeEventListener('focus', onFocus);
+      offGit();
     };
   }, [load]);
 
@@ -230,20 +236,24 @@ export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
     } finally { setBusy(false); }
   }, [load, histChanged]);
 
-  /** Where the person put nodes: a graph's node into its file, the deck's own entries
-   *  into the deck's records (`replace` = the whole layout of the deck's entries). */
+  /** Where the person put nodes: a graph's node into its file, the deck's own entries —
+   *  and a node of a graph that cannot be written here (a git link's) — into the deck's
+   *  records (`replace` = the whole layout of those). */
   const savePositions = useCallback(async (moved: Record<string, { x: number; y: number } | null>, replace = false) => {
     const deck = pathRef.current;
     const cur = resRef.current;
     if (!deck || !cur) return;
     const local: Record<string, { x: number; y: number } | null> = {};
     const byKg = new Map<string, Record<string, { x: number; y: number } | null>>();
+    const readOnly = new Set(cur.knowledge.filter((k) => k.readOnly).map((k) => k.path));
     for (const [key, p] of Object.entries(moved)) {
       const n = cur.view.map.nodes.find((x) => x.key === key);
-      if (n && n.ref && n.kg) {
+      if (n && n.ref && n.kg && !readOnly.has(n.kg)) {
         const m = byKg.get(n.kg) || {};
         m[n.ref] = p ? { x: Math.round(p.x), y: Math.round(p.y) } : null;
         byKg.set(n.kg, m);
+        // the graph's place from now on: a place the deck kept for it (once read only) goes
+        if (cur.positions && cur.positions[key]) local[key] = null;
       } else local[key] = p;
     }
     try {
@@ -282,9 +292,24 @@ export function useStory(ai: AiSupportShared | undefined, slidesKey: unknown) {
     return true;
   }, [apply, load]);
 
+  /** 「確認した」: what the story names in a graph read through a git link (every one of the
+   *  deck's, without `path`) taken as seen at the commit it is read from now. */
+  const confirmKgChanges = useCallback(async (path?: string) => {
+    const deck = pathRef.current;
+    if (!deck) return;
+    setBusy(true);
+    try {
+      const txt = editorText();
+      await apiClient.storyCompute({ fn: 'kgSeen', deckPath: deck, ...(path ? { path } : {}), ...(txt != null ? { deckText: txt } : {}) });
+      await load(true);
+    } catch (e) {
+      reportError(t('Story: {message}', { message: msgOf(e) }), { severity: 'warning' });
+    } finally { setBusy(false); }
+  }, [load]);
+
   return {
     res, error, busy,
     apply, applyKg, kgFinding, undo: () => step('undo'), redo: () => step('redo'), canUndo: hist.undo, canRedo: hist.redo,
-    savePositions, importLegacy, reload: () => load(true),
+    savePositions, importLegacy, confirmKgChanges, reload: () => load(true),
   };
 }

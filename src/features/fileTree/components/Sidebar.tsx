@@ -15,6 +15,13 @@ import CheckIcon from '@mui/icons-material/Check';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import StorageIcon from '@mui/icons-material/Storage';
 import { MdpLinkDialog } from './MdpLinkDialog';
+import { GitLinkDialog, GitLinkProblemDialog } from './GitLinkDialogs';
+import { gitLinkRootOf, isInGitLink, announceGitLinkChanged } from '../gitLinkPaths';
+import type { LinkProblem } from '../../../types';
+import SourceIcon from '@mui/icons-material/Source';
+import SyncIcon from '@mui/icons-material/Sync';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { askSharedMode } from '../../../api/base';
 import { OfflineCacheDialog } from './OfflineCacheDialog';
 import { ConfigureMdpDialog } from './ConfigureMdpDialog';
@@ -167,6 +174,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [contextMenu, setContextMenu] = useState<{ mouseX: number; mouseY: number; node?: FileNode; path: string; isFolder: boolean } | null>(null);
   const [nodeToRename, setNodeToRename] = useState<FileNode | null>(null);
   const [linkDialog, setLinkDialog] = useState<{ open: boolean; parentPath: string; editPath?: string }>({ open: false, parentPath: '' });
+  // a git link (`.mdpgitrepos`): its settings, and what the person does when it could not be read
+  const [gitDialog, setGitDialog] = useState<{ open: boolean; parentPath: string; editPath?: string }>({ open: false, parentPath: '' });
+  const [gitProblem, setGitProblem] = useState<{ path: string; name: string; problem: LinkProblem } | null>(null);
   // Machine-local "use jump host" toggle for SSH links (false = use bastion, the
   // default; true = connect directly). Loaded once; toggled from the link menu.
   const [sshBypassJump, setSshBypassJump] = useState(false);
@@ -176,9 +186,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // so don't offer the menu item at all.
   // (also gates the other link-backed features: offline pinning).
   const [linksAvailable, setLinksAvailable] = useState(true);
+  // The shared server has no `.mdplink`, but reads git links (KJPortal's as the person).
+  const [sharedServer, setSharedServer] = useState(false);
   useEffect(() => {
     if (isElectron()) return;
-    askSharedMode().then((sharedMode) => { if (sharedMode) setLinksAvailable(false); });
+    askSharedMode().then((sharedMode) => { if (sharedMode) { setLinksAvailable(false); setSharedServer(true); } });
   }, []);
   const [configureMdp, setConfigureMdp] = useState<{ open: boolean; configDir: string | null }>({ open: false, configDir: null });
   // Another screen (the AI Folder panel → Glossaries) opens Configure (.mdp).
@@ -315,6 +327,58 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
     }
   }, [expandedDirs, nodeByPath, onLoadLinkChildren]);
+
+  // A git link or an SSH link that could not be read for a reason the person can act on (a host
+  // key to compare, a passphrase or a password this computer lacks): asked once when it is
+  // opened — the tree's ⚠ and the menu's "Fix the connection…" ask again.
+  const promptedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (section && section !== 'files') return;
+    for (const path of expandedDirs) {
+      const node = nodeByPath.get(path);
+      const p = node?.isLink && (node.linkType === 'git' || node.linkType === 'ssh') ? (node.linkProblem || null) : null;
+      if (!p || !/^(hostkey-unknown|hostkey-mismatch|no-secret)$/.test(p.code) && !(p.code === 'auth' && p.need)) continue;
+      const key = `${path}|${p.code}|${p.fingerprint || p.keyPath || p.user || ''}`;
+      if (promptedRef.current.has(key)) continue;
+      promptedRef.current.add(key);
+      setGitProblem({ path, name: node!.name, problem: p });
+      break;
+    }
+  }, [expandedDirs, nodeByPath, section]);
+
+  const openGitProblem = (node: FileNode) => {
+    const p = node.linkProblem || node.git?.problem;
+    if (p) setGitProblem({ path: node.path, name: node.name, problem: p });
+    else if (node.linkError) notify(node.linkError, { severity: 'info' });
+  };
+
+  // 「最新にする」: the branch asked about now; the link listed again with what it shows.
+  const checkGitLink = async (root: string) => {
+    const before = nodeByPath.get(root)?.git?.commit;
+    try {
+      const info = await apiClient.gitLinkInfo(root, true);
+      if (!info) return;
+      await onLoadLinkChildren?.(root);
+      if (info.problem && !info.commit) { setGitProblem({ path: root, name: nodeByPath.get(root)?.name || root, problem: info.problem }); return; }
+      if (info.offline) notify(t('Offline: showing commit {short}, the last one fetched.', { short: info.short || '' }), { severity: 'info' });
+      else if (info.problem) notify(info.problem.message, { severity: 'info' });
+      else if (before && info.commit === before) notify(t('Already the newest commit: {short}.', { short: info.short || '' }));
+      else {
+        notify(t('Now at commit {short}: {subject}', { short: info.short || '', subject: info.subject || '' }), { severity: 'success' });
+        if (before) announceGitLinkChanged({ url: info.url, branch: info.branch, commit: info.commit });
+      }
+    } catch (e) { reportError(t('Could not check the git link.'), { detail: e }); }
+  };
+
+  // The file (a knowledge graph: its graph view) or the repository in KJPortal.
+  const openInPortal = async (path: string) => {
+    try {
+      const info = await apiClient.gitLinkInfo(path);
+      const url = info?.portal;
+      if (url) window.open(url, '_blank', 'noopener');
+      else notify(t('This repository is not on KJPortal.'), { severity: 'info' });
+    } catch (e) { reportError(t('Could not check the git link.'), { detail: e }); }
+  };
 
   const handleSelect = (e: React.MouseEvent, node: FileNode) => {
     e.stopPropagation();
@@ -629,6 +693,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handlePaste = (targetDir: string) => {
     if (!clipboard.length) return;
     setContextMenu(null);
+    if (isInGitLink(`${targetDir}/x`) || nodeByPath.get(targetDir)?.readOnly) {
+      notify(t('This folder is read-only: nothing can be put into it here.'), { severity: 'info' });
+      return;
+    }
     withProcessing(async () => {
       const result = await apiClient.copyFiles(clipboard, targetDir);
       if (targetDir) expandParentDir(targetDir);
@@ -659,6 +727,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleDragOver = (e: React.DragEvent, node?: FileNode) => {
     if (!isFileTreeDrag(e)) return; // let Dockview tab drags pass through
     e.preventDefault(); e.stopPropagation();
+    // nothing can be put into a read-only folder (a git link, a shared root's .mdp)
+    if (node?.readOnly) { e.dataTransfer.dropEffect = 'none'; setDragOverPath(null); return; }
     if (node && node.type === 'directory') setDragOverPath(node.path);
     else setDragOverPath('');
   };
@@ -691,6 +761,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault(); e.stopPropagation();
     setDragOverPath(null);
     const targetDir = targetNode ? (targetNode.type === 'directory' ? targetNode.path : targetNode.path.substring(0, targetNode.path.lastIndexOf('/'))) : '';
+    if (targetNode?.readOnly || isInGitLink(`${targetDir}/x`)) {
+      notify(t('This folder is read-only: nothing can be put into it here.'), { severity: 'info' });
+      return;
+    }
 
     try {
       const data = e.dataTransfer.getData('application/json');
@@ -698,6 +772,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const payload = JSON.parse(data);
         if (payload.type === 'internal_move') {
            if (payload.paths.some((p: string) => targetDir === p || targetDir.startsWith(p + '/'))) return;
+           // moving takes a file out of its folder: not out of a read-only git link
+           if (payload.paths.some((p: string) => isInGitLink(p))) {
+             notify(t('Files in a git link are read-only: copy them (Ctrl+C, Ctrl+V) instead of moving them.'), { severity: 'info' });
+             return;
+           }
            await withProcessing(async () => {
              await apiClient.moveFile(payload.paths, targetDir);
              // Moved = renamed: the open tabs and the bookmarks follow (each item
@@ -751,7 +830,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // The `.mdp` container itself is "special" (protected) but is not a leaf asset
   // folder, so it shows no "New X File" item.
   const ctxIsMdpRoot = contextMenu?.node?.name === MDP_DIR;
-  const ctxShowGenericNew = !contextMenu?.node?.isSpecial && !ctxFileInSpecial && (contextMenu?.isFolder || ctxIsFile);
+  // a node in a read-only place (a git link and everything in it; a shared root's .mdp): nothing
+  // is made, pasted, renamed or deleted there — except the git link FILE itself, which is the
+  // person's own setting
+  const ctxNode = contextMenu?.node;
+  const ctxIsGit = !!ctxNode?.isLink && ctxNode.linkType === 'git';
+  const ctxReadOnly = !!ctxNode?.readOnly || isInGitLink(contextMenu?.path);
+  const ctxGitRoot = ctxIsGit ? contextMenu!.path : gitLinkRootOf(contextMenu?.path);
+  const ctxGitNode = ctxGitRoot ? nodeByPath.get(ctxGitRoot) : undefined;
+  // what "Fix the connection…" acts on: the git link's problem, or an SSH link's
+  const ctxSshNode = ctxNode?.isLink && ctxNode.linkType === 'ssh' ? (nodeByPath.get(contextMenu!.path) || ctxNode) : undefined;
+  const ctxFix: { path: string; name: string; problem: LinkProblem } | null = ctxGitRoot && ctxGitNode && (ctxGitNode.linkProblem || ctxGitNode.git?.problem)
+    ? { path: ctxGitRoot, name: ctxGitNode.name, problem: (ctxGitNode.linkProblem || ctxGitNode.git?.problem)! }
+    : (ctxSshNode?.linkProblem ? { path: contextMenu!.path, name: ctxSshNode.name, problem: ctxSshNode.linkProblem } : null);
+  const ctxShowGenericNew = !contextMenu?.node?.isSpecial && !ctxFileInSpecial && (contextMenu?.isFolder || ctxIsFile) && !ctxReadOnly;
 
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', position: 'relative', bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text-secondary)' }}>
@@ -849,7 +941,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={node.path} node={node} level={0}
                     selectedPaths={selectedPaths} expandedDirs={expandedDirs} dragOverPath={dragOverPath} loadingLinks={loadingLinks}
                     onSelect={handleSelect} onDoubleClick={handleDoubleClick} onToggleExpand={handleToggleExpand} onContextMenu={handleContextMenu}
-                    onDragStart={handleDragStart} onDragOver={handleDragOver} onDrop={handleDrop}
+                    onDragStart={handleDragStart} onDragOver={handleDragOver} onDrop={handleDrop} onLinkProblem={openGitProblem}
                   />
                 ))
               ) : (
@@ -910,6 +1002,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               setContextMenu(null);
             }}>
               <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon> {t('Add Link (.mdplink)…')}
+            </MenuItem>] : []),
+            ...(linksAvailable || sharedServer ? [<MenuItem key="new-git-link" onClick={() => {
+              const parentPath = contextMenu?.node?.type === 'file'
+                ? contextMenu.path.substring(0, contextMenu.path.lastIndexOf('/'))
+                : (contextMenu?.path ?? '');
+              setGitDialog({ open: true, parentPath });
+              setContextMenu(null);
+            }}>
+              <ListItemIcon><SourceIcon fontSize="small" /></ListItemIcon> {t('Add a git link (.mdpgitrepos)…')}
             </MenuItem>] : [])
           ]
         )}
@@ -921,18 +1022,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {selectedPaths.size > 1 ? t('Copy ({n})', { n: selectedPaths.size }) : t('Copy')}
           </MenuItem>
         )}
-        {clipboard.length > 0 && (
+        {clipboard.length > 0 && !ctxReadOnly && (
           <MenuItem onClick={() => handlePaste(pasteTargetDir())}>
             <ListItemIcon><ContentPasteIcon fontSize="small" /></ListItemIcon>
             {clipboard.length > 1 ? t('Paste ({n})', { n: clipboard.length }) : t('Paste')}
           </MenuItem>
         )}
         {contextMenu?.node?.isLink && (
-          <MenuItem onClick={() => { setLinkDialog({ open: true, parentPath: '', editPath: contextMenu.path }); setContextMenu(null); }}>
-            <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon> {t('Link settings…')}
+          <MenuItem onClick={() => {
+            if (ctxIsGit) setGitDialog({ open: true, parentPath: '', editPath: contextMenu.path });
+            else setLinkDialog({ open: true, parentPath: '', editPath: contextMenu.path });
+            setContextMenu(null);
+          }}>
+            <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon> {ctxIsGit ? t('Git link settings…') : t('Link settings…')}
           </MenuItem>
         )}
-        {contextMenu?.node?.isLink && contextMenu.node.linkType === 'ssh' && (
+        {ctxFix && (
+          <MenuItem onClick={() => {
+            setGitProblem(ctxFix);
+            setContextMenu(null);
+          }}>
+            <ListItemIcon><WarningAmberIcon fontSize="small" sx={{ color: '#f59e0b' }} /></ListItemIcon> {t('Fix the connection…')}
+          </MenuItem>
+        )}
+        {ctxGitRoot && (
+          <MenuItem onClick={() => { const root = ctxGitRoot; setContextMenu(null); void checkGitLink(root); }}>
+            <ListItemIcon><SyncIcon fontSize="small" /></ListItemIcon> {t('Check for a newer commit')}
+          </MenuItem>
+        )}
+        {ctxGitRoot && ctxGitNode?.git?.portal && (
+          <MenuItem onClick={() => { const p = contextMenu!.path; setContextMenu(null); void openInPortal(p); }}>
+            <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon> {t('Open in KJPortal')}
+          </MenuItem>
+        )}
+        {((contextMenu?.node?.isLink && contextMenu.node.linkType === 'ssh') || (ctxIsGit && !!ctxNode?.git?.jump)) && (
           <MenuItem onClick={async () => {
             const next = !sshBypassJump; setSshBypassJump(next);
             await apiClient.setSshBypassJump(next).catch(() => {});
@@ -962,7 +1085,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <ListItemIcon><CloudDownloadIcon fontSize="small" /></ListItemIcon> {t('Pin deck for offline')}
           </MenuItem>
         )}
-        {contextMenu?.node && !contextMenu.node.isSpecial && !contextMenu.node.isLink && (
+        {contextMenu?.node && !contextMenu.node.isSpecial && !contextMenu.node.isLink && !ctxReadOnly && (
           <MenuItem onClick={handleRenameClick} disabled={selectedPaths.size > 1}>
             <ListItemIcon><DriveFileRenameOutlineIcon fontSize="small" /></ListItemIcon> {t('Rename')}
           </MenuItem>
@@ -976,7 +1099,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {isBookmarked(contextMenu.path) ? t('Remove Bookmark') : t('Add Bookmark')}
           </MenuItem>
         )}
-        {contextMenu?.node && !contextMenu.node.isSpecial && (
+        {contextMenu?.node && !contextMenu.node.isSpecial && (!ctxReadOnly || (ctxIsGit && !isInGitLink(contextMenu.path))) && (
           <MenuItem onClick={() => { setDeleteDialogOpen(true); setContextMenu(null); }} sx={{ color: 'error.main' }}>
             <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon> {t('Delete')}
           </MenuItem>
@@ -1088,6 +1211,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onClose={() => setLinkDialog({ open: false, parentPath: '' })}
         onCreated={(path) => { if (onLinkChanged) onLinkChanged(path); else onManualRefresh(); }}
         onRenamed={(from, to) => onRenameFile?.(from, to)}
+      />
+      <GitLinkDialog
+        open={gitDialog.open}
+        parentPath={gitDialog.parentPath}
+        editPath={gitDialog.editPath}
+        onClose={() => setGitDialog({ open: false, parentPath: '' })}
+        onCreated={(path) => { if (onLinkChanged) onLinkChanged(path); else onManualRefresh(); }}
+        onRenamed={(from, to) => onRenameFile?.(from, to)}
+      />
+      <GitLinkProblemDialog
+        open={!!gitProblem}
+        linkName={gitProblem?.name || ''}
+        problem={gitProblem?.problem || null}
+        onClose={() => setGitProblem(null)}
+        onResolved={() => { const p = gitProblem?.path; if (p) void onLoadLinkChildren?.(p); }}
       />
       <OfflineCacheDialog open={cacheDialogOpen} onClose={() => setCacheDialogOpen(false)} />
       <ConfigureMdpDialog open={configureMdp.open} configDir={configureMdp.configDir} fileTree={fileTree}

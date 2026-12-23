@@ -34,8 +34,10 @@ const BOM = '\uFEFF';
 
 // ---- targets (app/mdplink.cjs: {kind:'local', abs} | {kind:'ssh', cfg, rpath}) ----------------
 
-const pathOf = (target) => (target ? String(target.kind === 'ssh' ? target.rpath || '' : target.abs || '') : '');
-const withPath = (target, p) => (target.kind === 'ssh' ? { ...target, rpath: p } : { ...target, abs: p });
+// (a git link's target, {kind: 'git', file, rpath}, has its path in the repository as rpath)
+const inRemote = (target) => target.kind === 'ssh' || target.kind === 'git';
+const pathOf = (target) => (target ? String(inRemote(target) ? target.rpath || '' : target.abs || '') : '');
+const withPath = (target, p) => (inRemote(target) ? { ...target, rpath: p } : { ...target, abs: p });
 const isDeckPath = (p) => DECK_RE.test(String(p || ''));
 const isDeckTarget = (target) => isDeckPath(pathOf(target));
 /** A virtual side file: its kind and the deck's target. */
@@ -51,6 +53,10 @@ function sideOfPath(p) {
 }
 const keyOf = (t) => {
   if (!t) return '';
+  if (t.kind === 'git') {
+    const f = t.file || {};
+    return `git:${f.kind === 'ssh' ? `${(f.cfg || {}).host || ''}${f.rpath || ''}` : String(f.abs || '').toLowerCase()}${t.rpath || ''}`;
+  }
   if (t.kind !== 'ssh') return `local:${String(t.abs || '').toLowerCase()}`;
   const c = t.cfg || {};
   return `ssh:${c.user || ''}@${c.host || ''}:${c.port || ''}${t.rpath || ''}`;

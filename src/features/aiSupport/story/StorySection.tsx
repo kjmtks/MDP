@@ -22,8 +22,10 @@ import { kindColor } from './storyTypes';
 import { entryRaw, findingText, pageLabel, pagesLabel } from './storyText';
 import { requestAiJob } from '../jobs/aiJobRequest';
 import { StoryAiMenu, StoryFlowBar } from './StoryFlowBar';
+import { KgChangesBanner } from './KgChanges';
 import type { StoryActions } from './storyActions';
 import { showAiPanel } from '../../../pages/EditorPage/dock/dockShared';
+import { maxLevel, parseScope, scopeText, shownKeys, type MapScope } from './mapScope';
 import './story.css';
 import { t, tc, tRich, useLang } from '../../../i18n';
 
@@ -32,6 +34,8 @@ const StoryMap = lazy(() => import('./StoryMap'));
 const MODE_KEY = 'mdp.story.mode';
 const LINKS_KEY = 'mdp.story.links';
 const SCOPE_KEY = 'mdp.story.scope';
+/** The nodes opened on each deck's map ({deck: ['#id', …]}; the last 40 decks). */
+const OPEN_KEY = 'mdp.story.open';
 const FIND_KEY = 'mdp.story.findings';
 const WIDE = 700;
 /** Above this many nodes the map starts with only what is around the route. */
@@ -67,9 +71,39 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const setMode = (m: 'map' | 'list') => { setModeState(m); writeLs(MODE_KEY, m); };
   const [showLinks, setShowLinksState] = useState(() => readLs(LINKS_KEY, '1') !== '0');
   const setShowLinks = (v: boolean) => { setShowLinksState(v); writeLs(LINKS_KEY, v ? '1' : '0'); };
+  // what the map shows of the graphs: around the route, down to a level, all — the person's
+  // choice (every deck), else the level the graph opens with (its start view), else all of a
+  // small graph and what is around the route of a big one
   const [scopeSet, setScopeState] = useState<string | null>(() => readLs(SCOPE_KEY, null));
-  const scopeAll = scopeSet ? scopeSet === 'all' : (view?.map.nodes.length ?? 0) <= BIG_MAP;
-  const setScopeAll = (v: boolean) => { setScopeState(v ? 'all' : 'near'); writeLs(SCOPE_KEY, v ? 'all' : 'near'); };
+  const levels = view ? maxLevel(view) : 1;
+  const startLevel = res?.knowledge.find((k) => k.ok && k.startView?.level != null)?.startView?.level ?? null;
+  const stored = parseScope(scopeSet);
+  const scope: MapScope = stored != null
+    ? (typeof stored === 'number' && stored >= levels ? 'all' : stored)
+    : startLevel != null && startLevel < levels ? startLevel : (view?.map.nodes.length ?? 0) <= BIG_MAP ? 'all' : 'near';
+  const setScope = (v: MapScope) => { const x = scopeText(v); setScopeState(x); writeLs(SCOPE_KEY, x); };
+  // the nodes opened ("+N"), per deck — at first those the graph's start view opens
+  const [openAll, setOpenAll] = useState<Record<string, string[]>>(() => {
+    try { const v = JSON.parse(readLs(OPEN_KEY, '{}') || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+  });
+  const opened = useMemo<string[]>(() => {
+    if (!deckPath) return [];
+    const own = openAll[deckPath];
+    if (Array.isArray(own)) return own;
+    return (res?.knowledge || []).flatMap((k) => (k.ok && k.startView ? k.startView.open.map((id) => `#${id}`) : []));
+  }, [deckPath, openAll, res]);
+  const toggleOpen = useCallback((key: string) => {
+    if (!deckPath) return;
+    setOpenAll((prev) => {
+      const cur = Array.isArray(prev[deckPath]) ? prev[deckPath] : opened;
+      const next: Record<string, string[]> = { ...prev, [deckPath]: cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key] };
+      const decks = Object.keys(next);
+      for (const d of decks.slice(0, Math.max(0, decks.length - 40))) delete next[d];
+      writeLs(OPEN_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, [deckPath, opened]);
+  const shownCount = useMemo(() => (view ? shownKeys(view, scope, opened).size : 0), [view, scope, opened]);
   const [findOpen, setFindOpenState] = useState(() => readLs(FIND_KEY, '1') !== '0');
   const setFindOpen = (v: boolean) => { setFindOpenState(v); writeLs(FIND_KEY, v ? '1' : '0'); };
 
@@ -157,19 +191,30 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     setSel(s);
   }, [routeMode, routeTo, setSel]);
 
-  /** The graph new nodes go into: the selected node's, else the first one readable. */
+  /** The graph new nodes go into: the selected node's, else the first one that can be written. */
   const homeKg = useMemo(() => {
     if (!res) return null;
     const selNode = sel?.kind === 'node' ? view?.map.nodes.find((n) => n.key === sel.key) : null;
-    if (selNode?.kg && res.knowledge.some((k) => k.ok && k.path === selNode.kg)) return selNode.kg;
-    return res.knowledge.find((k) => k.ok)?.path || null;
+    if (selNode?.kg && res.knowledge.some((k) => k.ok && !k.readOnly && k.path === selNode.kg)) return selNode.kg;
+    return res.knowledge.find((k) => k.ok && !k.readOnly)?.path || null;
   }, [res, sel, view]);
+  /** Why a graph cannot be changed here (a git link's), or ''. */
+  const readOnlyOf = useCallback((path: string | null | undefined) => (path && res?.knowledge.find((k) => k.path === path)?.readOnly) || '', [res]);
+  const warnReadOnly = useCallback((path: string) => {
+    reportError(t('This knowledge graph is read only here ({why}) — change it where it is kept.', { why: readOnlyOf(path) }), { severity: 'warning' });
+  }, [readOnlyOf]);
 
   const addNode = useCallback(async (pos?: { x: number; y: number }, fromKey?: string) => {
     if (!view) return;
     const from = fromKey ? view.map.nodes.find((n) => n.key === fromKey) : null;
+    if (from?.kg && readOnlyOf(from.kg)) { warnReadOnly(from.kg); return; }
     const kg = from?.kg || homeKg;
-    if (!kg) { reportError(t('Attach a knowledge graph first (the overview: click an empty place of the map).'), { severity: 'warning' }); return; }
+    if (!kg) {
+      reportError(res?.knowledge.some((k) => k.ok)
+        ? t('The knowledge graphs of this deck are read only here — attach or make one that can be written.')
+        : t('Attach a knowledge graph first (the overview: click an empty place of the map).'), { severity: 'warning' });
+      return;
+    }
     // a neutral id: one made from the placeholder name would outlive the name
     const taken = new Set(view.map.nodes.map((n) => n.ref).filter(Boolean));
     let k = 1;
@@ -182,7 +227,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     if (!r || r.conflict) return;
     setSel({ kind: 'node', key: `#${id}` });
     setTitleFocus(Date.now());
-  }, [view, homeKg, applyKg, lang, setSel]);
+  }, [view, homeKg, applyKg, lang, setSel, readOnlyOf, warnReadOnly, res]);
 
   const link = useCallback(async (sourceKey: string, targetKey: string) => {
     if (!view) return;
@@ -190,30 +235,34 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
     const b = view.map.nodes.find((n) => n.key === targetKey);
     if (!a?.ref || !b?.ref || !a.kg || !b.kg || a.missing || b.missing) { reportError(t('Only nodes of a knowledge graph can be linked — put the deck\'s own words into a graph first.'), { severity: 'warning' }); return; }
     if (a.kg !== b.kg) { reportError(t('The two nodes are in different knowledge graphs — a link joins nodes of one graph.'), { severity: 'warning' }); return; }
+    if (readOnlyOf(a.kg)) { warnReadOnly(a.kg); return; }
     const r = await applyKg(a.kg, [{ op: 'addEdge', source: a.ref, target: b.ref, relation: '' }], t('add a link'));
     if (!r || r.conflict) return;
     setSel({ kind: 'link', kg: a.kg, source: a.ref, target: b.ref, relation: '' });
     setTitleFocus(Date.now());
-  }, [view, applyKg, setSel]);
+  }, [view, applyKg, setSel, readOnlyOf, warnReadOnly]);
 
   const deleteSel = useCallback(() => {
     if (!sel || !view) return;
     if (sel.kind === 'beat') { const b = view.beats.find((x) => x.id === sel.id); void apply([{ op: 'removeBeat', id: sel.id }], t('remove {name}', { name: b?.title || sel.id })); }
     else if (sel.kind === 'branch') void apply([{ op: 'removeBranch', id: sel.id }], t('remove the branch'));
-    else if (sel.kind === 'link') void applyKg(sel.kg, [{ op: 'removeEdge', source: sel.source, target: sel.target, relation: sel.relation }], t('remove a link'));
-    else {
+    else if (sel.kind === 'link') {
+      if (readOnlyOf(sel.kg)) { warnReadOnly(sel.kg); return; }
+      void applyKg(sel.kg, [{ op: 'removeEdge', source: sel.source, target: sel.target, relation: sel.relation }], t('remove a link'));
+    } else {
       const n = view.map.nodes.find((x) => x.key === sel.key);
       if (!n?.ref || !n.kg || n.missing) return;
+      if (readOnlyOf(n.kg)) { warnReadOnly(n.kg); return; }
       void applyKg(n.kg, [{ op: 'removeNode', id: n.ref }], t('delete {name}', { name: n.label }));
     }
     setSel(null);
-  }, [sel, view, apply, applyKg, setSel]);
+  }, [sel, view, apply, applyKg, setSel, readOnlyOf, warnReadOnly]);
 
   /** Every node laid out again: the graphs' places and the deck's own. */
   const relayout = useCallback(async () => {
     if (!view || !res) return;
     for (const k of res.knowledge) {
-      if (!k.ok) continue;
+      if (!k.ok || k.readOnly) continue;
       const pos: Record<string, null> = {};
       for (const n of view.map.nodes) if (n.kg === k.path && n.ref && n.x != null) pos[n.ref] = null;
       if (Object.keys(pos).length) await applyKg(k.path, [{ op: 'moveNodes', positions: pos }], t('lay out again'));
@@ -281,7 +330,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
         kind: 'knowledgeBuild', title: t('Build up the knowledge graph: {name}', { name }),
         what: [
           t('Reads {name} and the knowledge graphs it names (or finds one, or makes one where the decks of its subject can share it).', { name }),
-          t('Adds the nodes the deck needs — each with its content and sources — and the links between them, prerequisites first.'),
+          t('Adds the nodes the deck needs — each with its level, content and sources — and the relations between them, each named in words.'),
           t('Writes no slide and no beat.'),
         ],
       },
@@ -391,7 +440,8 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const sumClass = errors ? 'error' : warns ? 'warn' : 'ok';
   const sumText = errors ? `✗ ${errors}${warns ? ` · ⚠ ${warns}` : ''}` : warns ? `⚠ ${warns}` : '✓';
   const noStory = !v.beats.length && !v.branches.length;
-  const canAdd = res.knowledge.some((k) => k.ok);
+  const writableKgs = res.knowledge.filter((k) => k.ok && !k.readOnly).map((k) => k.path);
+  const canAdd = writableKgs.length > 0;
   const mapEmpty = !v.map.nodes.length;
   const beatById = new Map(v.beats.map((b) => [b.id, b]));
   // the newest slide check and story check by the beats' ids now; the audience's shortfall by slide
@@ -506,7 +556,16 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
           <Tooltip title={t('The beat of the slide in the preview')}>
             <span><IconButton size="small" disabled={!currentBeat} onClick={() => { if (currentBeat) { setSel({ kind: 'beat', id: currentBeat }); showNodes(beatKeys(currentBeat)); } }} aria-label={t('Show the current slide\'s beat')}><MyLocationIcon sx={{ fontSize: 16 }} /></IconButton></span>
           </Tooltip>
-          <button type="button" className={`mdp-story-toggle${scopeAll ? ' on' : ''}`} onClick={() => setScopeAll(!scopeAll)} aria-pressed={scopeAll} title={t('The whole graphs, or only what the route visits and what is next to it')} data-act="scope">{t('Whole graph')}</button>
+          <select className="mdp-story-scope" value={scopeText(scope)} onChange={(e) => setScope(parseScope(e.target.value) || 'all')} disabled={mapEmpty}
+            title={t('What the map shows of the knowledge graphs: {shown} of {all} nodes now. The route\'s nodes are always shown; +N on a node shows what it is linked to.', { shown: shownCount, all: v.map.nodes.length })}
+            aria-label={t('What the map shows')} data-act="scope">
+            <option value="near">{t('Around the route')}</option>
+            {Array.from({ length: Math.max(0, levels - 1) }, (_, i) => i + 1).map((l) => (
+              <option key={l} value={`level:${l}`}>{l === 1 ? t('Level 1 (the trunk)') : t('Down to level {n}', { n: l })}</option>
+            ))}
+            <option value="all">{levels > 1 ? t('All levels') : t('Whole graph')}</option>
+          </select>
+          {shownCount < v.map.nodes.length && <span className="mdp-story-count" data-part="shown">{shownCount}/{v.map.nodes.length}</span>}
           <button type="button" className={`mdp-story-toggle${showLinks ? ' on' : ''}`} onClick={() => setShowLinks(!showLinks)} aria-pressed={showLinks} title={t('Show the graphs\' links (the route is always drawn)')} data-act="links">{t('Links')}</button>
         </>
       )}
@@ -528,6 +587,14 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
 
   const banners = (
     <>
+      {res.kgChanges && res.kgChanges.length > 0 && (
+        <KgChangesBanner
+          changes={res.kgChanges} busy={st.busy}
+          labelOf={(id) => v.map.nodes.find((n) => n.key === `#${id}`)?.label || `#${id}`}
+          onSelect={(key) => { setSel({ kind: 'node', key }); showNodes([key]); }}
+          onConfirm={(path) => void st.confirmKgChanges(path)}
+        />
+      )}
       {res.legacyFlow && (
         <div className="mdp-story-banner" data-banner="legacy">
           <span>{t('This deck\'s story is still in its old flow file ({path}, {n} steps). MDP now keeps the story in the deck.', { path: res.legacyFlow.path.split('/').pop() || res.legacyFlow.path, n: res.legacyFlow.steps })}</span>
@@ -653,10 +720,13 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
               sel={sel}
               currentBeat={currentBeat}
               focus={focus ? focus.nodes : null}
-              scopeAll={scopeAll}
+              scope={scope}
+              opened={opened}
+              onToggleOpen={toggleOpen}
               showLinks={showLinks}
               wide={wide}
               canAdd={canAdd}
+              writableKgs={writableKgs}
               onSelect={onMapSelect}
               routeMode={routeMode}
               knowledgeChecks={res.knowledgeChecks}
@@ -722,7 +792,7 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
             <button type="button" className="mdp-ai-link" onClick={() => setFindOpen(false)}>{t('hide')}</button>
           </div>
           {findings.map((f, i) => (
-            <div key={`${f.code}-${i}`} className={`mdp-story-finding${focus === f ? ' on' : ''}`} onClick={() => pickFinding(f)} data-code={f.code}>
+            <div key={`${f.code}-${i}`} className={`mdp-story-finding${focus === f ? ' on' : ''}`} onClick={() => pickFinding(f)} data-code={f.code} data-level={f.level}>
               <span className={`lv ${f.level}`}>{f.level === 'error' ? '✗' : f.level === 'warn' ? '⚠' : 'i'}</span>
               <span>{findingText(f)}</span>
             </div>

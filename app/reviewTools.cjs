@@ -28,6 +28,11 @@ function createReviewTools(h) {
     write: (rel, text) => mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(text, 'utf-8')),
     remove: (rel) => mdplink.vfsRemove(vres(baseDir, rel, 'w')),
     key: (rel) => targetKey(vres(baseDir, rel)),
+    // a graph in a git link is read only; one in a git working copy is checked where it is kept
+    readOnly: async (rel) => mdplink.readOnlyReasonOf(vres(baseDir, rel)),
+    inGit: async (rel) => mdplink.gitRepoOfTarget(vres(baseDir, rel)),
+    portalUrl: async (rel) => mdplink.portalUrlOf(vres(baseDir, rel)),
+    gitCommit: async (rel) => mdplink.gitCommitOf(vres(baseDir, rel)),
   });
   const kitStatus = typeof h.kitStatus === 'function' ? h.kitStatus : null;   // desktop only
   const noBom = (s) => { const t = String(s || ''); return t.startsWith(BOM) ? t.slice(1) : t; };

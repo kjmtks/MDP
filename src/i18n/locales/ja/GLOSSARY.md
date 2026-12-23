@@ -62,7 +62,8 @@
 | target (expected satisfaction) | 期待値（above target → 期待を上回る，below target → 期待に届かない） |
 | satisfaction / comfort / mastery | 満足度 / 話しやすさ / 習熟度 |
 | briefing | ブリーフィング |
-| story / story graph / main line / relation / node | ストーリー / ストーリーグラフ / 本筋 / 関連 / ノード |
+| story / story graph / main line / node | ストーリー / ストーリーグラフ / 本筋 / ノード |
+| knowledge graph / relation (an edge, named in free words) / level (1 = the trunk) / line / head | 知識グラフ / 関係 / 階層（1 が幹） / 線 / 矢じり |
 | strategy | ストラテジ |
 | paradigm / slide paradigm | パラダイム / スライドパラダイム |
 | skill / slide skill | スキル / スライドスキル |
