@@ -7,7 +7,7 @@ import type {
   KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
 } from './storyTypes';
 import { BEAT_FIELDS, fieldOf, kindColor } from './storyTypes';
-import { FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath, relationSuggestions, whenText } from './storyText';
+import { FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from './storyStyles';
 import { SlidePicture } from './SlidePicture';
 import { t, tRich, useLang } from '../../../i18n';
@@ -40,6 +40,9 @@ export interface StoryInspectorProps {
   kgFinding(path: string, run: string, finding: number, act: 'apply' | 'dismissed' | 'open', label: string): Promise<KgCheckChangeResult | null>;
   /** One of the steps' actions (an AI job asks first) — by its key, as the steps bar runs it. */
   onAction?(key: string): void;
+  /** One knowledge graph alone (a .kg.json opened in the editor): no deck — the overview is
+   *  the graph's, a node has no route. */
+  graphOnly?: boolean;
 }
 
 /** The last "put the title in edit" request carried out — an inspector made again later
@@ -47,12 +50,7 @@ export interface StoryInspectorProps {
 let focusedToken = 0;
 const menuProps = { slotProps: { paper: { sx: { ...storyMenuPaper.sx, maxHeight: 320 } } } };
 const baseName = (p: string) => p.split('/').pop() || p;
-/** Why a graph cannot be changed here, in the UI's words (the service gives it in English, as it
- *  gives it to an AI): a git link's own reason is reworded, anything else is shown as given. */
-const roWhy = (why: string) => {
-  const m = /^a read-only link to (.+)$/.exec(why);
-  return m ? t('a read-only link to {where}', { where: m[1] }) : why;
-};
+const roWhy = readOnlyWhy;
 type KgEdge = Extract<MapEdge, { type: 'kg' }>;
 
 /** A text written when it loses the focus. One line: Enter writes. `lines`: Enter is a
@@ -397,7 +395,83 @@ export const StoryInspector: React.FC<StoryInspectorProps> = (p) => {
     const e = view.map.edges.find((x) => x.type === 'kg' && x.kg === sel.kg && x.source === `#${sel.source}` && x.target === `#${sel.target}` && x.relation === sel.relation) as KgEdge | undefined;
     if (e) return <LinkInspector {...p} link={sel} key={`${sel.kg}|${sel.source}|${sel.target}|${sel.relation}`} />;
   }
-  return <Overview {...p} />;
+  return p.graphOnly ? <GraphOverview {...p} /> : <Overview {...p} />;
+};
+
+// ---- one graph alone (a .kg.json opened in the editor): its name, description and language,
+// where it is kept, its knowledge check, its findings
+
+const LANG_NAMES: Record<string, string> = { ja: '日本語', en: 'English' };
+
+const GraphOverview: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const { res, view, busy } = p;
+  const k = res.knowledge[0];
+  const info = res.graphInfo;
+  const path = res.graph || k?.path || '';
+  const ro = k?.readOnly || '';
+  const off = busy || !!ro || !info?.ok;
+  const big = view.analysis.findings.filter((f) => f.level !== 'info');
+  const notes = view.analysis.findings.filter((f) => f.level === 'info');
+  const set = (patch: { label?: string; description?: string; lang?: string }, label: string) => { void p.applyKg(path, [{ op: 'setGraph', ...patch }], label); };
+  const kc = (res.knowledgeChecks || []).find((x) => x.path === path) || null;
+  const lang = info?.lang || '';
+  const counts = k?.ok
+    ? [t('{nodes} nodes, {edges} links', { nodes: k.nodes ?? 0, edges: k.edges ?? 0 }), (k.levels ?? 1) > 1 ? t('{n} levels', { n: k.levels ?? 1 }) : ''].filter(Boolean).join(' · ')
+    : '';
+  return (
+    <div className="mdp-story-insp" data-part="graph-overview">
+      <div className="mdp-story-insp-head"><span className="t">{info?.label || baseName(path)}</span></div>
+      <div className="mdp-ai-muted" title={path}>{baseName(path)}{counts ? ` · ${counts}` : ''}</div>
+      {ro && <div className="mdp-story-kg-ro" data-part="kg-readonly" title={ro}><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(ro) })}{k?.portal && <> · <a className="mdp-ai-link" data-part="kg-portal" href={k.portal} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
+      {!ro && k?.inGit && <div className="mdp-ai-hint" data-part="kg-ingit">{t('Kept in git ({repo}): a change here is a change of the working tree — commit it there. Knowledge checks are made where the graph is kept.', { repo: k.inGit })}</div>}
+      <Label>{t('Name')}</Label>
+      <FieldEdit value={info?.label || ''} multiline={false} disabled={off} label={t('Name')} onCommit={(v) => { if (v.trim() && v !== info?.label) set({ label: v.trim() }, t('name')); }} />
+      <Label>{t('Description')}</Label>
+      <FieldEdit value={info?.description || ''} lines minRows={2} disabled={off} label={t('Description')}
+        placeholder={t('What the graph holds and for whom (Ctrl+Enter writes)')}
+        onCommit={(v) => { if (v !== (info?.description || '')) set({ description: v }, t('description')); }} />
+      <Label>{t('Language')}</Label>
+      <Select size="small" value={lang} displayEmpty disabled={off} onChange={(e) => set({ lang: String(e.target.value) }, t('language'))}
+        sx={{ ...selectSx, minWidth: 140 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Language') }} data-act="graph-lang">
+        {!lang && <MenuItem value="" sx={{ fontSize: 12.5 }}><i>{t('(not said)')}</i></MenuItem>}
+        {Object.keys(LANG_NAMES).map((l) => <MenuItem key={l} value={l} sx={{ fontSize: 12.5 }}>{LANG_NAMES[l]}</MenuItem>)}
+        {lang && !LANG_NAMES[lang] && <MenuItem value={lang} sx={{ fontSize: 12.5 }}>{lang}</MenuItem>}
+      </Select>
+      <div className="mdp-ai-hint">{t('The language its nodes are written in: a new node is named in it.')}</div>
+      {(k?.problems || []).map((pr, j) => <div key={j} className="mdp-story-kg-problem">{pr}</div>)}
+      {info?.ok && !info.canonical && !ro && <div className="mdp-ai-hint" data-part="not-canonical">{t('The file is not in the canonical layout (the portal\'s): the first change made here rewrites it in that layout — a larger change, once.')}</div>}
+      {info?.unwritable && info.unwritable.length > 0 && <div className="mdp-story-kg-problem" data-part="unwritable">{t('It cannot be changed here without losing something: {what}', { what: info.unwritable.join('; ') })}</div>}
+      <div data-part="graphs">
+        <Label>{t('Knowledge check')}</Label>
+        {kc && <KgCheckBox kc={kc} p={p} />}
+      </div>
+      {(big.length > 0 || notes.length > 0) && (
+        <div data-part="analysis">
+          <Label>{t('To look at')}</Label>
+          {[...big, ...notes].map((f, i) => (
+            <div key={i} className="mdp-story-finding" style={{ cursor: 'pointer' }} onClick={() => p.onFinding(f)} data-code={f.code} data-level={f.level}>
+              <span className={`lv ${f.level}`}>{f.level === 'error' ? '✗' : f.level === 'warn' ? '⚠' : 'i'}</span><span>{findingText(f)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {p.narrow ? <details className="mdp-story-howto"><summary className="mdp-story-insp-label">{t('How to')}</summary><GraphTips /></details> : <><Label>{t('How to')}</Label><GraphTips /></>}
+    </div>
+  );
+};
+
+const GraphTips: React.FC = () => {
+  useLang();
+  return (
+    <ul className="mdp-story-tips">
+      <li>{t('The map: every node of the graph and its relations, each relation in its own line and head, its words on it.')}</li>
+      <li>{t('What the map shows: down to a level of the graph (1 = the trunk), or all. +N on a node shows the nodes it is linked to.')}</li>
+      <li>{tRich('Double-click the map: a new node · drag a node\'s right dot to another node: a link · to an empty place: a new linked node · <0>Delete</0> · <0>Ctrl+Z</0>', { 0: <kbd /> })}</li>
+      <li>{tRich('A change made here is a change of the file\'s text in the editor: <0>Ctrl+Z</0> takes it back, <0>Ctrl+S</0> saves the file.', { 0: <kbd /> })}</li>
+      <li>{t('Decks name its nodes as #id in their story (@knowledge, @beat) and draw their routes through it in the Story panel; an AI reads and edits it with get_knowledge / patch_knowledge.')}</li>
+    </ul>
+  );
 };
 
 // ---- the overview: the story sheet, the goals, the graphs, the analysis -------------------
@@ -893,7 +967,7 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
       <Label>{t('Tags')}</Label>
       <FieldEdit value={(n.tags || []).join(', ')} multiline={false} disabled={off} label={t('Tags')} placeholder={t('Words to find it by, comma-separated')}
         onCommit={(v) => void kgSet({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('tags'))} />
-      {route}
+      {!p.graphOnly && route}
       <Label>{t('Relations in the graph')}</Label>
       {!links.length && <div className="mdp-ai-muted">{ro ? t('None.') : t('None — drag the node\'s right dot to another node.')}</div>}
       {links.map((e, i) => {
@@ -924,7 +998,9 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
           if (named) await apply([{ op: 'renameRef', from: ref, to: v }], t('rename'));
           p.onSelect({ kind: 'node', key: `#${v}` });
         }} />
-      <div className="mdp-ai-hint">{t('Renamed here, the deck follows; the graph keeps #{id} as a former id, so other decks that name it still find it (and are told to rename it).', { id: ref })}</div>
+      <div className="mdp-ai-hint">{p.graphOnly
+        ? t('The graph keeps #{id} as a former id: decks that name it still find it (and are told to rename it).', { id: ref })
+        : t('Renamed here, the deck follows; the graph keeps #{id} as a former id, so other decks that name it still find it (and are told to rename it).', { id: ref })}</div>
       {!ro && (
         <DeleteButton label={t('Delete the node from the graph')}
           confirm={beatsHere.length ? t('Beats {beats} visit it — they will name an id no graph has.', { beats: beatsHere.map((b) => b.n).join(', ') }) : t('The node and its links go from {graph}.', { graph: baseName(kg) })}

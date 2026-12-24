@@ -10,6 +10,13 @@ const G = (f: StoryFinding) => { const g = P(f, 'graph'); return g.split('/').po
 
 /** A finding as the person reads it — its params in the UI's sentence (the AI gets
  *  `text`, English). An unknown code keeps its English text. */
+/** Why a graph cannot be changed here, in the UI's words (the service gives it in English, as it
+ *  gives it to an AI): a git link's own reason is reworded, anything else is shown as given. */
+export function readOnlyWhy(why: string): string {
+  const m = /^a read-only link to (.+)$/.exec(why);
+  return m ? t('a read-only link to {where}', { where: m[1] }) : why;
+}
+
 export function findingText(f: StoryFinding): string {
   switch (f.code) {
     case 'kg-unreadable': return t('The knowledge graph {path} cannot be read: {error}', { path: P(f, 'path'), error: P(f, 'error') });

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import type { ViewUpdate } from '@uiw/react-codemirror';
 import { Box, Typography, Button, IconButton, Tooltip, Stack, List, ListItem, ListItemButton, ListItemText, ListSubheader, Divider, Menu, MenuItem, ListItemIcon, TextField, InputAdornment, CircularProgress } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -61,6 +61,8 @@ import { outlineOf } from '../../../features/focus/focusCheck';
 import type { FocusOutlineItem } from '../../../features/focus/focusStyles';
 import { ErrorBoundary } from '../../../components/ErrorBoundary';
 import { PdfView } from '../../../features/pdf/PdfView';
+// a knowledge graph (.kg.json) drawn as its map: the Story's map and inspector, loaded when one is opened
+const KnowledgeGraphView = lazy(() => import('../../../features/aiSupport/story/KnowledgeGraphView'));
 import { SlideScaler } from '../../../features/slide/components/SlideScaler';
 import { SlideControls } from '../../../features/drawing/components/SlideControls';
 import { useSidebar, usePreview, useEditor, useSnippets, useImages, useHeaderActions } from './DockContext';
@@ -831,6 +833,12 @@ export const PreviewPanel: React.FC = () => {
             <img src={p.previewImage} alt={t('preview')} className="mdp-transparency-checker"
               style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }} />
           </Box>
+        </Box>
+      ) : p.effectiveFileType === 'kgraph' && p.kgGraph ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--app-bg-editor)' }}>
+          <Suspense fallback={<div className="mdp-story-loading">{t('Reading the knowledge graph…')}</div>}>
+            <KnowledgeGraphView kg={p.kgGraph} />
+          </Suspense>
         </Box>
       ) : p.effectiveFileType === 'pdf' && p.pdfPath ? (
         <PdfView path={p.pdfPath} version={p.previewVersion} />

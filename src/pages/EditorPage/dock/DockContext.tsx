@@ -138,6 +138,32 @@ export interface PreviewSharedProps {
   gotoSlide?: (index: number) => void;
   // The AI panels (Story, Review, AI Folder): the previewed deck and its `.mdp` chain.
   aiSupport?: AiSupportShared;
+  // A knowledge graph (.kg.json) in the preview, drawn as its map (effectiveFileType ===
+  // 'kgraph'): its text and what the map does to the open file.
+  kgGraph?: KgGraphShared;
+}
+
+/** A knowledge graph opened in the editor and drawn in the preview: a change made on its map
+ *  is ONE change of the file's text in the editor (the editor's undo takes it back, Ctrl+S
+ *  saves it). */
+export interface KgGraphShared {
+  /** The graph's file (workspace path). */
+  path: string;
+  /** Its text as the preview has it (the editor's, a moment behind). */
+  text: string;
+  /** The editor's text now — null when the graph is not the open tab. */
+  current: () => string | null;
+  /** One change of the text in the editor (one undo step), only while it is still `expect`. */
+  apply: (expect: string, edit: { from: number; to: number; insert: string }) => boolean;
+  /** The editor's undo (redo with `true`). */
+  undo: (redo?: boolean) => void;
+  /** Save the file (as Ctrl+S) — true when it is saved (or had nothing to save). */
+  save: () => Promise<boolean>;
+  /** The open file has changes not saved yet. */
+  modified: boolean;
+  /** Why the file cannot be changed here now ('' = it can): someone else is editing it. */
+  locked: string;
+  openFile: (path: string) => void;
 }
 
 /** What the AI panels need besides the review: the previewed deck (a

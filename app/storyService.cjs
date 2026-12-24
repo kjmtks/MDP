@@ -587,6 +587,90 @@ function createStoryService(io) {
     return { path, label: model.graph.label || '', runs: runs.map(knowledgeChecks.summary), check: one ? knowledgeChecks.view(one, model) : null };
   }
 
+  // ---- one knowledge graph alone: a .kg.json opened in the editor. Its TEXT is the editor's
+  // (unsaved edits count); a change is computed on that text and handed back as one edit for
+  // the editor (undone with Ctrl+Z, saved with the file) — nothing is written here.
+
+  /** The graph's view in the shape of view() without a deck — the map of ALL its nodes and
+   *  relations, its own findings, its knowledge checks —, so the Story's map and inspector show
+   *  it. `text` = the editor's, else the file's. */
+  async function graphView(path0, opts = {}) {
+    const path = kgRel(path0);
+    const f = typeof opts.text === 'string' ? formatOf(opts.text) : await readFmt(path);
+    if (!f) throw Object.assign(new Error(`No knowledge graph "${path}".`), { status: 404 });
+    const model = kgLib.parseKnowledge(f.raw);
+    const marks = await placeOf(path);
+    const k = model.ok ? { written: path, path, ok: true, model, ...marks } : { written: path, path, ok: false, error: model.error || 'unreadable', ...marks };
+    const v = story.storyView('', [k], {});
+    const g = model.graph;
+    const elsewhere = k.readOnly || k.inGit;
+    const runs = model.ok ? knowledgeChecks.runsOf(model) : [];
+    return {
+      deck: '',
+      graph: path,
+      deckTitle: g.label || '',
+      // the deck's own findings mean nothing here: only the graph's
+      view: { ...v, lang: g.lang === 'en' || g.lang === 'ja' ? g.lang : v.lang, analysis: { ...v.analysis, findings: v.analysis.findings.filter((x) => /^kg-/.test(x.code)) } },
+      knowledge: [kgSummary(k)],
+      kgTexts: {},
+      positions: {},
+      knowledgeChecks: model.ok ? [{
+        path, written: path, label: g.label || '', runs: runs.map(knowledgeChecks.summary), check: runs[0] ? knowledgeChecks.view(runs[0], model) : null,
+        ...(elsewhere ? { elsewhere, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.portal ? { portal: k.portal } : {}), ...(k.kjportal ? { kjportal: k.kjportal } : {}) } : {}),
+      }] : [],
+      graphInfo: {
+        ok: !!model.ok, ...(model.ok ? {} : { error: model.error || 'unreadable' }),
+        label: g.label || '', description: g.description || '', lang: g.lang || '',
+        canonical: !!model.canonical, ...(model.unwritable.length ? { unwritable: model.unwritable } : {}),
+        problems: model.problems || [],
+      },
+    };
+  }
+
+  /** The editor's text of a graph, read for a change: refused when it is not a graph, or
+   *  when writing it would lose something. `before` is the text EXACTLY as given (the edit's
+   *  offsets are counted in it). */
+  function textModel(path, text0) {
+    const before = String(text0 == null ? '' : text0);
+    const model = kgLib.parseKnowledge(before);
+    if (!model.ok) throw Object.assign(new Error(`"${path}" is not a knowledge graph as it stands in the editor (${model.error}) — fix the text first.`), { status: 422 });
+    if (model.unwritable.length) throw Object.assign(new Error(`"${path}" cannot be written without losing something (${model.unwritable.join('; ')}) — fix the text by hand.`), { status: 422 });
+    return { before, model };
+  }
+  const textChange = (path, before, text, extra = {}) => ({
+    path, before, text, changed: text !== before, edit: story.diffEdit(before, text), ...extra,
+    ...(text !== before && !kgLib.parseKnowledge(before).canonical ? { rewritten: 'The text was rewritten in the canonical layout (the portal\'s): a larger change, once.' } : {}),
+  });
+
+  /** Operations (app/knowledge.cjs applyKnowledgeOps) on a graph's text — `edit` for the editor. */
+  async function kgEdit(path0, text0, ops0) {
+    const path = kgRel(path0);
+    await writable(path);
+    const ops = Array.isArray(ops0) ? ops0 : (ops0 && typeof ops0 === 'object' ? [ops0] : []);
+    const { before, model } = textModel(path, text0);
+    const r = kgLib.applyKnowledgeOps(model, ops);
+    return textChange(path, before, kgLib.serializeKnowledge(r.model), {
+      ids: r.created || [], renamed: r.renamed || [],
+      ...(r.warnings.length ? { warnings: r.warnings } : {}), ...(r.notes.length ? { notes: r.notes } : {}),
+    });
+  }
+
+  /** A knowledge check's finding on a graph's text: `apply` (its operations, the finding marked
+   *  applied) or the person's decision (`dismissed` / `open`) — `edit` for the editor. */
+  async function kgCheckEdit(path0, text0, runId, i, act, note) {
+    const path = kgRel(path0);
+    await checkable(path);
+    const { before, model } = textModel(path, text0);
+    const run = runOfKg(model, path, runId);
+    if (act === 'apply') {
+      const a = knowledgeChecks.applyFinding(model, run.id, i, 'person');
+      return textChange(path, before, kgLib.serializeKnowledge(a.model), { ids: a.created, renamed: a.renamed, check: knowledgeChecks.view(a.run, a.model) });
+    }
+    const r = knowledgeChecks.record(run, { decisions: [{ finding: i, status: act, note, by: 'person' }] }, model);
+    if (r.errors) throw new Error(r.errors.join(' '));
+    return textChange(path, before, kgLib.serializeKnowledge(model), { check: knowledgeChecks.view(run, model) });
+  }
+
   /** The map's layout of the deck's own entries (`local:<name>` → {x, y}; null forgets
    *  one; `replace` = the given map is the whole layout) in `.ai.json` story.positions.
    *  Everything else of the record is kept. */
@@ -631,13 +715,17 @@ function createStoryService(io) {
       case 'kgCheckApply': return kgCheckApply(r.path, r.run, r.finding, 'person');
       case 'kgCheckRemove': return kgCheckRemove(r.path, r.run);
       case 'kgSeen': return kgSeenConfirm(r.deckPath, r.path, { deckText: r.deckText });
-      default: throw new Error(`storyCompute: unknown fn "${r.fn}" — view, summary, apply, retireFlow, positions, kgView, kgApply, kgWrite, kgRelative, kgChecks, kgCheckDecide, kgCheckApply, kgCheckRemove, kgSeen.`);
+      // a .kg.json opened in the editor: computed on its text, nothing written
+      case 'graph': return graphView(r.path, { text: r.text });
+      case 'kgEdit': return kgEdit(r.path, r.text, r.ops);
+      case 'kgCheckEdit': return kgCheckEdit(r.path, r.text, r.run, r.finding, r.act, r.note);
+      default: throw new Error(`storyCompute: unknown fn "${r.fn}" — view, summary, apply, retireFlow, positions, kgView, kgApply, kgWrite, kgRelative, kgChecks, kgCheckDecide, kgCheckApply, kgCheckRemove, kgSeen, graph, kgEdit, kgCheckEdit.`);
     }
   }
 
   return {
     view, summary, apply, retireFlow, setPositions, positionsOf, readAi, kgView, kgApply, kgWrite, readGraphs, compute, kgSeenConfirm,
-    kgCheckStart, kgCheckRecord, kgCheckDecide, kgCheckApply, kgCheckRemove, kgChecks,
+    kgCheckStart, kgCheckRecord, kgCheckDecide, kgCheckApply, kgCheckRemove, kgChecks, graphView, kgEdit, kgCheckEdit,
   };
 }
 

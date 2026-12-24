@@ -669,5 +669,6 @@
   "On this server a link to {hosts} is read as you: you see what you may read there. Other repositories are read only when they are public over HTTPS.": "このサーバーでは，{hosts} へのリンクはあなたとして読みます．見えるのは，あなたがそこで読めるものです．ほかのリポジトリは，HTTPS で公開されているときだけ読みます．",
   "On this server repositories are read only when they are public over HTTPS.": "このサーバーでは，リポジトリは HTTPS で公開されているときだけ読みます．",
   "KJPortal does not let you read this repository. Ask its owner for access, or check the address.": "このリポジトリを読む権限が KJPortal でありません．持ち主に読めるようにしてもらうか，アドレスを確かめてください．",
-  "This server reads KJPortal’s repositories as you, and other repositories only when they are public over HTTPS.": "このサーバーは，KJPortal のリポジトリはあなたとして読み，ほかのリポジトリは HTTPS で公開されているときだけ読みます．"
+  "This server reads KJPortal’s repositories as you, and other repositories only when they are public over HTTPS.": "このサーバーは，KJPortal のリポジトリはあなたとして読み，ほかのリポジトリは HTTPS で公開されているときだけ読みます．",
+  "{name} is editing this file": "{name} がこのファイルを編集しています"
 }

@@ -98,8 +98,9 @@ export interface TabPanelProps {
 
 // 'markdown' = slide deck source (.slide.md) rendered as slides; 'doc' = a plain
 // markdown file (.md/.markdown) rendered as a scrollable document; 'pdf' = a PDF
-// rendered in the preview pane.
-export type FileType = 'markdown' | 'doc' | 'image' | 'pdf' | 'video' | 'text' | 'binary' | 'limit-exceeded';
+// rendered in the preview pane. 'kgraph' is the PREVIEW's only (a tab never has it): a
+// knowledge graph (.kg.json, a 'text' tab in the editor) drawn as its map.
+export type FileType = 'markdown' | 'doc' | 'image' | 'pdf' | 'video' | 'text' | 'binary' | 'limit-exceeded' | 'kgraph';
 
 export interface SnippetItem {
   label: string;

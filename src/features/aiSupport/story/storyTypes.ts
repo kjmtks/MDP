@@ -259,6 +259,36 @@ export interface StoryViewResult {
   /** Graphs read through a git link with a newer commit than the deck last saw, and the
    *  nodes the story names that changed since (app/kgSeen.cjs). */
   kgChanges?: KgChangesOfGraph[];
+  /** A graph shown alone (a .kg.json opened in the editor; `deck` is ''): its path and what is
+   *  said of its text (storyCompute `graph`). */
+  graph?: string;
+  graphInfo?: GraphInfo;
+}
+/** A graph's own fields and the state of its text (storyCompute `graph`). */
+export interface GraphInfo {
+  ok: boolean;
+  error?: string;
+  label: string;
+  description: string;
+  lang: string;
+  /** The text is in the canonical layout (the portal's): a change rewrites only what changed. */
+  canonical: boolean;
+  /** What a write would lose: nothing is changed then. */
+  unwritable?: string[];
+  problems: string[];
+}
+/** A change of a graph's TEXT (kgEdit, kgCheckEdit): the edit for the editor, nothing written. */
+export interface KgTextChange {
+  path: string;
+  before: string;
+  text: string;
+  changed: boolean;
+  edit: { from: number; to: number; insert: string };
+  ids?: string[];
+  renamed?: { from: string; to: string }[];
+  warnings?: string[];
+  rewritten?: string;
+  check?: KnowledgeCheckView;
 }
 /** What changed in one node the story names, since the commit the deck last saw. */
 export interface KgNodeChange {
@@ -349,7 +379,11 @@ export type StoryRequest =
   | { fn: 'kgChecks'; path: string; run?: string }
   | { fn: 'kgCheckDecide'; path: string; run: string; finding: number; status: KgFinding['status']; note?: string }
   | { fn: 'kgCheckApply'; path: string; run: string; finding: number }
-  | { fn: 'kgSeen'; deckPath: string; path?: string; deckText?: string };
+  | { fn: 'kgSeen'; deckPath: string; path?: string; deckText?: string }
+  // a .kg.json opened in the editor: computed on its text, nothing written
+  | { fn: 'graph'; path: string; text?: string }
+  | { fn: 'kgEdit'; path: string; text: string; ops: KgOp[] }
+  | { fn: 'kgCheckEdit'; path: string; text: string; run: string; finding: number; act: 'apply' | 'dismissed' | 'open'; note?: string };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type StoryResult = any;
 

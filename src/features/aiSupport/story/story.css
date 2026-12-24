@@ -238,6 +238,7 @@
   cursor: pointer;
 }
 .mdp-map-edge-label.kg { color: var(--app-text-muted); border: 1px solid var(--app-border); }
+.mdp-map-edge-label.kg.plain { color: var(--app-text-secondary); border-color: var(--app-border-strong); }
 .mdp-map-edge-label.side { color: var(--story-route); border: 1px dashed var(--story-route); }
 .mdp-map-edge-label.sel { background: var(--app-accent); color: var(--app-accent-contrast, #fff); border-color: var(--app-accent); }
 
@@ -873,3 +874,29 @@
 /* an entry written with a node's former id: found, but the deck should say the new one */
 .mdp-story-chip.renamed { border-style: dashed; border-color: #ef8f00; }
 .mdp-story-chip .ren { color: #ef8f00; font-weight: 700; }
+
+/* A knowledge graph opened in the editor, drawn in the preview (KnowledgeGraphView). */
+/* in the Preview panel, not an AI panel: the text colour is set here (the headings inherit it) */
+.mdp-kg-view { background: var(--app-bg-editor); color: var(--app-text); }
+.mdp-kg-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--app-text-strong);
+  margin: 0 6px 0 2px;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mdp-kg-unsaved {
+  all: unset;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 7px;
+  margin-right: 4px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--app-accent) 60%, transparent);
+  color: var(--app-accent);
+}
+.mdp-kg-unsaved:hover { background: var(--app-bg-hover); }
+.mdp-kg-unsaved:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }

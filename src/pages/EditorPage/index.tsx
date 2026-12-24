@@ -99,7 +99,7 @@ import { useSlideRasterizer } from '../../features/remote/capture/useSlideRaster
 import { useImageExport } from '../../features/export/useImageExport';
 import { usePptxExport } from '../../features/export/usePptxExport';
 import { DockProvider } from './dock/DockProvider';
-import type { SidebarSharedProps, PreviewSharedProps, SnippetsShared, ImagesShared, HeaderActions, EditorSharedProps, AiSupportShared } from './dock/DockContext';
+import type { SidebarSharedProps, PreviewSharedProps, SnippetsShared, ImagesShared, HeaderActions, EditorSharedProps, AiSupportShared, KgGraphShared } from './dock/DockContext';
 import { EditorDock } from './dock/EditorDock';
 import { RESET_LAYOUT_EVENT, SHOW_PANEL_EVENT } from './dock/dockShared';
 import { BASE_HEIGHT } from '../../constants';
@@ -768,6 +768,9 @@ export default function EditorPage() {
   const isPdfFile = currentFileName?.toLowerCase().endsWith('.pdf');
   const isVideoFile = currentFileName?.match(/\.(mp4|m4v|webm|ogv|mov)$/i);
   const isSlideFile = currentFileName?.endsWith('.slide.md');
+  // A knowledge graph (.kg.json) is a text tab in the editor and is drawn in the preview as
+  // its map (KnowledgeGraphView): `previewKind` is what the preview makes of the active file.
+  const isKgFile = /\.kg\.json$/i.test(currentFileName || '');
 
   let effectiveFileType = currentFileType;
   if (!currentFileName && markdown) {
@@ -794,10 +797,11 @@ export default function EditorPage() {
   // real deck. The editor pane still follows the active tab; saving the
   // edited asset bumps `lastUpdated` / reloads modules (`moduleEpoch`), which
   // re-runs the live pipeline below against the pinned source.
-  const isPreviewableActive = effectiveFileType === 'image' || effectiveFileType === 'markdown' || effectiveFileType === 'doc' || effectiveFileType === 'pdf' || effectiveFileType === 'video';
+  const previewKind: FileType = isKgFile ? 'kgraph' : effectiveFileType;
+  const isPreviewableActive = previewKind === 'image' || previewKind === 'markdown' || previewKind === 'doc' || previewKind === 'pdf' || previewKind === 'video' || previewKind === 'kgraph';
   const [previewSource, setPreviewSource] = useState<{ fileName: string | null; fileType: FileType; md: string }>(
     () => isPreviewableActive
-      ? { fileName: currentFileName, fileType: effectiveFileType, md: debouncedMarkdown }
+      ? { fileName: currentFileName, fileType: previewKind, md: debouncedMarkdown }
       : { fileName: null, fileType: 'markdown', md: '' }
   );
   // Adjust during render (React-recommended) so switching to a slide updates the
@@ -822,7 +826,7 @@ export default function EditorPage() {
     manipBaselineKeyRef.current = manipBaselineKey;
     lastManipDocRef.current = null;
   }
-  const fileChanged = previewSource.fileName !== currentFileName || previewSource.fileType !== effectiveFileType;
+  const fileChanged = previewSource.fileName !== currentFileName || previewSource.fileType !== previewKind;
   const mdChanged = previewSource.md !== debouncedMarkdown;
   // Compare against the IMMEDIATE editor doc (`markdown`), not the debounced one:
   // onCommit flushes previewSource to the committed doc, and `markdown` updates in
@@ -834,7 +838,7 @@ export default function EditorPage() {
   // A file switch still updates so the preview follows the active tab.
   const liveSuppress = !livePreview && mdChanged && !fileChanged;
   if (isPreviewableActive && (fileChanged || (mdChanged && !manipSuppress && !liveSuppress))) {
-    setPreviewSource({ fileName: currentFileName, fileType: effectiveFileType, md: debouncedMarkdown });
+    setPreviewSource({ fileName: currentFileName, fileType: previewKind, md: debouncedMarkdown });
   } else if (!isPreviewableActive && previewSource.fileType !== 'markdown') {
     // Never KEEP a pinned image / document / pdf while a non-previewable file
     // (css / module / effect / other text) is active. Pinning exists so
@@ -865,7 +869,8 @@ export default function EditorPage() {
   } = useDrawio(editorRef, setMarkdown, markdownRef, currentFileName);
 
   const processedMarkdown = useMemo(() => {
-    if (!previewMarkdown) return '';
+    // a knowledge graph's JSON is no Markdown: nothing to expand (its map reads the text itself)
+    if (!previewMarkdown || previewFileType === 'kgraph') return '';
     // This runs during render, so a throw here would blank the whole editor. Guard
     // it: on any failure fall back to the raw markdown (unexpanded) so the preview
     // still shows the text and the user can fix the offending markup.
@@ -906,7 +911,7 @@ export default function EditorPage() {
     // moduleEpoch: re-run `applyModulesToMarkdown` when a module/effect is
     // (re)registered — e.g. saving a `*.mdpmod.xml` — so the pinned deck reflects
     // the new module <render>/<script> output live, not just its <style>.
-  }, [previewMarkdown, imageLibrary, moduleEpoch, previewFileName]);
+  }, [previewMarkdown, imageLibrary, moduleEpoch, previewFileName, previewFileType]);
 
   // The answers toggle (preview toolbar / Export menu) overrides the deck's
   // `@answers` for the deck it was used on — e.g. hide them to print a handout.
@@ -2326,6 +2331,27 @@ export default function EditorPage() {
   const marksDeck = previewFileType === 'markdown' && previewFileName && /\.slide\.md$/i.test(previewFileName) ? previewFileName : null;
   const marksText = useCallback(() => reviewEdit.deckText(), [reviewEdit]);
   useCheckMarksLoader(marksDeck, marksText, slides, reviewScope);
+  // Concurrent-edit lock: hold the active editable text file so a second
+  // person on a shared server opens it read-only instead of clobbering.
+  const lockable = !!currentFileName
+    && (effectiveFileType === 'markdown' || effectiveFileType === 'text' || effectiveFileType === 'doc')
+    && !isImageFile && !isPdfFile && !isVideoFile;
+  const lockedBy = useEditLock(lockable ? currentFileName : null, lockable);
+  // A knowledge graph in the preview: its map changes the open file's text in the editor —
+  // one undoable change each (applyDeckEdit is the same one-step change for any open file),
+  // the editor's undo / redo, saved as Ctrl+S saves. Not while someone else holds the file.
+  const kgModified = !!tabs[activeTabIndex]?.isModified;
+  const kgGraph = useMemo<KgGraphShared | undefined>(() => (previewFileType === 'kgraph' && previewFileName ? {
+    path: previewFileName,
+    text: previewMarkdown,
+    current: () => (previewFileName === currentFileName ? editorRef.current?.view?.state.doc.toString() ?? null : null),
+    apply: applyDeckEdit,
+    undo: (redo?: boolean) => { const view = editorRef.current?.view; if (view && previewFileName === currentFileName) (redo ? editorRedo : editorUndo)(view); },
+    save: saveDeck,
+    modified: kgModified,
+    locked: lockedBy ? t('{name} is editing this file', { name: lockedBy }) : '',
+    openFile: (path: string) => handleFileSelect(path),
+  } : undefined), [previewFileType, previewFileName, previewMarkdown, currentFileName, editorRef, applyDeckEdit, saveDeck, kgModified, lockedBy, handleFileSelect]);
   const previewSlice = useMemo<PreviewSharedProps>(() => ({
     effectiveFileType: previewFileType, slides, currentSlideIndex, slideSize, basePath, drawings,
     focus: showFocus,
@@ -2351,19 +2377,20 @@ export default function EditorPage() {
     livePreview, previewStale,
     onToggleLivePreview: () => setLivePreview((v) => !v),
     // Render the current editor content once, even while live preview is off.
-    onApplyPreview: () => setPreviewSource({ fileName: currentFileName, fileType: effectiveFileType, md: markdownRef.current }),
+    onApplyPreview: () => setPreviewSource({ fileName: currentFileName, fileType: previewKind, md: markdownRef.current }),
     onReloadSlides: reloadSlides,
     copySlide,
     review, reviewEdit, gotoSlide: setCurrentSlideIndex,
     aiSupport,
+    kgGraph,
   }), [previewFileType, slides, currentSlideIndex, slideSize, basePath, drawings, mode, setMode,
     showControls, moveSlide, handleAddBlankSlide, clear, send, channelId, toolType, setToolType,
     penColor, setPenColor, penWidth, setPenWidth, canUndo, canRedo, undo, redo, stylusOnly,
     setStylusOnly, addStroke, handleUpdateStrokes, isSlideshow, onEditDrawio, previewImage,
     manipulate, editLayout, canEditLayout, snapOn, livePreview, previewStale,
-    currentFileName, effectiveFileType, markdownRef, reloadSlides,
+    currentFileName, previewKind, markdownRef, reloadSlides,
     docHtml, previewFileName, lastUpdated, showFocus,
-    navLink, navBack, navForward, navCanBack, navCanForward, copySlide, review, reviewEdit, setCurrentSlideIndex, aiSupport]);
+    navLink, navBack, navForward, navCanBack, navCanForward, copySlide, review, reviewEdit, setCurrentSlideIndex, aiSupport, kgGraph]);
 
   const snippetsSlice = useMemo<SnippetsShared>(() => ({
     snippets: snipets, onInsertText: handleInsertText,
@@ -2616,12 +2643,6 @@ export default function EditorPage() {
     exportImages, imageExporting, canExportVideo, toggleSlideOverview, isSlideOverview, slides.length,
     hasAnswers, answersHidden, previewFileType, previewFileName]);
 
-  // Concurrent-edit lock: hold the active editable text file so a second
-  // person on a shared server opens it read-only instead of clobbering.
-  const lockable = !!currentFileName
-    && (effectiveFileType === 'markdown' || effectiveFileType === 'text' || effectiveFileType === 'doc')
-    && !isImageFile && !isPdfFile && !isVideoFile;
-  const lockedBy = useEditLock(lockable ? currentFileName : null, lockable);
   const roExtensions = useMemo(
     () => (lockedBy ? [...extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)] : extensions),
     [lockedBy, extensions]);
@@ -2815,7 +2836,7 @@ export default function EditorPage() {
           fonts: scopeFonts, fontDefaults: scopeFontDefaults, fontRequirements,
           // Force the preview onto the current editor text (a frozen preview — live
           // preview off, or a layout-edit suppression — never catches up by itself).
-          applyPreview: () => setPreviewSource({ fileName: currentFileName, fileType: effectiveFileType, md: markdownRef.current }),
+          applyPreview: () => setPreviewSource({ fileName: currentFileName, fileType: previewKind, md: markdownRef.current }),
           assetWritePolicy: appSettings.mcpAssetWrite,
           modulesReady: assetsReady,
           loadFile, handleInsertText, tabs, updateTabContent,

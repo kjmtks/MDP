@@ -55,6 +55,9 @@ export interface StoryMapProps {
   onGoto(slide: number): void;
   /** Drawing the route: a click on a node puts it on the route (the cursor says so). */
   routeMode?: boolean;
+  /** One graph alone (a .kg.json opened in the editor): there is no route, so no node is faded
+   *  as off it and the relations are drawn at full strength. */
+  graphOnly?: boolean;
   /** The graphs' newest knowledge checks: a node named by an open finding is marked. */
   knowledgeChecks?: KnowledgeChecksOfGraph[];
   /** A new node of a graph here — linked from `from` (a key) when drawn out of one. */
@@ -162,7 +165,7 @@ const Actions = createContext<{ pick(sel: StorySel): void; toggleOpen(key: strin
 type NodeData = {
   node: MapNode;
   color: string;
-  state: 'route' | 'side' | 'off';
+  state: 'route' | 'side' | 'off' | 'plain';
   current: boolean;
   selBeat: boolean;
   dim: boolean;
@@ -243,6 +246,8 @@ type EdgeData = {
   sel: boolean;
   lit: boolean;
   dim: boolean;
+  /** A relation of a graph shown alone (no route to stand out from): drawn at full strength. */
+  plain?: boolean;
   pick: StorySel;
 };
 type FlowEdge = Edge<EdgeData, 'map'>;
@@ -300,7 +305,7 @@ const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, mark
         const line = data.line || 'solid';
         return {
           stroke: data.sel ? 'var(--app-accent)' : 'var(--story-kg)', strokeWidth: KG_WIDTH[line] + (data.sel ? 1 : 0),
-          strokeDasharray: KG_DASH[line], strokeLinecap: line === 'dotted' ? 'round' as const : undefined, opacity: data.dim ? 0.15 : data.sel ? 0.95 : 0.6,
+          strokeDasharray: KG_DASH[line], strokeLinecap: line === 'dotted' ? 'round' as const : undefined, opacity: data.dim ? 0.15 : data.sel ? 0.95 : data.plain ? 0.9 : 0.6,
         };
       })();
   return (
@@ -308,7 +313,7 @@ const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, mark
       <BaseEdge id={id} path={path} markerEnd={markerEnd} markerStart={markerStart} interactionWidth={12} style={style} />
       {data.label && (
         <EdgeLabelRenderer>
-          <div className={`mdp-map-edge-label ${data.type} nodrag nopan${data.sel ? ' sel' : ''}`}
+          <div className={`mdp-map-edge-label ${data.type} nodrag nopan${data.sel ? ' sel' : ''}${data.plain ? ' plain' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, opacity: data.dim ? 0.3 : 1 }}
             onClick={(e) => { e.stopPropagation(); act.pick(data.pick); }}>{data.label}</div>
         </EdgeLabelRenderer>
@@ -324,7 +329,7 @@ const worst = (fs: StoryFinding[]): 'error' | 'warn' | null =>
   fs.some((f) => f.level === 'error') ? 'error' : fs.some((f) => f.level === 'warn') ? 'warn' : null;
 
 const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, ref) {
-  const { view, sel, currentBeat, focus, scope, opened, showLinks, wide, canAdd, writableKgs } = props;
+  const { view, sel, currentBeat, focus, scope, opened, showLinks, wide, canAdd, writableKgs, graphOnly } = props;
   const rf = useReactFlow<FlowNode, FlowEdge>();
   const lang = useLang();
   const ariaLabels = useFlowAriaLabels();
@@ -373,7 +378,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
     data: {
       node: n,
       color: kindColor(n.kind),
-      state: n.visits.length ? 'route' : n.sideOf.length ? 'side' : 'off',
+      state: graphOnly ? 'plain' : n.visits.length ? 'route' : n.sideOf.length ? 'side' : 'off',
       current: curN != null && n.visits.includes(curN),
       selBeat: (selN != null && (n.visits.includes(selN) || n.sideOf.includes(selN))) || (!!selBranch && n.sideOf.includes(`branch:${selBranch}`)),
       dim: !!focus && !focus.includes(n.key),
@@ -386,7 +391,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       hidden: hidden.get(n.key) || 0,
       opened: openSet.has(n.key),
     },
-  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf, showLevel, hidden, openSet, writable]);
+  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf, showLevel, hidden, openSet, writable, graphOnly]);
 
   const builtEdges = useMemo<FlowEdge[]>(() => {
     const labelOf = new Map(view.map.nodes.map((n) => [n.key, n.label || n.key]));
@@ -419,7 +424,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
             : tFor(lang, 'Link: {from} → {to}', { from: labelOf.get(e.source), to: labelOf.get(e.target) }),
           ...(head !== 'none' ? { markerEnd: marker } : {}),
           ...(head === 'both' ? { markerStart: marker } : {}),
-          data: { type: 'kg', label: e.relation || undefined, line: e.line || 'solid', head, ...offsetOf('kg', e.source, e.target), sel: isSel, lit: false, dim, pick: { kind: 'link', kg: e.kg, source: src, target: tgt, relation: e.relation } },
+          data: { type: 'kg', label: e.relation || undefined, line: e.line || 'solid', head, ...offsetOf('kg', e.source, e.target), sel: isSel, lit: false, dim, plain: !!graphOnly, pick: { kind: 'link', kg: e.kg, source: src, target: tgt, relation: e.relation } },
         });
       } else if (e.type === 'route') {
         const id = beatId.get(e.beat) || null;
@@ -442,7 +447,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       }
     });
     return out;
-  }, [view, keys, showLinks, sel, selN, selBranch, focus, lang]);
+  }, [view, keys, showLinks, sel, selN, selBranch, focus, lang, graphOnly]);
 
   // React Flow keeps what it measured on its own node objects: carry it over, or it
   // forgets where the nodes' edges are and draws no line until it measures again
