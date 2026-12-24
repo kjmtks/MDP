@@ -141,6 +141,13 @@
 .mdp-story-flow .react-flow__node { cursor: pointer; }
 .mdp-story-flow .react-flow__node:focus-visible { outline: none; }
 .mdp-story-flow .react-flow__edge-path { transition: stroke-width 0.12s, opacity 0.15s; }
+/* a relation is picked by its line: under the pointer it takes the accent (its own look is inline) */
+.mdp-story-flow .react-flow__edge.kg { cursor: pointer; }
+/* React Flow's wide band round a line takes the pointer by its stroke; with no stroke paint Chromium
+   hit-tests an exactly horizontal line on ONE side only (measured: −6…0 px picked it, +2…+6 px not).
+   A transparent paint makes the band whole */
+.mdp-story-flow .react-flow__edge-interaction { stroke: transparent; }
+.mdp-story-flow .react-flow__edge.kg:hover .react-flow__edge-path { stroke: var(--app-accent) !important; opacity: 0.95 !important; }
 
 .mdp-map-node {
   position: relative;
@@ -226,6 +233,10 @@
 .mdp-story-flow.connecting .mdp-map-link { opacity: 1; }
 .mdp-map-edge-label {
   position: absolute;
+  /* above every line (the route at z-index 2, a selected relation at 3): a relation the route follows
+     is still picked by its name, and a picked one keeps its name above its line; a selected node
+     (React Flow lifts it to 1000) stays above */
+  z-index: 4;
   pointer-events: all;
   font-size: 10px;
   padding: 0 4px;
@@ -241,6 +252,7 @@
 .mdp-map-edge-label.kg.plain { color: var(--app-text-secondary); border-color: var(--app-border-strong); }
 .mdp-map-edge-label.side { color: var(--story-route); border: 1px dashed var(--story-route); }
 .mdp-map-edge-label.sel { background: var(--app-accent); color: var(--app-accent-contrast, #fff); border-color: var(--app-accent); }
+.mdp-map-edge-label.kg:not(.sel):hover { color: var(--app-text); border-color: var(--app-accent); }
 
 .mdp-story-hint {
   position: absolute;
@@ -474,6 +486,12 @@
 .mdp-story-kg-head .t { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mdp-story-kg-problem { font-size: 11.5px; color: #e53935; margin-top: 2px; }
 .mdp-story-preview { margin-top: 4px; padding: 5px 7px; border-left: 3px solid var(--app-border-strong); font-size: 12px; color: var(--app-text-secondary); max-height: 220px; overflow-y: auto; }
+/* a node's pages: a web address is a link; wiki: and repo: are shown as written */
+.mdp-story-urls { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.mdp-story-urls a { color: var(--app-accent); overflow-wrap: anywhere; }
+.mdp-story-urls .off { color: var(--app-text-secondary); overflow-wrap: anywhere; }
+.mdp-story-urls .off.bad { color: #e53935; }
+.mdp-story-urls .kind { margin-right: 4px; padding: 0 4px; border: 1px solid var(--app-border); border-radius: 4px; font-size: 10px; font-weight: 700; color: var(--app-text-muted); }
 .mdp-story-arrow { display: flex; align-items: center; gap: 5px; margin: 2px 0; }
 .mdp-story-arrow .to { all: unset; cursor: pointer; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mdp-story-arrow .to:hover { text-decoration: underline; }
@@ -923,6 +941,11 @@
 .mdp-map-node.shape-hexagon.selbeat .mdp-map-shape polygon { stroke: color-mix(in srgb, var(--story-route) 75%, transparent); stroke-width: 3px; }
 .mdp-map-node.shape-hexagon.cur .mdp-map-shape polygon { stroke: rgba(255, 193, 7, 0.95); stroke-width: 3px; }
 .mdp-map-node.shape-hexagon.sel .mdp-map-shape polygon { stroke: var(--app-accent); stroke-width: 2.5px; }
+/* the two ends of the relation selected on the map */
+.mdp-map-node.end:not(.shape-hexagon),
+.mdp-map-frame.end { box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-accent) 45%, transparent); opacity: 1; }
+.mdp-map-node.shape-hexagon.end { opacity: 1; }
+.mdp-map-node.shape-hexagon.end .mdp-map-shape polygon { stroke: color-mix(in srgb, var(--app-accent) 70%, transparent); stroke-width: 2.5px; }
 /* borders: a box keeps its kind's bar on top; a hexagon has no border (its line is the polygon's,
    above) — a border-style here would bring back a black rectangle around it */
 .mdp-map-node:not(.shape-hexagon).border-dashed { border-style: dashed; }

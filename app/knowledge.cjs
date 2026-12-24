@@ -15,7 +15,8 @@
 // analysis and the MCP tools work with:
 //
 //   nodes [{id, label, kind, level, summary, origin, tags, aliases, content (the lines joined
-//          by "\n"), sources (one a line), x, y (in the view the map uses)}]
+//          by "\n"), sources (one a line), urls (one a line: the node's pages — a Wiki page …),
+//          x, y (in the view the map uses)}]
 //   edges [{source, target, relation, line, head, origin, tags, note}]
 //
 // MDP 1.6's form (content one string, positions in the nodes, no levels) is read too; the
@@ -121,7 +122,7 @@ function modelOf(doc) {
     const p = vpos[n.id];
     return {
       id: n.id, label: n.label, kind: n.kind, level: n.level, summary: n.summary, origin: n.origin,
-      tags: n.tags, aliases: n.aliases, content: n.content.join('\n'), sources: n.sources.join('\n'),
+      tags: n.tags, aliases: n.aliases, content: n.content.join('\n'), sources: n.sources.join('\n'), urls: n.urls.join('\n'),
       group: n.group, frame: frames.get(n.id) || '', style: n.style,
       x: p ? p.x : null, y: p ? p.y : null,
       ...(K.idProblem(n.id) ? { badId: true } : {}),
@@ -186,7 +187,24 @@ function serializeKnowledge(model) {
 const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 const pick = (op, keys) => defined(Object.fromEntries(keys.map((k) => [k, op[k]])));
 
-const NODE_KEYS = ['label', 'kind', 'summary', 'content', 'sources', 'level', 'group', 'origin', 'tags', 'style', 'aliases', 'meta'];
+const NODE_KEYS = ['label', 'kind', 'summary', 'content', 'sources', 'urls', 'level', 'group', 'origin', 'tags', 'style', 'aliases', 'meta'];
+
+/** A node's URLs (the format's `urls`) as the map shows them: {text, href?, kind, item}. Only an
+ *  http(s) URL opens (in the system's browser); `wiki:` and `repo:` name a portal's pages, which MDP
+ *  cannot resolve by itself (it is tied to no host — the git links' rule): they are shown as written.
+ *  The form is the format's (K.urlParts / K.urlKind ≡ kgraph.py url_parts / url_kind). */
+function urlLinks(urls) {
+  const items = (Array.isArray(urls) ? urls : str(urls).split('\n')).map(str).filter((x) => x.trim());
+  return items.map((item) => {
+    const [label, target] = K.urlParts(item);
+    const kind = K.urlKind(target);
+    let text = label;
+    if (!text) {
+      try { text = kind === 'http' ? decodeURI(target) : target; } catch { text = target; }
+    }
+    return { text, ...(kind === 'http' ? { href: target } : {}), kind: kind || 'bad', item };
+  });
+}
 
 /** A node's look as a reader gets it: only what differs from the default (a box, a solid border, no colour). */
 const lookOf = (s) => {
@@ -202,12 +220,13 @@ const EDGE_KEYS = ['line', 'head', 'origin', 'tags', 'note', 'meta'];
 /**
  * Apply edit operations (the Story panel's map, MCP patch_knowledge) — the portal's kg_edit
  * operations, and MDP's older names for them:
- *  - {op:'addNode', label, id?, kind?, summary?, content?, sources?, level?, group?, origin?, tags?, style?,
+ *  - {op:'addNode', label, id?, kind?, summary?, content?, sources?, urls?, level?, group?, origin?, tags?, style?,
  *      aliases?, links?: [{from | to, relation, line?, head?}], x?, y?}  (id from the label when not given)
- *  - {op:'setNode', id, label?, kind?, summary?, content?, sources?, level?, group?, origin?, tags?, style?,
+ *  - {op:'setNode', id, label?, kind?, summary?, content?, sources?, urls?, level?, group?, origin?, tags?, style?,
  *      aliases?, newId?}  ('' or null clears a field; newId = renameId; group = the id of the node whose
  *      frame it is drawn in; style = {color?, shape?, border?}, laid over the node's look — a field ''
- *      or null goes back to its default)
+ *      or null goes back to its default; urls = one a line or a list: an https:// URL, wiki:path,
+ *      repo:namespace/name/path or [name](any of them) — another form refuses the op)
  *  - {op:'renameId', id, newId}  (its relations and views follow; the old id is kept in aliases,
  *      so decks that name it still find it)
  *  - {op:'removeNode', id}  (its relations go)
@@ -378,6 +397,7 @@ function knowledgeView(model, path = '', extra = {}) {
     view: model.view,
     nodes: model.nodes.map((n) => ({
       id: n.id, label: n.label, kind: n.kind, level: n.level, summary: n.summary, content: n.content, sources: n.sources,
+      ...(n.urls ? { urls: n.urls.split('\n') } : {}),
       ...(n.group ? { group: n.group } : {}),
       ...(n.origin ? { origin: n.origin } : {}), ...(n.tags.length ? { tags: n.tags } : {}), ...(n.aliases.length ? { aliases: n.aliases } : {}),
       ...(lookOf(n.style) ? { style: lookOf(n.style) } : {}),
@@ -395,7 +415,7 @@ function knowledgeView(model, path = '', extra = {}) {
 }
 
 module.exports = {
-  K, KG_RE, ID_OK, ID_SRC, slugOf, textArg, shownArg, startView, defaultViewName,
+  K, KG_RE, ID_OK, ID_SRC, slugOf, textArg, shownArg, startView, defaultViewName, urlLinks,
   parseKnowledge, newKnowledge, serializeKnowledge, applyKnowledgeOps, analyzeKnowledge, knowledgeView,
   relationNames, resolveRef, modelOf, lookOf,
 };

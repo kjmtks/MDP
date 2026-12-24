@@ -4,7 +4,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { RichText } from '../../review/RichText';
 import { apiClient } from '../../../api/apiClient';
 import type {
-  KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
+  KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KgUrlLink, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
 } from './storyTypes';
 import { BEAT_FIELDS, KG_COLORS, KG_COLOR_HEX, KG_SHAPES, fieldOf, kindColor, type KgShape, type KgStyleEdit } from './storyTypes';
 import { COLOR_NAMES, FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, SHAPE_NAMES, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, noChecksWhy, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
@@ -1060,6 +1060,10 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
       {n.content && <div className="mdp-story-preview"><RichText text={n.content} block /></div>}
       <Label>{t('Sources')}</Label>
       <FieldEdit value={n.sources} lines disabled={off} label={t('Sources')} placeholder={t('A textbook\'s section, a paper, an earlier deck… (one a line)')} onCommit={(v) => void kgSet({ sources: v }, t('sources'))} />
+      <Label>{t('Pages (URLs)')}</Label>
+      <FieldEdit value={n.urls || ''} lines disabled={off} label={t('Pages (URLs)')} placeholder={t('One a line: https://…, wiki:page, repo:namespace/name/path or [name](any of them) (Ctrl+Enter writes)')}
+        onCommit={(v) => void kgSet({ urls: v }, t('pages'))} />
+      <NodeLinks links={n.links} />
       <Label>{t('Tags')}</Label>
       <FieldEdit value={(n.tags || []).join(', ')} multiline={false} disabled={off} label={t('Tags')} placeholder={t('Words to find it by, comma-separated')}
         onCommit={(v) => void kgSet({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('tags'))} />
@@ -1104,6 +1108,31 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
           onDelete={() => { void applyKg(kg, [{ op: 'removeNode', id: ref }], t('delete {name}', { name: n.label })); p.onSelect(null); }} />
       )}
     </div>
+  );
+};
+
+/** A node's pages (the format's `urls`): a web address opens in the browser; `wiki:` and `repo:`
+ *  name pages of the service the graph comes from, which MDP — tied to no host — shows as written. */
+const NodeLinks: React.FC<{ links?: KgUrlLink[] }> = ({ links }) => {
+  useLang();
+  if (!links || !links.length) return null;
+  return (
+    <ul className="mdp-story-urls" data-part="urls">
+      {links.map((l, i) => (
+        <li key={i}>
+          {l.href
+            ? <a href={l.href} target="_blank" rel="noopener noreferrer" title={l.href}>{l.text}</a>
+            : (
+              <span className={`off ${l.kind}`}
+                title={l.kind === 'bad'
+                  ? t('Not in a form the graph takes: an https:// URL, wiki:page, repo:namespace/name/path or [name](any of them)')
+                  : t('{item}: a page of the service the graph is kept on. MDP opens only web addresses (http://, https://).', { item: l.item })}>
+                {l.kind !== 'bad' && <span className="kind">{l.kind}</span>}{l.text}
+              </span>
+            )}
+        </li>
+      ))}
+    </ul>
   );
 };
 
@@ -1168,6 +1197,19 @@ const LinkInspector: React.FC<StoryInspectorProps & { link: Extract<StorySel, { 
         </label>
       </div>
       <div className="mdp-ai-hint">{t('The line and the head are its look only.')}</div>
+      <div className="mdp-story-row" style={{ marginTop: 6 }}>
+        <label className="mdp-story-mini">
+          <span>{t('Origin')}</span>
+          <Select size="small" value={e?.origin || ''} disabled={off} displayEmpty onChange={(ev) => void set({ origin: String(ev.target.value) }, t('origin'))}
+            sx={{ ...selectSx, minWidth: 96 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Origin') }} data-act="link-origin">
+            <MenuItem value="" sx={{ fontSize: 12.5 }}><i>{t('(not said)')}</i></MenuItem>
+            {Object.keys(ORIGIN_NAMES).map((o) => <MenuItem key={o} value={o} sx={{ fontSize: 12.5 }}>{t(ORIGIN_NAMES[o])}</MenuItem>)}
+          </Select>
+        </label>
+      </div>
+      <Label>{t('Tags')}</Label>
+      <FieldEdit value={(e?.tags || []).join(', ')} multiline={false} disabled={off} label={t('Tags')} placeholder={t('Words to find it by, comma-separated')}
+        onCommit={(v) => void set({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('tags'))} />
       <Label>{t('Note')}</Label>
       <FieldEdit value={e?.note || ''} disabled={off} label={t('Note')} placeholder={t('A word on this relation (optional)')} onCommit={(v) => void set({ note: v }, t('note'))} />
       {!ro && (

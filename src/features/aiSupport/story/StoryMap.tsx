@@ -109,6 +109,8 @@ type NodeData = {
   /** How many of the nodes it is linked to are not drawn ("+N"), and whether it is opened. */
   hidden: number;
   opened: boolean;
+  /** An end of the relation selected on the map (both ends are marked). */
+  end: boolean;
 };
 type FlowNode = Node<NodeData, 'kn' | 'frame'>;
 
@@ -171,7 +173,7 @@ const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
   useLang();
   const n = data.node;
   const look = lookOf(n, data.color);
-  const cls = ['mdp-map-node', data.state, n.local ? 'local' : '', n.missing ? 'missing' : '', selected ? 'sel' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : '', ...look.cls].filter(Boolean).join(' ');
+  const cls = ['mdp-map-node', data.state, n.local ? 'local' : '', n.missing ? 'missing' : '', selected ? 'sel' : '', data.end ? 'end' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : '', ...look.cls].filter(Boolean).join(' ');
   const where = n.local ? t('only in this deck') : n.missing ? t('in no knowledge graph') : '';
   return (
     <div className={cls} style={look.style} data-kgcolor={look.kgcolor} data-key={n.key}>
@@ -199,7 +201,7 @@ const MapFrameView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
   useLang();
   const n = data.node;
   const look = lookOf(n, data.color);
-  const cls = ['mdp-map-frame', data.state, selected ? 'sel' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : '', ...look.cls.filter((c) => !c.startsWith('shape-'))].filter(Boolean).join(' ');
+  const cls = ['mdp-map-frame', data.state, selected ? 'sel' : '', data.end ? 'end' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : '', ...look.cls.filter((c) => !c.startsWith('shape-'))].filter(Boolean).join(' ');
   return (
     <div className={cls} style={look.style} data-kgcolor={look.kgcolor} data-key={n.key} data-frame="1">
       <Handle type="target" position={Position.Top} id="in" className="mdp-map-hid" isConnectable={false} />
@@ -273,7 +275,8 @@ const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, mark
       })();
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} markerStart={markerStart} interactionWidth={12} style={style} />
+      {/* a relation is picked by its line: a wide band around it takes the pointer */}
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} markerStart={markerStart} interactionWidth={data.type === 'kg' ? 18 : 12} style={style} />
       {data.label && (
         <EdgeLabelRenderer>
           <div className={`mdp-map-edge-label ${data.type} nodrag nopan${data.sel ? ' sel' : ''}${data.plain ? ' plain' : ''}`}
@@ -356,6 +359,8 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
 
   const builtNodes = useMemo<FlowNode[]>(() => {
     const byKey = new Map(view.map.nodes.map((n) => [n.key, n]));
+    // the selected relation's two ends
+    const ends = sel?.kind === 'link' ? new Set([`#${sel.source}`, `#${sel.target}`]) : null;
     const dataOf = (n: MapNode): NodeData => ({
       node: n,
       color: kindColor(n.kind),
@@ -371,6 +376,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       showLevel,
       hidden: hidden.get(n.key) || 0,
       opened: openSet.has(n.key),
+      end: !!ends && ends.has(n.key),
     });
     // a node in a frame is placed in it (React Flow: relative to its parent, which comes first)
     const at = (k: string) => {
@@ -420,7 +426,8 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
         const id = `kg\u0001${i}`;
         toRoute.push({ id, source: e.source, target: e.target, kind: 'kg' });
         out.push({
-          id, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 0, selected: isSel,
+          // the selected relation is drawn over the others and over the route (its label stays above it: story.css)
+          id, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: isSel ? 3 : 0, selected: isSel, className: isSel ? 'kg sel' : 'kg',
           ariaLabel: e.relation
             ? tFor(lang, 'Link ({relation}): {from} → {to}', { relation: e.relation, from: labelOf.get(e.source), to: labelOf.get(e.target) })
             : tFor(lang, 'Link: {from} → {to}', { from: labelOf.get(e.source), to: labelOf.get(e.target) }),
@@ -459,6 +466,9 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       const r = routes.get(e.id);
       if (r && e.data) e.data = { ...e.data, bow: r.bow, flip: r.flip };
     }
+    // the selected relation is drawn after the other relations (over them; its label stays above it)
+    const at = out.findIndex((e) => e.data?.type === 'kg' && e.data.sel);
+    if (at >= 0) out.push(...out.splice(at, 1));
     return out;
   }, [view, keys, layout, holds, showLinks, sel, selN, selBranch, focus, lang, graphOnly]);
 
@@ -668,6 +678,9 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
           selectionKeyCode={null}
           multiSelectionKeyCode={null}
           connectionRadius={24}
+          // the lines' order is ours (zIndex above): React Flow 13 lifts a selected edge to 1000 by default,
+          // over its own label — which could then no longer be clicked
+          elevateEdgesOnSelect={false}
           nodesFocusable
           edgesFocusable={false}
           disableKeyboardA11y

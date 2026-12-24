@@ -33,7 +33,9 @@ const DEFAULT_VIEW = 'default';
 const GRAPH_JGF = Object.freeze(['id', 'label', 'directed', 'type', 'metadata', 'nodes', 'edges', 'hyperedges']);
 const NODE_JGF = Object.freeze(['label', 'metadata']);
 const EDGE_JGF = Object.freeze(['id', 'source', 'target', 'relation', 'directed', 'label', 'metadata']);
-const NODE_META = Object.freeze(['kind', 'level', 'group', 'summary', 'origin', 'tags', 'style', 'sources', 'aliases', 'content']);
+// `urls` after the text: an older portal or MDP keeps it there as a field it does not know, so every
+// version writes the same text.
+const NODE_META = Object.freeze(['kind', 'level', 'group', 'summary', 'origin', 'tags', 'style', 'sources', 'aliases', 'content', 'urls']);
 const NODE_TEXT = Object.freeze(['kind', 'summary', 'origin']);
 // A node's look (`style`, §2.3; 2026-12-24 the author: 「ノード毎に見た目を変えられるようにしたい」). A colour is
 // written by NAME: the screen picks its light and dark pair (#rrggbb would be unreadable on a dark screen).
@@ -42,7 +44,7 @@ const COLORS = Object.freeze(['red', 'orange', 'yellow', 'green', 'teal', 'blue'
 const SHAPES = Object.freeze(['box', 'round', 'ellipse', 'hexagon']);
 const DEFAULT_SHAPE = 'box';
 const DEFAULT_BORDER = 'solid';
-const NODE_LISTS = Object.freeze(['tags', 'sources', 'aliases', 'content']);
+const NODE_LISTS = Object.freeze(['tags', 'sources', 'aliases', 'content', 'urls']);
 const EDGE_META = Object.freeze(['line', 'head', 'origin', 'tags', 'note']);
 const GRAPH_META_HEAD = Object.freeze(['version', 'lang', 'description', 'imports', 'styles']);
 const VIEW_SETTINGS = Object.freeze(['level', 'open', 'filter']);
@@ -598,6 +600,47 @@ function oneLine(s) {
     out += x;
   }
   return out;
+}
+
+// A node's URLs (`urls`, §2.3; 2026-12-24 the author: 「ナレッジグラフのノードに，（Wikiなどの）URLを割り当てる
+// ことができるようにしたい」). One element = one page: a target (an http(s):// URL, wiki:path,
+// repo:namespace/name/path) or a named one, [name](target).
+const URL_FORMS = 'https:// で始まる URL，wiki:道，repo:名前空間/名前/道，または [名前](その先)';
+const URL_BAD = new RegExp(SPACE_CLASS + '|[\\x00-\\x1f\\x7f"<>]');
+const ASCII_RE = /^[\x00-\x7f]*$/;
+const stripSlashes = (s) => s.replace(/^\/+|\/+$/g, '');
+
+/** `url_parts`: one URL element → [name, target]; no [name](target) form → name ''. Both trimmed. */
+function urlParts(item) {
+  const s = trim(item);
+  if (s.startsWith('[') && s.endsWith(')')) {
+    const k = s.indexOf('](');
+    if (k > 0) return [trim(s.slice(1, k)), trim(s.slice(k + 2, -1))];
+  }
+  return ['', s];
+}
+
+/**
+ * `url_kind`: what a URL target is — 'http' (http: and https:), 'wiki', 'repo'; '' when it is none.
+ * http(s) = a name after the //, no space, control character, " < or >; wiki: = a path that is not
+ * empty; repo: = a namespace and a name.
+ */
+function urlKind(target) {
+  const k = target.indexOf(':');
+  let head = target.slice(0, Math.max(k, 0));
+  if (k <= 0 || !ASCII_RE.test(head)) return '';
+  head = head.toLowerCase();
+  const rest = target.slice(k + 1);
+  if (head === 'http' || head === 'https') {
+    const ok = rest.startsWith('//') && !['', '/'].includes(rest.slice(2, 3)) && !URL_BAD.test(target);
+    return ok ? 'http' : '';
+  }
+  if (head === 'wiki') return stripSlashes(trim(rest)) ? 'wiki' : '';
+  if (head === 'repo') {
+    const parts = stripSlashes(trim(rest)).split('/');
+    return parts.length >= 2 && parts[0] && parts[1] ? 'repo' : '';
+  }
+  return '';
 }
 
 /** `_p`: a problem. `where` = [[key, value], …] in Python's keyword order; null values left out. */
@@ -1208,6 +1251,7 @@ function nodesOf(root) {
       sources: strs(pget(m, 'sources')),
       aliases: strs(pget(m, 'aliases')),
       content: strs(pget(m, 'content')),
+      urls: strs(pget(m, 'urls')),
     });
   }
   return out;
@@ -1410,6 +1454,12 @@ function check(doc) {
     const origin = s_(pget(m, 'origin'));
     if (origin && !ORIGINS.includes(origin)) add('warn', 'origin-value', `ノード ${nid} の由来（origin）が 既存 か 独自 でない（${origin}）`, where);
     if (origin === '既存' && !strs(pget(m, 'sources')).length) add('warn', 'origin-no-source', `ノード ${nid} の由来が既存なのに出典（sources）が無い`, where);
+    const us = pget(m, 'urls');
+    if (isList(us)) {
+      for (const x of us) {
+        if (isStr(x) && !urlKind(urlParts(x)[1])) add('warn', 'bad-url', `ノード ${nid} の urls の「${x}」が URL の形でない（${URL_FORMS}）`, where);
+      }
+    }
   }
 
   // frames (`group`, §2.3): the id of a node of this graph; naming itself or going round is an error.
@@ -1774,6 +1824,15 @@ function sourcesArg(v) {
   return listArg(v, 'sources');
 }
 
+/** `_urls_arg`: the URLs (a text: one a line; a list: one an element); one of a wrong form is refused (§2.3). */
+function urlsArg(v) {
+  const got = isStr(v) ? lines(v).filter((x) => trim(x)).map(trim) : listArg(v, 'urls');
+  for (const x of got) {
+    if (!urlKind(urlParts(x)[1])) throw new KgError(`urls の「${x}」が URL の形でない（${URL_FORMS}）`, 'bad-value');
+  }
+  return got;
+}
+
 function contentArg(v) {
   if (v === null) return [];
   let ls;
@@ -1867,6 +1926,10 @@ function nodeFields(op) {
   if (op.has('sources')) {
     const l = sourcesArg(op.get('sources'));
     got.set('sources', l.length ? l : null);
+  }
+  if (op.has('urls')) {
+    const l = urlsArg(op.get('urls'));
+    got.set('urls', l.length ? l : null);
   }
   if (op.has('content')) {
     const l = contentArg(op.get('content'));
@@ -2658,12 +2721,12 @@ function diffEmpty(d) {
 module.exports = {
   VERSION, TYPE, EXT, LINES, HEADS, ORIGINS, DEFAULT_LINE, DEFAULT_HEAD, DEFAULT_VIEW_JA, DEFAULT_VIEW,
   GRAPH_JGF, NODE_JGF, EDGE_JGF, NODE_META, NODE_TEXT, NODE_LISTS, EDGE_META, GRAPH_META_HEAD, VIEW_SETTINGS,
-  STYLE_KEYS, COLORS, SHAPES, DEFAULT_SHAPE, DEFAULT_BORDER,
+  STYLE_KEYS, COLORS, SHAPES, DEFAULT_SHAPE, DEFAULT_BORDER, URL_FORMS,
   LINE_WORDS, HEAD_WORDS, ORIGIN_WORDS, COLOR_WORDS, SHAPE_WORDS, LAYOUT_REASON, OPS: Object.freeze([...OPS.keys()]),
   KgError, JsonSyntaxError,
   parseJson, compact, dump, load, unreadable, canonicalText, newGraph, importGraph,
   check, relationProblems, relationStats, suggestRelations,
   nodesOf, edgesOf, styleOf, groupsOf, frameParents, nodeHash, resolve, apply, visible, hiddenCounts, diff, diffEmpty,
-  slug, idProblem, relKey, oneLine, trim,
+  slug, idProblem, relKey, oneLine, trim, urlParts, urlKind,
   fromPlain, toPlain,
 };

@@ -71,6 +71,10 @@ export interface MapNode {
   summary: string;
   content: string;
   sources: string;
+  /** Its pages (the format's `urls`), one a line: an https:// URL, wiki:path, repo:ns/name/path or [name](any of them). */
+  urls: string;
+  /** Its pages as shown (knowledge.cjs urlLinks): only an https:// one opens (`href`). */
+  links?: KgUrlLink[];
   x?: number;
   y?: number;
   /** The beats (their n) that visit it. */
@@ -79,8 +83,12 @@ export interface MapNode {
   assumed: boolean;
   goal: boolean;
 }
+/** A node's page as the map shows it: its words (the [name] or the address), the address to open
+ *  (https:// only — `wiki:` and `repo:` name pages of the service the graph comes from), its form
+ *  and the item as written. */
+export interface KgUrlLink { text: string; href?: string; kind: 'http' | 'wiki' | 'repo' | 'bad'; item: string }
 export type MapEdge =
-  | { type: 'kg'; source: string; target: string; relation: string; line: KgLine; head: KgHead; note?: string; kg: string }
+  | { type: 'kg'; source: string; target: string; relation: string; line: KgLine; head: KgHead; note?: string; origin?: string; tags?: string[]; kg: string }
   | { type: 'route'; source: string; target: string; beat: number; from: number; step: number }
   | { type: 'side'; source: string; target: string; beat?: number; branch?: string; path?: number; label?: string };
 export interface StoryFinding {
@@ -386,11 +394,11 @@ export type StoryOp =
   | { op: 'clearStory' };
 
 export type KgOp =
-  | { op: 'addNode'; label: string; id?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; group?: string | null; style?: KgStyleEdit | null; x?: number; y?: number }
-  | { op: 'setNode'; id: string; label?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; group?: string | null; style?: KgStyleEdit | null; newId?: string }
+  | { op: 'addNode'; label: string; id?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; urls?: string; origin?: string; tags?: string[]; group?: string | null; style?: KgStyleEdit | null; x?: number; y?: number }
+  | { op: 'setNode'; id: string; label?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; urls?: string; origin?: string; tags?: string[]; group?: string | null; style?: KgStyleEdit | null; newId?: string }
   | { op: 'removeNode'; id: string }
   | { op: 'addEdge'; source: string; target: string; relation?: string; line?: KgLine; head?: KgHead; note?: string }
-  | { op: 'setEdge'; source: string; target: string; relation?: string; newRelation?: string; newSource?: string; newTarget?: string; line?: KgLine; head?: KgHead; note?: string }
+  | { op: 'setEdge'; source: string; target: string; relation?: string; newRelation?: string; newSource?: string; newTarget?: string; line?: KgLine; head?: KgHead; origin?: string; tags?: string[]; note?: string }
   | { op: 'removeEdge'; source: string; target: string; relation?: string }
   | { op: 'moveNodes'; positions: Record<string, { x: number; y: number } | null> }
   | { op: 'setGraph'; label?: string; description?: string; lang?: string };

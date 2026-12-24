@@ -574,6 +574,7 @@ function storyView(text0, kgs = [], positions = {}) {
       const own = positions && positions[key];
       nodes.set(key, {
         key, ref: n.id, local: false, kg: k.path, label: n.label, kind: n.kind, level: n.level || 1, summary: n.summary, content: n.content, sources: n.sources,
+        urls: n.urls || '', ...(n.urls ? { links: kgLib.urlLinks(n.urls) } : {}),
         ...(n.origin ? { origin: n.origin } : {}), ...(n.tags && n.tags.length ? { tags: n.tags } : {}), ...(n.aliases && n.aliases.length ? { aliases: n.aliases } : {}),
         // the frame it is drawn in (its map key; a frame the map cannot use stays written: groupBad)
         ...(n.frame ? { group: keyOfRef(n.frame) } : {}), ...(n.group && !n.frame ? { groupBad: n.group } : {}),
@@ -589,7 +590,7 @@ function storyView(text0, kgs = [], positions = {}) {
     if (!nodes.has(key)) {
       const p = positions && positions[key];
       nodes.set(key, {
-        key, ref: e.ref || null, local: !e.ref, missing: !!e.ref, kg: null, label: e.ref ? `#${e.ref}` : e.name, kind: '', level: 1, summary: '', content: '', sources: '',
+        key, ref: e.ref || null, local: !e.ref, missing: !!e.ref, kg: null, label: e.ref ? `#${e.ref}` : e.name, kind: '', level: 1, summary: '', content: '', sources: '', urls: '',
         x: p ? p.x : null, y: p ? p.y : null, visits: [], sideOf: [], assumed: false, goal: false,
       });
     }
@@ -600,7 +601,10 @@ function storyView(text0, kgs = [], positions = {}) {
     if (!k || !k.ok || !k.model) continue;
     for (const e of k.model.edges) {
       if (!nodes.has(keyOfRef(e.source)) || !nodes.has(keyOfRef(e.target))) continue;
-      edges.push({ type: 'kg', source: keyOfRef(e.source), target: keyOfRef(e.target), relation: e.relation, line: e.line || 'solid', head: e.head || 'end', ...(e.note ? { note: e.note } : {}), kg: k.path });
+      edges.push({
+        type: 'kg', source: keyOfRef(e.source), target: keyOfRef(e.target), relation: e.relation, line: e.line || 'solid', head: e.head || 'end',
+        ...(e.note ? { note: e.note } : {}), ...(e.origin ? { origin: e.origin } : {}), ...(e.tags && e.tags.length ? { tags: e.tags } : {}), kg: k.path,
+      });
     }
   }
   if (model.sheet) {
