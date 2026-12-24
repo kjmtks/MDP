@@ -114,11 +114,15 @@ function modelOf(doc) {
   const views = viewsOf(gm);
   const view = startView(views);
   const vpos = view ? views.find((v) => v.name === view).positions : Object.create(null);
+  // a node's frame (`group`): as written, and the one the map draws (a node of the graph, not
+  // itself, not on a cycle of frames — groupsOf; the check reports the others)
+  const frames = K.groupsOf(doc.root);
   const nodes = K.nodesOf(doc.root).map((n) => {
     const p = vpos[n.id];
     return {
       id: n.id, label: n.label, kind: n.kind, level: n.level, summary: n.summary, origin: n.origin,
       tags: n.tags, aliases: n.aliases, content: n.content.join('\n'), sources: n.sources.join('\n'),
+      group: n.group, frame: frames.get(n.id) || '', style: n.style,
       x: p ? p.x : null, y: p ? p.y : null,
       ...(K.idProblem(n.id) ? { badId: true } : {}),
     };
@@ -182,16 +186,28 @@ function serializeKnowledge(model) {
 const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 const pick = (op, keys) => defined(Object.fromEntries(keys.map((k) => [k, op[k]])));
 
-const NODE_KEYS = ['label', 'kind', 'summary', 'content', 'sources', 'level', 'origin', 'tags', 'aliases', 'meta'];
+const NODE_KEYS = ['label', 'kind', 'summary', 'content', 'sources', 'level', 'group', 'origin', 'tags', 'style', 'aliases', 'meta'];
+
+/** A node's look as a reader gets it: only what differs from the default (a box, a solid border, no colour). */
+const lookOf = (s) => {
+  if (!s) return null;
+  const o = {};
+  if (s.color) o.color = s.color;
+  if (s.shape && s.shape !== K.DEFAULT_SHAPE) o.shape = s.shape;
+  if (s.border && s.border !== K.DEFAULT_BORDER) o.border = s.border;
+  return Object.keys(o).length ? o : null;
+};
 const EDGE_KEYS = ['line', 'head', 'origin', 'tags', 'note', 'meta'];
 
 /**
  * Apply edit operations (the Story panel's map, MCP patch_knowledge) — the portal's kg_edit
  * operations, and MDP's older names for them:
- *  - {op:'addNode', label, id?, kind?, summary?, content?, sources?, level?, origin?, tags?, aliases?,
- *      links?: [{from | to, relation, line?, head?}], x?, y?}  (id from the label when not given)
- *  - {op:'setNode', id, label?, kind?, summary?, content?, sources?, level?, origin?, tags?, aliases?,
- *      newId?}  ('' or null clears a field; newId = renameId)
+ *  - {op:'addNode', label, id?, kind?, summary?, content?, sources?, level?, group?, origin?, tags?, style?,
+ *      aliases?, links?: [{from | to, relation, line?, head?}], x?, y?}  (id from the label when not given)
+ *  - {op:'setNode', id, label?, kind?, summary?, content?, sources?, level?, group?, origin?, tags?, style?,
+ *      aliases?, newId?}  ('' or null clears a field; newId = renameId; group = the id of the node whose
+ *      frame it is drawn in; style = {color?, shape?, border?}, laid over the node's look — a field ''
+ *      or null goes back to its default)
  *  - {op:'renameId', id, newId}  (its relations and views follow; the old id is kept in aliases,
  *      so decks that name it still find it)
  *  - {op:'removeNode', id}  (its relations go)
@@ -362,7 +378,9 @@ function knowledgeView(model, path = '', extra = {}) {
     view: model.view,
     nodes: model.nodes.map((n) => ({
       id: n.id, label: n.label, kind: n.kind, level: n.level, summary: n.summary, content: n.content, sources: n.sources,
+      ...(n.group ? { group: n.group } : {}),
       ...(n.origin ? { origin: n.origin } : {}), ...(n.tags.length ? { tags: n.tags } : {}), ...(n.aliases.length ? { aliases: n.aliases } : {}),
+      ...(lookOf(n.style) ? { style: lookOf(n.style) } : {}),
       ...(n.x != null && n.y != null ? { x: n.x, y: n.y } : {}),
     })),
     edges: model.edges.map((e) => ({
@@ -379,5 +397,5 @@ function knowledgeView(model, path = '', extra = {}) {
 module.exports = {
   K, KG_RE, ID_OK, ID_SRC, slugOf, textArg, shownArg, startView, defaultViewName,
   parseKnowledge, newKnowledge, serializeKnowledge, applyKnowledgeOps, analyzeKnowledge, knowledgeView,
-  relationNames, resolveRef, modelOf,
+  relationNames, resolveRef, modelOf, lookOf,
 };

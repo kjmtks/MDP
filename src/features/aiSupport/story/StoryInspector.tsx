@@ -6,8 +6,8 @@ import { apiClient } from '../../../api/apiClient';
 import type {
   KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
 } from './storyTypes';
-import { BEAT_FIELDS, fieldOf, kindColor } from './storyTypes';
-import { FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, noChecksWhy, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
+import { BEAT_FIELDS, KG_COLORS, KG_COLOR_HEX, KG_SHAPES, fieldOf, kindColor, type KgShape, type KgStyleEdit } from './storyTypes';
+import { COLOR_NAMES, FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, SHAPE_NAMES, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, noChecksWhy, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from './storyStyles';
 import { SlidePicture } from './SlidePicture';
 import { t, tRich, useLang } from '../../../i18n';
@@ -818,6 +818,85 @@ const BranchInspector: React.FC<StoryInspectorProps & { branch: StoryBranch }> =
   );
 };
 
+// ---- a node's frame and look ------------------------------------------------------------
+
+type NodePatch = Omit<Extract<KgOp, { op: 'setNode' }>, 'op' | 'id'>;
+
+/** A node's frame (`group`: the node whose frame it is drawn in) and its look (`style`: its
+ *  colour, shape and border — ≡ the portal's editor). */
+const NodeLook: React.FC<{ n: MapNode; view: StoryView; kg: string; off: boolean; kgSet(patch: NodePatch, label: string): unknown; applyKg: StoryInspectorProps['applyKg'] }> = ({ n, view, kg, off, kgSet, applyKg }) => {
+  useLang();
+  const [askKind, setAskKind] = useState(false);
+  const inKg = view.map.nodes.filter((x) => x.kg === kg && x.ref && !x.missing);
+  const byKey = new Map(inKg.map((x) => [x.key, x]));
+  // a node it holds (its frame is this one, or a frame inside it) cannot be its frame
+  const holds = (x: MapNode) => {
+    const seen = new Set<string>();
+    for (let g = x.group; g && !seen.has(g); g = byKey.get(g)?.group) {
+      if (g === n.key) return true;
+      seen.add(g);
+    }
+    return false;
+  };
+  const frames = inKg.filter((x) => x.key !== n.key && !holds(x)).sort((a, b) => (a.level || 1) - (b.level || 1) || a.label.localeCompare(b.label));
+  const cur = n.group ? n.group.replace(/^#/, '') : n.groupBad || '';
+  const style = n.style || {};
+  const sameKind = n.kind ? inKg.filter((x) => x.key !== n.key && x.kind === n.kind) : [];
+  const whole: KgStyleEdit = { color: style.color || '', shape: style.shape || '', border: style.border || '' };
+  return (
+    <>
+      <Label>{t('Frame')}</Label>
+      <Select size="small" fullWidth value={cur} displayEmpty disabled={off} onChange={(e) => void kgSet({ group: String(e.target.value) || null }, t('frame'))}
+        sx={selectSx} MenuProps={menuProps} inputProps={{ 'aria-label': t('Frame') }} data-act="node-group">
+        <MenuItem value="" sx={{ fontSize: 12.5 }}><i>{t('(in no frame)')}</i></MenuItem>
+        {n.groupBad && <MenuItem value={n.groupBad} disabled sx={{ fontSize: 12.5 }}>⚠ #{n.groupBad}</MenuItem>}
+        {frames.map((x) => (
+          <MenuItem key={x.key} value={x.ref as string} sx={{ fontSize: 12.5 }}>{(x.level || 1) > 1 ? `${x.level} · ` : ''}<RichText text={x.label || (x.ref as string)} /></MenuItem>
+        ))}
+      </Select>
+      <div className="mdp-ai-hint">{t('It is drawn inside the frame of that node (an upper node around the finer ones, say).')}</div>
+      <Label>{t('Look')}</Label>
+      <div className="mdp-story-swatches" role="radiogroup" aria-label={t('Colour')}>
+        <button type="button" role="radio" aria-checked={!style.color} className={`none${!style.color ? ' on' : ''}`} style={{ '--sw': kindColor(n.kind) } as React.CSSProperties}
+          disabled={off} title={t('The kind\'s colour')} data-color="" onClick={() => void kgSet({ style: { color: '' } }, t('colour'))} />
+        {KG_COLORS.map((c) => (
+          <button key={c} type="button" role="radio" aria-checked={style.color === c} className={style.color === c ? 'on' : ''} style={{ '--sw': KG_COLOR_HEX[c] } as React.CSSProperties}
+            disabled={off} title={t(COLOR_NAMES[c])} data-color={c} onClick={() => void kgSet({ style: { color: c } }, t('colour'))} />
+        ))}
+      </div>
+      <div className="mdp-story-row" style={{ marginTop: 6 }}>
+        <label className="mdp-story-mini">
+          <span>{t('Shape')}</span>
+          <Select size="small" value={style.shape || 'box'} disabled={off} onChange={(e) => void kgSet({ style: { shape: String(e.target.value) as KgShape } }, t('shape'))}
+            sx={{ ...selectSx, minWidth: 96 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Shape') }} data-act="node-shape">
+            {KG_SHAPES.map((s) => <MenuItem key={s} value={s} sx={{ fontSize: 12.5 }}>{t(SHAPE_NAMES[s])}</MenuItem>)}
+          </Select>
+        </label>
+        <label className="mdp-story-mini">
+          <span>{t('Border')}</span>
+          <Select size="small" value={style.border || 'solid'} disabled={off} onChange={(e) => void kgSet({ style: { border: String(e.target.value) as KgLine } }, t('border'))}
+            sx={{ ...selectSx, minWidth: 96 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Border') }} data-act="node-border">
+            {(Object.keys(LINE_NAMES) as KgLine[]).map((l) => <MenuItem key={l} value={l} sx={{ fontSize: 12.5 }}>{t(LINE_NAMES[l])}</MenuItem>)}
+          </Select>
+        </label>
+      </div>
+      {sameKind.length > 0 && !askKind && (
+        <button type="button" className="mdp-ai-link" style={{ marginTop: 4 }} disabled={off} onClick={() => setAskKind(true)} data-act="look-kind">{t('Give this look to the nodes of the same kind')}</button>
+      )}
+      {askKind && (
+        <div className="mdp-story-confirm" data-part="look-kind">
+          <span>{sameKind.length === 1 ? t('Give this look to the other node of the kind “{kind}” too?', { kind: n.kind }) : t('Give this look to the {n} other nodes of the kind “{kind}” too?', { n: sameKind.length, kind: n.kind })}</span>
+          <div className="mdp-story-row">
+            <Button size="small" variant="contained" disableElevation sx={{ textTransform: 'none' }}
+              onClick={() => { setAskKind(false); void applyKg(kg, sameKind.map((x) => ({ op: 'setNode' as const, id: x.ref as string, style: whole })), t('look')); }}>{t('Give it')}</Button>
+            <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setAskKind(false)}>{t('Cancel')}</Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
 // ---- a node of the map ------------------------------------------------------------------
 
 const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => {
@@ -973,6 +1052,7 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
         </label>
       </div>
       <div className="mdp-ai-hint">{t('Level 1 is the trunk of the field; a higher level is finer detail, shown when the map goes down to it.')}</div>
+      <NodeLook n={n} view={view} kg={kg} off={off} kgSet={kgSet} applyKg={applyKg} />
       <Label>{t('In one line')}</Label>
       <FieldEdit value={n.summary} disabled={off} label={t('In one line')} placeholder={t('What it is, in one line')} onCommit={(v) => void kgSet({ summary: v }, t('summary'))} />
       <Label>{t('Content')}</Label>

@@ -62,6 +62,12 @@ export interface MapNode {
   tags?: string[];
   /** Its former ids (a node renamed keeps them: decks that name one still find it). */
   aliases?: string[];
+  /** The map key of the node whose frame it is drawn in (`group` in the graph). */
+  group?: string;
+  /** A frame written that the map cannot use (no such node, itself, a cycle of frames): the id as written. */
+  groupBad?: string;
+  /** Its look, where it differs from the default (a box, a solid border, the kind's colour). */
+  style?: KgStyle;
   summary: string;
   content: string;
   sources: string;
@@ -107,6 +113,19 @@ export interface StoryView {
 /** How a relation is drawn — its look only (the author: what it means is its words). */
 export type KgLine = 'solid' | 'dashed' | 'dotted' | 'thick';
 export type KgHead = 'end' | 'both' | 'none';
+/** A node's look (the format's `style`; ≡ app/kgFormat.cjs COLORS / SHAPES): its colour (none =
+ *  the kind's), its shape and its border (a line's look). */
+export const KG_COLORS = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'] as const;
+export type KgColor = (typeof KG_COLORS)[number];
+export const KG_SHAPES = ['box', 'round', 'ellipse', 'hexagon'] as const;
+export type KgShape = (typeof KG_SHAPES)[number];
+/** The colours as the portal draws them (kgraph.py COLOR_HEX: the line's): a swatch's. */
+export const KG_COLOR_HEX: Record<KgColor, string> = {
+  red: '#a63a32', orange: '#b45d1c', yellow: '#8a6d00', green: '#2f7a53', teal: '#1f7a78', blue: '#2d5694', purple: '#6e4f9c', pink: '#9c2f70', gray: '#5f6368',
+};
+export interface KgStyle { color?: KgColor; shape?: KgShape; border?: KgLine }
+/** A change of a node's look: the fields given are laid over it ('' or null = back to the default). */
+export interface KgStyleEdit { color?: KgColor | '' | null; shape?: KgShape | '' | null; border?: KgLine | '' | null }
 export interface StoryKgInfo {
   written: string; path: string; ok: boolean; error?: string; label?: string; nodes?: number; edges?: number; problems?: string[];
   /** The deepest level its nodes have (1: no levels). */
@@ -367,8 +386,8 @@ export type StoryOp =
   | { op: 'clearStory' };
 
 export type KgOp =
-  | { op: 'addNode'; label: string; id?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; x?: number; y?: number }
-  | { op: 'setNode'; id: string; label?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; newId?: string }
+  | { op: 'addNode'; label: string; id?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; group?: string | null; style?: KgStyleEdit | null; x?: number; y?: number }
+  | { op: 'setNode'; id: string; label?: string; kind?: string; level?: number | null; summary?: string; content?: string; sources?: string; origin?: string; tags?: string[]; group?: string | null; style?: KgStyleEdit | null; newId?: string }
   | { op: 'removeNode'; id: string }
   | { op: 'addEdge'; source: string; target: string; relation?: string; line?: KgLine; head?: KgHead; note?: string }
   | { op: 'setEdge'; source: string; target: string; relation?: string; newRelation?: string; newSource?: string; newTarget?: string; line?: KgLine; head?: KgHead; note?: string }

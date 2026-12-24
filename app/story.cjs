@@ -575,10 +575,15 @@ function storyView(text0, kgs = [], positions = {}) {
       nodes.set(key, {
         key, ref: n.id, local: false, kg: k.path, label: n.label, kind: n.kind, level: n.level || 1, summary: n.summary, content: n.content, sources: n.sources,
         ...(n.origin ? { origin: n.origin } : {}), ...(n.tags && n.tags.length ? { tags: n.tags } : {}), ...(n.aliases && n.aliases.length ? { aliases: n.aliases } : {}),
+        // the frame it is drawn in (its map key; a frame the map cannot use stays written: groupBad)
+        ...(n.frame ? { group: keyOfRef(n.frame) } : {}), ...(n.group && !n.frame ? { groupBad: n.group } : {}),
+        ...(kgLib.lookOf(n.style) ? { style: kgLib.lookOf(n.style) } : {}),
         x: own ? own.x : n.x, y: own ? own.y : n.y, visits: [], sideOf: [], assumed: false, goal: false,
       });
     }
   }
+  // a frame is a node of the same graph (an id two graphs share is the first graph's on the map)
+  for (const nd of nodes.values()) if (nd.group && (!nodes.has(nd.group) || nodes.get(nd.group).kg !== nd.kg)) delete nd.group;
   const touch = (e) => {
     const key = entryKey(e);
     if (!nodes.has(key)) {

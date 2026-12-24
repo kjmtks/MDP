@@ -413,6 +413,25 @@
 .mdp-story-kinds button.on { background: var(--kind); border-color: var(--kind); color: #fff; font-weight: 700; }
 .mdp-story-kinds button:focus-visible { outline: 2px solid var(--app-accent); }
 .mdp-story-kinds button:disabled { opacity: 0.55; cursor: default; }
+/* a node's colour: none (its kind's) or one of the format's */
+.mdp-story-swatches { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.mdp-story-swatches button {
+  all: unset;
+  position: relative;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--sw);
+  border: 2px solid var(--app-bg-panel);
+  box-shadow: 0 0 0 1px var(--app-border-strong);
+  cursor: pointer;
+}
+.mdp-story-swatches button.none { background: transparent; border: 2px solid var(--sw); box-shadow: none; }
+.mdp-story-swatches button.none::after { content: ''; position: absolute; left: 1px; right: 1px; top: 50%; height: 1.5px; margin-top: -0.75px; background: var(--app-text-muted); transform: rotate(-45deg); }
+.mdp-story-swatches button.on { box-shadow: 0 0 0 2px var(--app-accent); }
+.mdp-story-swatches button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.mdp-story-swatches button:disabled { opacity: 0.5; cursor: default; }
 .mdp-story-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .mdp-story-chip {
   display: inline-flex;
@@ -859,6 +878,106 @@
 .mdp-map-more:hover { border-color: var(--app-accent); color: var(--app-accent); }
 .mdp-map-more:focus-visible { outline: 2px solid var(--app-accent); }
 .mdp-map-more.open { color: var(--app-text-muted); }
+.mdp-map-more.inhead { position: static; flex-shrink: 0; }
+
+/* a node's look (its graph's `style` — ≡ the portal's map): its colour (none = its kind's), its
+   shape, its border. The colours are the portal's (kgraph.py COLOR_HEX), lighter on a dark map. */
+.mdp-map [data-kgcolor='red'] { --kgc: #a63a32; }
+.mdp-map [data-kgcolor='orange'] { --kgc: #b45d1c; }
+.mdp-map [data-kgcolor='yellow'] { --kgc: #8a6d00; }
+.mdp-map [data-kgcolor='green'] { --kgc: #2f7a53; }
+.mdp-map [data-kgcolor='teal'] { --kgc: #1f7a78; }
+.mdp-map [data-kgcolor='blue'] { --kgc: #2d5694; }
+.mdp-map [data-kgcolor='purple'] { --kgc: #6e4f9c; }
+.mdp-map [data-kgcolor='pink'] { --kgc: #9c2f70; }
+.mdp-map [data-kgcolor='gray'] { --kgc: #5f6368; }
+.mdp-map.dark [data-kgcolor='red'] { --kgc: #e8847b; }
+.mdp-map.dark [data-kgcolor='orange'] { --kgc: #eaa064; }
+.mdp-map.dark [data-kgcolor='yellow'] { --kgc: #d8b93a; }
+.mdp-map.dark [data-kgcolor='green'] { --kgc: #6cc196; }
+.mdp-map.dark [data-kgcolor='teal'] { --kgc: #5cc2bf; }
+.mdp-map.dark [data-kgcolor='blue'] { --kgc: #7fa6e3; }
+.mdp-map.dark [data-kgcolor='purple'] { --kgc: #b195dc; }
+.mdp-map.dark [data-kgcolor='pink'] { --kgc: #e07ab4; }
+.mdp-map.dark [data-kgcolor='gray'] { --kgc: #a4a9ae; }
+.mdp-map [data-kgcolor] { --kind: var(--kgc); }
+.mdp-map-node.tinted { background: color-mix(in srgb, var(--kgc) 12%, var(--app-bg-elevated)); border-color: color-mix(in srgb, var(--kgc) 50%, var(--app-border-strong)); border-top-color: var(--kgc); }
+.mdp-map-node.tinted.route { border-color: color-mix(in srgb, var(--story-route) 65%, var(--app-border-strong)); border-top-color: var(--kgc); }
+/* shapes: a round box, an ellipse, a hexagon (its own SVG: a border cannot follow it) */
+.mdp-map-node.shape-round,
+.mdp-map-node.shape-ellipse { border: 1.5px solid var(--kind); }
+.mdp-map-node.shape-round { border-radius: 22px; padding: 4px 14px 7px; }
+.mdp-map-node.shape-ellipse { border-radius: 50%; padding: 10px 24px 12px; text-align: center; }
+.mdp-map-node.shape-round.route,
+.mdp-map-node.shape-ellipse.route { border: 2px solid color-mix(in srgb, var(--story-route) 65%, var(--kind)); }
+.mdp-map-node.shape-hexagon { border: none; background: transparent; box-shadow: none; padding: 5px 22px 8px; text-align: center; isolation: isolate; }
+.mdp-map-node.shape-ellipse .mdp-map-node-head,
+.mdp-map-node.shape-hexagon .mdp-map-node-head { justify-content: center; }
+.mdp-map-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: -1; }
+.mdp-map-shape polygon { fill: var(--app-bg-elevated); stroke: var(--kind); stroke-width: 1.5px; }
+.mdp-map-node.tinted .mdp-map-shape polygon { fill: color-mix(in srgb, var(--kgc) 12%, var(--app-bg-elevated)); }
+.mdp-map-node.shape-hexagon.route .mdp-map-shape polygon { stroke: color-mix(in srgb, var(--story-route) 65%, var(--kind)); stroke-width: 2px; }
+.mdp-map-node.shape-hexagon.border-dashed .mdp-map-shape polygon { stroke-dasharray: 6 4; }
+.mdp-map-node.shape-hexagon.border-dotted .mdp-map-shape polygon { stroke-dasharray: 0.5 3.5; stroke-linecap: round; stroke-width: 2px; }
+.mdp-map-node.shape-hexagon.border-thick .mdp-map-shape polygon { stroke-width: 3px; }
+.mdp-map-node.shape-hexagon.selbeat .mdp-map-shape polygon { stroke: color-mix(in srgb, var(--story-route) 75%, transparent); stroke-width: 3px; }
+.mdp-map-node.shape-hexagon.cur .mdp-map-shape polygon { stroke: rgba(255, 193, 7, 0.95); stroke-width: 3px; }
+.mdp-map-node.shape-hexagon.sel .mdp-map-shape polygon { stroke: var(--app-accent); stroke-width: 2.5px; }
+/* borders: a box keeps its kind's bar on top; a hexagon has no border (its line is the polygon's,
+   above) — a border-style here would bring back a black rectangle around it */
+.mdp-map-node:not(.shape-hexagon).border-dashed { border-style: dashed; }
+.mdp-map-node:not(.shape-hexagon).border-dotted { border-style: dotted; }
+.mdp-map-node:not(.shape-hexagon).border-thick { border-width: 2.5px; }
+.mdp-map-node:not(.shape-round):not(.shape-ellipse):not(.shape-hexagon).border-dashed,
+.mdp-map-node:not(.shape-round):not(.shape-ellipse):not(.shape-hexagon).border-dotted { border-top-style: solid; }
+.mdp-map-node:not(.shape-round):not(.shape-ellipse):not(.shape-hexagon).border-thick { border-top-width: 4px; }
+
+/* a FRAME: the node that others name as theirs (`group`), drawn around them; its body lets the
+   map through (a pan, a double-click), its header is the node (a click picks it, a drag moves
+   the frame with what is in it) */
+.mdp-story-flow .react-flow__node.mdp-frame-node { cursor: default; } /* its pointer-events: the node's style (StoryMap) */
+.mdp-map-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--kind) 50%, var(--app-border-strong));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--kind) 5%, transparent);
+  transition: opacity 0.15s, box-shadow 0.15s;
+}
+.mdp-map-frame.tinted { background: color-mix(in srgb, var(--kgc) 8%, transparent); border-color: color-mix(in srgb, var(--kgc) 60%, var(--app-border-strong)); }
+.mdp-map-frame.route { border-color: color-mix(in srgb, var(--story-route) 60%, var(--app-border-strong)); }
+.mdp-map-frame.side { border-style: dashed; }
+.mdp-map-frame.border-dashed { border-style: dashed; }
+.mdp-map-frame.border-dotted { border-style: dotted; border-width: 2px; }
+.mdp-map-frame.border-thick { border-width: 3px; }
+.mdp-map-frame.off { opacity: 0.75; }
+.mdp-map-frame.dim { opacity: 0.3; }
+.mdp-map-frame.selbeat { box-shadow: 0 0 0 3px color-mix(in srgb, var(--story-route) 50%, transparent); }
+.mdp-map-frame.cur { box-shadow: 0 0 0 3px rgba(255, 193, 7, 0.55); }
+.mdp-map-frame.sel { box-shadow: 0 0 0 2px var(--app-accent); opacity: 1; }
+.mdp-map-frame-head {
+  pointer-events: all;
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 8.5px 8.5px 0 0;
+  background: color-mix(in srgb, var(--kind) 14%, var(--app-bg-elevated));
+  border-bottom: 1px solid color-mix(in srgb, var(--kind) 35%, transparent);
+  color: var(--app-text);
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+.mdp-map-frame.tinted .mdp-map-frame-head { background: color-mix(in srgb, var(--kgc) 16%, var(--app-bg-elevated)); }
+.mdp-map-frame.sel .mdp-map-frame-head { box-shadow: inset 0 0 0 2px var(--app-accent); }
+.mdp-map-frame-title { flex: 1 1 auto; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mdp-map-frame-title .mdp-rich .katex { font-size: 1em; }
+.mdp-map-frame .mdp-map-link.react-flow__handle { right: -5px; }
 /* a graph that cannot be written here (a git link's) */
 .mdp-story-kg-ro { font-size: 11.5px; color: var(--app-text-muted); margin-top: 2px; padding: 3px 6px; border-radius: 4px; background: color-mix(in srgb, var(--app-text-muted) 10%, transparent); }
 .mdp-story-insp[data-readonly] .mdp-story-insp-head .t::after { content: ' 🔒'; font-size: 11px; }

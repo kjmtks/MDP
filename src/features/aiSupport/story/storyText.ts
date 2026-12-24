@@ -2,7 +2,7 @@
 // findings in the UI's language (their `text` is English for the AI), a beat's name,
 // a slide's place.
 import { t, N_ } from '../../../i18n';
-import type { KgHead, KgLine, StoryFinding, StorySlide, StoryView } from './storyTypes';
+import type { KgColor, KgHead, KgLine, KgShape, StoryFinding, StorySlide, StoryView } from './storyTypes';
 
 const P = (f: StoryFinding, k: string) => String(f.params?.[k] ?? '');
 /** The graph a finding of a graph's own analysis is about, by its file name. */
@@ -67,6 +67,11 @@ export function findingText(f: StoryFinding): string {
 export const LINE_NAMES: Record<KgLine, string> = { solid: N_('solid line'), dashed: N_('dashed line'), dotted: N_('dotted line'), thick: N_('thick line') };
 export const HEAD_NAMES: Record<KgHead, string> = { end: N_('head at the end'), both: N_('heads at both ends'), none: N_('no head') };
 export const ORIGIN_NAMES: Record<string, string> = { '既存': N_('known in the field (既存)'), '独自': N_('our own (独自)') };
+/** A node's look in the UI's words (the format's `style`). */
+export const SHAPE_NAMES: Record<KgShape, string> = { box: N_('box'), round: N_('round box'), ellipse: N_('ellipse'), hexagon: N_('hexagon') };
+export const COLOR_NAMES: Record<KgColor, string> = {
+  red: N_('red'), orange: N_('orange'), yellow: N_('yellow'), green: N_('green'), teal: N_('teal'), blue: N_('blue'), purple: N_('purple'), pink: N_('pink'), gray: N_('gray'),
+};
 
 /** The relation names to offer for a relation of graph `kg`: its own names, most used
  *  first, each with the arrow it most often has — then the other graphs' names

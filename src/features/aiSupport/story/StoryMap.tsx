@@ -6,21 +6,25 @@
 // never visits is faded; the deck's own words (not in a graph) are dashed boxes, an #id no
 // graph has is red. Which of the graphs' nodes are drawn is the panel's scope (around the
 // route, down to a level, all — mapScope.ts); a node whose neighbours are not all drawn
-// shows "+N" and opens them. Where a node stands is the graph's (its file) or the deck's
-// (its own words, a read-only graph's node); a node never placed is laid out by dagre.
+// shows "+N" and opens them. A node's look is its graph's (`style`: colour, shape, border);
+// a node that others name as their frame (`group`) is drawn as a FRAME around them. Where a
+// node stands is the graph's (its file) or the deck's (its own words, a read-only graph's
+// node) — a position is the node's CENTRE, as the portal reads it; a node never placed is
+// laid out by dagre, frame by frame; nothing overlaps on the screen and every line bows
+// round the boxes it would cross (mapLayout.ts).
 import React, { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MiniMap, Handle, Position, MarkerType,
   BaseEdge, EdgeLabelRenderer, useNodesState, useEdgesState, useReactFlow, useInternalNode,
-  type Node, type Edge, type NodeProps, type EdgeProps, type FinalConnectionState, type InternalNode,
+  type Node, type Edge, type NodeProps, type EdgeProps, type FinalConnectionState, type InternalNode, type NodeChangeset,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import dagre from '@dagrejs/dagre';
 import { RichText } from '../../review/RichText';
 import { appThemeVariant } from '../../../styles/appThemes';
 import type { KgHead, KgLine, KnowledgeChecksOfGraph, MapNode, StoryFinding, StorySel, StoryView } from './storyTypes';
 import { kindColor } from './storyTypes';
 import { hiddenCounts, maxLevel, shownKeys, type MapScope } from './mapScope';
+import { borderPoint, controlPoint, FRAME_HEAD, layoutMap, routeEdges, type LayoutEdge, type LayoutNode, type RouteEdge } from './mapLayout';
 import { t, tFor, useLang } from '../../../i18n';
 import { useFlowAriaLabels } from '../flowAria';
 
@@ -60,10 +64,11 @@ export interface StoryMapProps {
   graphOnly?: boolean;
   /** The graphs' newest knowledge checks: a node named by an open finding is marked. */
   knowledgeChecks?: KnowledgeChecksOfGraph[];
-  /** A new node of a graph here — linked from `from` (a key) when drawn out of one. */
+  /** A new node of a graph here (its centre) — linked from `from` (a key) when drawn out of one. */
   onAddNode(pos: { x: number; y: number }, from?: string): void;
   /** A link drawn from one node to another (keys). */
   onLink(source: string, target: string): void;
+  /** Nodes moved: their new centres. */
   onMoved(pos: Record<string, { x: number; y: number }>): void;
 }
 
@@ -75,89 +80,12 @@ function estHeight(n: MapNode): number {
   const units = (s: string) => [...(s || ' ')].reduce((a, ch) => a + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
   const lines = Math.min(3, Math.max(1, Math.ceil(units(n.label) / 13)));
   const sum = n.summary ? Math.min(2, Math.ceil(units(n.summary) / 16)) : 0;
-  return 24 + lines * 17 + sum * 15 + (n.local || n.missing ? 14 : 0) + 8;
+  const shaped = n.style?.shape === 'ellipse' || n.style?.shape === 'hexagon' ? 14 : 0;
+  return 24 + lines * 17 + sum * 15 + (n.local || n.missing ? 14 : 0) + 8 + shaped;
 }
 
-/** dagre on the route, then the thick relations, the side paths and the other
- *  relations: the top-left of every shown node. */
-function autoLayout(view: StoryView, keys: Set<string>): Record<string, { x: number; y: number }> {
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'TB', nodesep: 26, ranksep: 48, marginx: 12, marginy: 12 });
-  g.setDefaultEdgeLabel(() => ({}));
-  const h = new Map(view.map.nodes.map((n) => [n.key, estHeight(n)]));
-  for (const n of view.map.nodes) if (keys.has(n.key)) g.setNode(n.key, { width: NODE_W, height: h.get(n.key) });
-  const seen = new Set<string>();
-  const add = (s: string, tg: string, weight: number) => {
-    if (s === tg || !keys.has(s) || !keys.has(tg) || seen.has(`${s}\u0001${tg}`) || seen.has(`${tg}\u0001${s}`)) return;
-    seen.add(`${s}\u0001${tg}`);
-    g.setEdge(s, tg, { weight, minlen: 1 });
-  };
-  for (const e of view.map.edges) if (e.type === 'route') add(e.source, e.target, 4);
-  for (const e of view.map.edges) if (e.type === 'kg' && e.line === 'thick') add(e.source, e.target, 2);
-  for (const e of view.map.edges) if (e.type === 'side') add(e.source, e.target, 1);
-  for (const e of view.map.edges) if (e.type === 'kg' && e.line !== 'thick') add(e.source, e.target, 1);
-  const out: Record<string, { x: number; y: number }> = {};
-  if (!g.nodeCount()) return out;
-  dagre.layout(g);
-  for (const id of g.nodes()) {
-    const p = g.node(id) as unknown as { x: number; y: number; width: number; height: number };
-    out[id] = { x: p.x - p.width / 2, y: p.y - p.height / 2 };
-  }
-  return out;
-}
-
-/** Where each node is drawn: where it was put (its graph's file, the deck's records),
- *  else dagre's place moved as far as a placed neighbour was moved — and never on top of
- *  a placed node (the nearest free place, a step down before a step aside). */
-function placeNodes(view: StoryView, keys: Set<string>, auto: Record<string, { x: number; y: number }>) {
-  const out: Record<string, { x: number; y: number }> = {};
-  const nodes = view.map.nodes.filter((n) => keys.has(n.key));
-  for (const n of nodes) if (n.x != null && n.y != null) out[n.key] = { x: n.x, y: n.y };
-  const preds = new Map<string, string[]>(nodes.map((n) => [n.key, []]));
-  const rank = { route: 0, side: 1, kg: 2 } as const;
-  for (const e of [...view.map.edges].sort((a, b) => rank[a.type] - rank[b.type])) {
-    if (e.source === e.target) continue;
-    if (preds.has(e.target)) preds.get(e.target)!.push(e.source);
-    if (e.type !== 'route' && preds.has(e.source)) preds.get(e.source)!.push(e.target);
-  }
-  for (let pass = 0; pass < nodes.length + 1; pass++) {
-    let moved = false;
-    for (const n of nodes) {
-      if (out[n.key] || !auto[n.key]) continue;
-      const p = (preds.get(n.key) || []).find((k) => out[k] && auto[k]);
-      if (!p) continue;
-      out[n.key] = { x: auto[n.key].x + out[p].x - auto[p].x, y: auto[n.key].y + out[p].y - auto[p].y };
-      moved = true;
-    }
-    if (!moved) break;
-  }
-  const placed = nodes.filter((n) => n.x != null && n.y != null);
-  for (const n of nodes) if (!out[n.key]) out[n.key] = auto[n.key] || { x: 0, y: 0 };
-  if (placed.length && placed.length < nodes.length) {
-    const hOf = new Map(nodes.map((n) => [n.key, estHeight(n)]));
-    const M = 16;
-    const rects = placed.map((n) => ({ x: out[n.key].x, y: out[n.key].y, w: NODE_W, h: hOf.get(n.key)! }));
-    const hit = (x: number, y: number, h: number) => rects.some((r) => x < r.x + r.w + M && x + NODE_W + M > r.x && y < r.y + r.h + M && y + h + M > r.y);
-    const autos = nodes.filter((n) => n.x == null || n.y == null).sort((a, b) => out[a.key].y - out[b.key].y || out[a.key].x - out[b.key].x);
-    for (const n of autos) {
-      const p = out[n.key];
-      const h = hOf.get(n.key)!;
-      if (hit(p.x, p.y, h)) {
-        let best: { x: number; y: number } | null = null;
-        let bestD = Infinity;
-        for (let dy = 0; dy <= 640 && dy * dy < bestD; dy += 16) {
-          for (let dx = -480; dx <= 480; dx += 16) {
-            const d = 1.5 * dx * dx + dy * dy;
-            if (d < bestD && !hit(p.x + dx, p.y + dy, h)) { best = { x: p.x + dx, y: p.y + dy }; bestD = d; }
-          }
-        }
-        if (best) out[n.key] = best;
-      }
-      rects.push({ x: out[n.key].x, y: out[n.key].y, w: NODE_W, h });
-    }
-  }
-  return out;
-}
+/** A new node's centre for its top left (a node of one line: about 60 px high). */
+const centreOfNew = (p: { x: number; y: number }) => ({ x: Math.round(p.x + NODE_W / 2), y: Math.round(p.y + 30) });
 
 /** What a node's or an edge's click does (one context: no callbacks in their data). */
 const Actions = createContext<{ pick(sel: StorySel): void; toggleOpen(key: string): void }>({ pick: () => {}, toggleOpen: () => {} });
@@ -182,53 +110,107 @@ type NodeData = {
   hidden: number;
   opened: boolean;
 };
-type FlowNode = Node<NodeData, 'kn'>;
+type FlowNode = Node<NodeData, 'kn' | 'frame'>;
+
+/** The classes and the colour of a node's look (its graph's `style`; no colour = its kind's). */
+function lookOf(n: MapNode, color: string) {
+  const s = n.style || {};
+  return {
+    cls: [s.shape && s.shape !== 'box' ? `shape-${s.shape}` : '', s.border && s.border !== 'solid' ? `border-${s.border}` : '', s.color ? 'tinted' : ''].filter(Boolean),
+    style: (s.color ? undefined : { '--kind': color }) as React.CSSProperties | undefined,
+    kgcolor: s.color || undefined,
+  };
+}
+
+const Visits: React.FC<{ n: MapNode; data: NodeData }> = ({ n, data }) => {
+  const sides = n.sideOf.filter((x) => !n.visits.includes(x as number));
+  if (!n.visits.length && !sides.length) return null;
+  return (
+    <div className="mdp-map-visits">
+      {n.visits.map((v) => <span key={`v${v}`} className={`mdp-map-visit${v === data.selN ? ' sel' : ''}${v === data.curN ? ' cur' : ''}`} title={t('Beat {n} visits it', { n: v })}>{v}</span>)}
+      {sides.map((v) => (
+        <span key={`s${v}`} className="mdp-map-visit side" title={typeof v === 'number' ? t('On a side path of beat {n}', { n: v }) : t('In a branch')}>{typeof v === 'number' ? v : '⑂'}</span>
+      ))}
+    </div>
+  );
+};
+
+/** A node's head: its level, kind, origin and marks. */
+const Head: React.FC<{ n: MapNode; data: NodeData; title?: React.ReactNode }> = ({ n, data, title }) => (
+  <>
+    {data.showLevel && !n.local && !n.missing && <span className={`mdp-map-level l${Math.min(n.level || 1, 4)}`} title={(n.level || 1) === 1 ? t('Level 1 (the trunk)') : t('Level {n} (finer detail)', { n: n.level || 1 })}>{n.level || 1}</span>}
+    {n.kind && !title && <span className="mdp-map-kind">{n.kind}</span>}
+    {title}
+    {n.origin && <span className="mdp-map-origin" title={t('Origin: {origin}', { origin: n.origin })}>{n.origin}</span>}
+    {!title && <span style={{ flex: 1 }} />}
+    {n.goal && <span className="mdp-map-mark goal" title={t('A goal of the story')}>◎</span>}
+    {n.assumed && <span className="mdp-map-mark known" title={t('Assumed known (the story sheet)')}>✓</span>}
+    {data.kc && (
+      <span className={`mdp-map-mark kc${data.kc.major ? ' major' : ''}`} data-kc={data.kc.open}
+        title={data.kc.major ? t('The knowledge check: {open} open findings, {major} major', { open: data.kc.open, major: data.kc.major }) : t('The knowledge check: {open} open findings', { open: data.kc.open })}>!{data.kc.open}</span>
+    )}
+    {data.level && <span className={`mdp-story-flag ${data.level}`} title={t('See the analysis')}>{data.level === 'error' ? '✗' : '⚠'}</span>}
+  </>
+);
+
+const More: React.FC<{ n: MapNode; data: NodeData; inHead?: boolean }> = ({ n, data, inHead }) => {
+  const act = useContext(Actions);
+  if (!(data.hidden > 0 || data.opened)) return null;
+  return (
+    <button type="button" className={`mdp-map-more nodrag${inHead ? ' inhead' : ''}${data.opened && !data.hidden ? ' open' : ''}`} data-more={data.hidden}
+      onClick={(e) => { e.stopPropagation(); act.toggleOpen(n.key); }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      title={data.hidden ? (data.hidden === 1 ? t('1 node linked to it is not shown — show it') : t('{n} nodes linked to it are not shown — show them', { n: data.hidden })) : t('Hide again what was shown from here')}
+      aria-label={data.hidden ? t('Show {n} more', { n: data.hidden }) : t('Hide again')}>
+      {data.hidden ? `+${data.hidden}` : '−'}
+    </button>
+  );
+};
 
 const MapNodeView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
   useLang();
-  const act = useContext(Actions);
   const n = data.node;
-  const cls = ['mdp-map-node', data.state, n.local ? 'local' : '', n.missing ? 'missing' : '', selected ? 'sel' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : ''].filter(Boolean).join(' ');
-  const sides = n.sideOf.filter((x) => !n.visits.includes(x as number));
+  const look = lookOf(n, data.color);
+  const cls = ['mdp-map-node', data.state, n.local ? 'local' : '', n.missing ? 'missing' : '', selected ? 'sel' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : '', ...look.cls].filter(Boolean).join(' ');
   const where = n.local ? t('only in this deck') : n.missing ? t('in no knowledge graph') : '';
   return (
-    <div className={cls} style={{ '--kind': data.color } as React.CSSProperties} data-key={n.key}>
+    <div className={cls} style={look.style} data-kgcolor={look.kgcolor} data-key={n.key}>
+      {n.style?.shape === 'hexagon' && (
+        <svg className="mdp-map-shape" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polygon points="7,1 93,1 99.5,50 93,99 7,99 0.5,50" vectorEffect="non-scaling-stroke" />
+        </svg>
+      )}
       <Handle type="target" position={Position.Top} id="in" className="mdp-map-hid" isConnectable={false} />
       <Handle type="source" position={Position.Bottom} id="out" className="mdp-map-hid" isConnectable={false} />
       {data.connectable && <Handle type="source" position={Position.Right} id="link" className="mdp-map-link" title={t('Drag to another node: a link in the knowledge graph · to an empty place: a new node')} />}
-      {(n.visits.length > 0 || sides.length > 0) && (
-        <div className="mdp-map-visits">
-          {n.visits.map((v) => <span key={`v${v}`} className={`mdp-map-visit${v === data.selN ? ' sel' : ''}${v === data.curN ? ' cur' : ''}`} title={t('Beat {n} visits it', { n: v })}>{v}</span>)}
-          {sides.map((v) => (
-            <span key={`s${v}`} className="mdp-map-visit side" title={typeof v === 'number' ? t('On a side path of beat {n}', { n: v }) : t('In a branch')}>{typeof v === 'number' ? v : '⑂'}</span>
-          ))}
-        </div>
-      )}
-      <div className="mdp-map-node-head">
-        {data.showLevel && !n.local && !n.missing && <span className={`mdp-map-level l${Math.min(n.level || 1, 4)}`} title={(n.level || 1) === 1 ? t('Level 1 (the trunk)') : t('Level {n} (finer detail)', { n: n.level || 1 })}>{n.level || 1}</span>}
-        {n.kind && <span className="mdp-map-kind">{n.kind}</span>}
-        {n.origin && <span className="mdp-map-origin" title={t('Origin: {origin}', { origin: n.origin })}>{n.origin}</span>}
-        <span style={{ flex: 1 }} />
-        {n.goal && <span className="mdp-map-mark goal" title={t('A goal of the story')}>◎</span>}
-        {n.assumed && <span className="mdp-map-mark known" title={t('Assumed known (the story sheet)')}>✓</span>}
-        {data.kc && (
-          <span className={`mdp-map-mark kc${data.kc.major ? ' major' : ''}`} data-kc={data.kc.open}
-            title={data.kc.major ? t('The knowledge check: {open} open findings, {major} major', { open: data.kc.open, major: data.kc.major }) : t('The knowledge check: {open} open findings', { open: data.kc.open })}>!{data.kc.open}</span>
-        )}
-        {data.level && <span className={`mdp-story-flag ${data.level}`} title={t('See the analysis')}>{data.level === 'error' ? '✗' : '⚠'}</span>}
-      </div>
+      <Visits n={n} data={data} />
+      <div className="mdp-map-node-head"><Head n={n} data={data} /></div>
       <div className="mdp-map-node-title">{n.label ? <RichText text={n.label} /> : <i style={{ opacity: 0.6 }}>{n.ref || '—'}</i>}</div>
       {n.summary && <div className="mdp-map-node-sum"><RichText text={n.summary} /></div>}
       {where && <div className={`mdp-map-note${n.missing ? ' bad' : ''}`}>{where}</div>}
-      {(data.hidden > 0 || data.opened) && (
-        <button type="button" className={`mdp-map-more nodrag${data.opened && !data.hidden ? ' open' : ''}`} data-more={data.hidden}
-          onClick={(e) => { e.stopPropagation(); act.toggleOpen(n.key); }}
-          onDoubleClick={(e) => e.stopPropagation()}
-          title={data.hidden ? (data.hidden === 1 ? t('1 node linked to it is not shown — show it') : t('{n} nodes linked to it are not shown — show them', { n: data.hidden })) : t('Hide again what was shown from here')}
-          aria-label={data.hidden ? t('Show {n} more', { n: data.hidden }) : t('Hide again')}>
-          {data.hidden ? `+${data.hidden}` : '−'}
-        </button>
-      )}
+      <More n={n} data={data} />
+    </div>
+  );
+};
+
+/** A node drawn as the frame of the nodes in it: its header carries its name and marks (a
+ *  click picks it, a drag moves the frame with what is in it); its body lets the map through. */
+const MapFrameView: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
+  useLang();
+  const n = data.node;
+  const look = lookOf(n, data.color);
+  const cls = ['mdp-map-frame', data.state, selected ? 'sel' : '', data.current ? 'cur' : '', data.selBeat ? 'selbeat' : '', data.dim ? 'dim' : '', ...look.cls.filter((c) => !c.startsWith('shape-'))].filter(Boolean).join(' ');
+  return (
+    <div className={cls} style={look.style} data-kgcolor={look.kgcolor} data-key={n.key} data-frame="1">
+      <Handle type="target" position={Position.Top} id="in" className="mdp-map-hid" isConnectable={false} />
+      <Handle type="source" position={Position.Bottom} id="out" className="mdp-map-hid" isConnectable={false} />
+      <Visits n={n} data={data} />
+      {/* a frame is a heading: its name only — its kind tints the header and is said in the tooltip */}
+      <div className="mdp-map-frame-head" style={{ height: FRAME_HEAD }} title={[n.kind, n.summary].filter(Boolean).join(' · ') || undefined}>
+        <Head n={n} data={data} title={<span className="mdp-map-frame-title">{n.label ? <RichText text={n.label} /> : <i style={{ opacity: 0.6 }}>{n.ref || '—'}</i>}</span>} />
+        <More n={n} data={data} inHead />
+        {data.connectable && <Handle type="source" position={Position.Right} id="link" className="mdp-map-link" title={t('Drag to another node: a link in the knowledge graph · to an empty place: a new node')} />}
+      </div>
     </div>
   );
 };
@@ -239,10 +221,11 @@ type EdgeData = {
   /** A relation's look (its graph says): only `kg` lines have one. */
   line?: KgLine;
   head?: KgHead;
-  /** Bend (px) away from the straight line, and whether its ends are the other way
-   *  round from the pair's own order (so that the bends of a pair never cross). */
-  offset: number;
+  /** Its bow (a share of its length, mapLayout's routeEdges), whether its ends are the other way
+   *  round from the pair's own order, and an end drawn from its frame's header. */
+  bow: number;
   flip: boolean;
+  headAt?: 'source' | 'target';
   sel: boolean;
   lit: boolean;
   dim: boolean;
@@ -252,45 +235,25 @@ type EdgeData = {
 };
 type FlowEdge = Edge<EdgeData, 'map'>;
 
-const centerOf = (n: InternalNode) => {
-  const w = n.measured?.width ?? NODE_W;
-  const h = n.measured?.height ?? 60;
+const boxOfNode = (n: InternalNode, headOnly: boolean) => {
+  const w = n.measured?.width ?? n.width ?? NODE_W;
+  const h = headOnly ? FRAME_HEAD : n.measured?.height ?? n.height ?? 60;
   return { x: n.internals.positionAbsolute.x + w / 2, y: n.internals.positionAbsolute.y + h / 2, w, h };
 };
-/** Where the line from a node's centre towards `to` leaves its box (`gap` px outside). */
-function borderPoint(c: { x: number; y: number; w: number; h: number }, to: { x: number; y: number }, gap: number) {
-  const dx = to.x - c.x;
-  const dy = to.y - c.y;
-  if (!dx && !dy) return { x: c.x, y: c.y };
-  const sx = dx ? (c.w / 2 + gap) / Math.abs(dx) : Infinity;
-  const sy = dy ? (c.h / 2 + gap) / Math.abs(dy) : Infinity;
-  const s = Math.min(sx, sy);
-  return { x: c.x + dx * s, y: c.y + dy * s };
-}
 
-/** Every line of the map: straight between the nodes' edges, bent when two lines of a
- *  kind join the same two nodes. */
 /** A relation's line: dash and width by its `line` (a look only — the author). */
 const KG_DASH: Record<KgLine, string | undefined> = { solid: undefined, dashed: '6 4', dotted: '0.5 3.5', thick: undefined };
 const KG_WIDTH: Record<KgLine, number> = { solid: 1.3, dashed: 1.3, dotted: 1.8, thick: 2.8 };
 
+/** Every line of the map: a curve between the nodes' edges, bowed as routeEdges chose. */
 const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, markerEnd, markerStart }) => {
   const act = useContext(Actions);
   const s = useInternalNode(source);
   const tn = useInternalNode(target);
   if (!s || !tn || !data) return null;
-  const a0 = centerOf(s);
-  const b0 = centerOf(tn);
-  const off = data.offset;
-  let ctrl: { x: number; y: number } | null = null;
-  if (off) {
-    const p = data.flip ? b0 : a0;
-    const q = data.flip ? a0 : b0;
-    const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
-    const nx = -(q.y - p.y) / len;
-    const ny = (q.x - p.x) / len;
-    ctrl = { x: (a0.x + b0.x) / 2 + nx * off * 2, y: (a0.y + b0.y) / 2 + ny * off * 2 };
-  }
+  const a0 = boxOfNode(s, data.headAt === 'source');
+  const b0 = boxOfNode(tn, data.headAt === 'target');
+  const ctrl = controlPoint(a0, b0, { bow: data.bow, flip: data.flip });
   const gap = data.type === 'route' ? 3 : 2;
   const a = borderPoint(a0, ctrl || b0, gap);
   const b = borderPoint(b0, ctrl || a0, gap + 1);
@@ -322,7 +285,7 @@ const MapEdge: React.FC<EdgeProps<FlowEdge>> = ({ id, source, target, data, mark
   );
 };
 
-const nodeTypes = { kn: MapNodeView };
+const nodeTypes = { kn: MapNodeView, frame: MapFrameView };
 const edgeTypes = { map: MapEdge };
 
 const worst = (fs: StoryFinding[]): 'error' | 'warn' | null =>
@@ -341,8 +304,30 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
   const openSet = useMemo(() => new Set(opened), [opened]);
   const showLevel = useMemo(() => maxLevel(view) > 1, [view]);
   const writable = useMemo(() => new Set(writableKgs), [writableKgs]);
-  const auto = useMemo(() => autoLayout(view, keys), [view, keys]);
-  const place = useMemo(() => placeNodes(view, keys, auto), [view, keys, auto]);
+
+  // the nodes' sizes as drawn (a frame's is its frame's: not one of these)
+  const [measured, setMeasured] = useState<ReadonlyMap<string, { w: number; h: number }>>(() => new Map());
+  const frameKeys = useRef<ReadonlySet<string>>(new Set());
+  const groupOf = useMemo(() => new Map(view.map.nodes.filter((n) => n.group).map((n) => [n.key, n.group!])), [view]);
+  const layoutNodes = useMemo<LayoutNode[]>(() => view.map.nodes.filter((n) => keys.has(n.key)).map((n) => {
+    const m = measured.get(n.key);
+    return { key: n.key, w: NODE_W, h: m ? m.h : estHeight(n), c: n.x != null && n.y != null ? { x: n.x, y: n.y } : null };
+  }), [view, keys, measured]);
+  // dagre's ranks: the route first, then the thick relations, the side paths and the other relations
+  const layoutEdges = useMemo<LayoutEdge[]>(() => {
+    const w = (e: StoryView['map']['edges'][number]) => (e.type === 'route' ? 4 : e.type === 'kg' && e.line === 'thick' ? 2 : 1);
+    const rank = (e: StoryView['map']['edges'][number]) => (e.type === 'route' ? 0 : e.type === 'kg' && e.line === 'thick' ? 1 : e.type === 'side' ? 2 : 3);
+    return [...view.map.edges].sort((a, b) => rank(a) - rank(b)).filter((e) => e.source !== e.target && keys.has(e.source) && keys.has(e.target)).map((e) => ({ source: e.source, target: e.target, weight: w(e) }));
+  }, [view, keys]);
+  const layout = useMemo(() => layoutMap(layoutNodes, groupOf, layoutEdges), [layoutNodes, groupOf, layoutEdges]);
+  const frameSet = useMemo(() => new Set(layout.frames), [layout]);
+  useEffect(() => { frameKeys.current = frameSet; }, [frameSet]);
+  /** `a` holds `b` (b is drawn in a's frame, or in a frame inside it). */
+  const holds = useCallback((a: string, b: string) => {
+    for (let p = layout.parent.get(b); p; p = layout.parent.get(p)) if (p === a) return true;
+    return false;
+  }, [layout]);
+
   const byNode = useMemo(() => {
     const m = new Map<string, StoryFinding[]>();
     for (const f of view.analysis.findings) for (const k of f.nodes) { const l = m.get(k) || []; l.push(f); m.set(k, l); }
@@ -369,13 +354,9 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
   const selN = sel?.kind === 'beat' ? beatN.get(sel.id) ?? null : null;
   const selBranch = sel?.kind === 'branch' ? sel.id : null;
 
-  const builtNodes = useMemo<FlowNode[]>(() => view.map.nodes.filter((n) => keys.has(n.key)).map((n) => ({
-    id: n.key,
-    type: 'kn',
-    position: place[n.key],
-    width: NODE_W,
-    selected: sel?.kind === 'node' && sel.key === n.key,
-    data: {
+  const builtNodes = useMemo<FlowNode[]>(() => {
+    const byKey = new Map(view.map.nodes.map((n) => [n.key, n]));
+    const dataOf = (n: MapNode): NodeData => ({
       node: n,
       color: kindColor(n.kind),
       state: graphOnly ? 'plain' : n.visits.length ? 'route' : n.sideOf.length ? 'side' : 'off',
@@ -390,64 +371,96 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       showLevel,
       hidden: hidden.get(n.key) || 0,
       opened: openSet.has(n.key),
-    },
-  })), [view, keys, place, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf, showLevel, hidden, openSet, writable, graphOnly]);
+    });
+    // a node in a frame is placed in it (React Flow: relative to its parent, which comes first)
+    const at = (k: string) => {
+      const b = layout.boxes.get(k)!;
+      const p = layout.parent.get(k);
+      const pb = p ? layout.boxes.get(p) : null;
+      return { x: b.x - (pb ? pb.x : 0), y: b.y - (pb ? pb.y : 0) };
+    };
+    const isSel = (k: string) => sel?.kind === 'node' && sel.key === k;
+    const frames: FlowNode[] = layout.frames.filter((k) => byKey.has(k)).map((k) => {
+      const b = layout.boxes.get(k)!;
+      const p = layout.parent.get(k);
+      return {
+        // React Flow puts `pointer-events: all` on a node's wrapper INLINE (no stylesheet beats it) and
+        // spreads the node's own style after it: the frame's body lets the map through, its header not
+        id: k, type: 'frame', position: at(k), width: b.w, height: b.h, style: { width: b.w, height: b.h, pointerEvents: 'none' },
+        zIndex: -100 + (layout.depth.get(k) || 0), className: 'mdp-frame-node', selected: isSel(k),
+        ...(p ? { parentId: p } : {}), data: dataOf(byKey.get(k)!),
+      };
+    });
+    const cards: FlowNode[] = view.map.nodes.filter((n) => keys.has(n.key) && !frameSet.has(n.key)).map((n) => {
+      const p = layout.parent.get(n.key);
+      return { id: n.key, type: 'kn', position: at(n.key), width: NODE_W, selected: isSel(n.key), ...(p ? { parentId: p } : {}), data: dataOf(n) };
+    });
+    return [...frames, ...cards];
+  }, [view, keys, layout, frameSet, sel, curN, selN, selBranch, focus, byNode, canAdd, kcOf, showLevel, hidden, openSet, writable, graphOnly]);
 
   const builtEdges = useMemo<FlowEdge[]>(() => {
     const labelOf = new Map(view.map.nodes.map((n) => [n.key, n.label || n.key]));
     const beatId = new Map(view.beats.map((b) => [b.n, b.id]));
     const out: FlowEdge[] = [];
-    // the bends: lines of one kind between the same two nodes fan out
-    const pairs = new Map<string, number>();
-    const offsetOf = (type: string, s: string, tg: string) => {
-      const [p, q] = s < tg ? [s, tg] : [tg, s];
-      const k = `${type}\u0001${p}\u0001${q}`;
-      const i = pairs.get(k) ?? 0;
-      pairs.set(k, i + 1);
-      const off = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 20;
-      return { offset: off, flip: s !== p };
-    };
+    const toRoute: RouteEdge[] = [];
+    // a line between a frame and a node in it: a relation is shown by the frame itself; the
+    // route and the side paths start at the frame's header
+    const headAtOf = (s: string, tg: string): 'source' | 'target' | undefined => (holds(s, tg) ? 'source' : holds(tg, s) ? 'target' : undefined);
     view.map.edges.forEach((e, i) => {
       if (e.source === e.target || !keys.has(e.source) || !keys.has(e.target)) return;
       const dim = !!focus && !(focus.includes(e.source) && focus.includes(e.target));
+      const headAt = headAtOf(e.source, e.target);
       if (e.type === 'kg') {
-        if (!showLinks) return;
+        if (!showLinks || headAt) return;
         const src = e.source.replace(/^#/, '');
         const tgt = e.target.replace(/^#/, '');
         const isSel = sel?.kind === 'link' && sel.kg === e.kg && sel.source === src && sel.target === tgt && sel.relation === e.relation;
         const head = e.head || 'end';
         const marker = { type: MarkerType.ArrowClosed, width: e.line === 'thick' ? 9 : 11, height: e.line === 'thick' ? 9 : 11, color: isSel ? 'var(--app-accent)' : 'var(--story-kg)' };
+        const id = `kg\u0001${i}`;
+        toRoute.push({ id, source: e.source, target: e.target, kind: 'kg' });
         out.push({
-          id: `kg\u0001${i}`, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 0, selected: isSel,
+          id, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 0, selected: isSel,
           ariaLabel: e.relation
             ? tFor(lang, 'Link ({relation}): {from} → {to}', { relation: e.relation, from: labelOf.get(e.source), to: labelOf.get(e.target) })
             : tFor(lang, 'Link: {from} → {to}', { from: labelOf.get(e.source), to: labelOf.get(e.target) }),
           ...(head !== 'none' ? { markerEnd: marker } : {}),
           ...(head === 'both' ? { markerStart: marker } : {}),
-          data: { type: 'kg', label: e.relation || undefined, line: e.line || 'solid', head, ...offsetOf('kg', e.source, e.target), sel: isSel, lit: false, dim, plain: !!graphOnly, pick: { kind: 'link', kg: e.kg, source: src, target: tgt, relation: e.relation } },
+          data: { type: 'kg', label: e.relation || undefined, line: e.line || 'solid', head, bow: 0, flip: false, sel: isSel, lit: false, dim, plain: !!graphOnly, pick: { kind: 'link', kg: e.kg, source: src, target: tgt, relation: e.relation } },
         });
       } else if (e.type === 'route') {
-        const id = beatId.get(e.beat) || null;
+        const bid = beatId.get(e.beat) || null;
         const lit = selN != null && (e.beat === selN || e.from === selN);
+        const id = `route\u0001${i}`;
+        toRoute.push({ id, source: e.source, target: e.target, kind: 'route', headAt });
         out.push({
-          id: `route\u0001${i}`, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 2,
+          id, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 2,
           ariaLabel: tFor(lang, 'Route, beat {n}: {from} → {to}', { n: e.beat, from: labelOf.get(e.source), to: labelOf.get(e.target) }),
           markerEnd: { type: MarkerType.ArrowClosed, width: 13, height: 13, color: 'var(--story-route)' },
-          data: { type: 'route', ...offsetOf('route', e.source, e.target), sel: false, lit, dim: dim || (selN != null && !lit), pick: id ? { kind: 'beat', id } : null },
+          data: { type: 'route', bow: 0, flip: false, headAt, sel: false, lit, dim: dim || (selN != null && !lit), pick: bid ? { kind: 'beat', id: bid } : null },
         });
       } else {
         const pick: StorySel = e.branch ? { kind: 'branch', id: e.branch } : e.beat != null && beatId.get(e.beat) ? { kind: 'beat', id: beatId.get(e.beat)! } : null;
         const lit = (selN != null && e.beat === selN) || (!!selBranch && e.branch === selBranch);
+        const id = `side\u0001${i}`;
+        toRoute.push({ id, source: e.source, target: e.target, kind: 'side', headAt });
         out.push({
-          id: `side\u0001${i}`, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 1,
+          id, source: e.source, target: e.target, sourceHandle: 'out', targetHandle: 'in', type: 'map', zIndex: 1,
           ariaLabel: tFor(lang, 'Side path: {from} → {to}', { from: labelOf.get(e.source), to: labelOf.get(e.target) }),
           markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: 'var(--story-route)' },
-          data: { type: 'side', label: e.label, ...offsetOf('side', e.source, e.target), sel: false, lit, dim, pick },
+          data: { type: 'side', label: e.label, bow: 0, flip: false, headAt, sel: false, lit, dim, pick },
         });
       }
     });
+    // the route's lines are bowed first (the ones the deck's story is about), then the rest
+    const order = { route: 0, side: 1, kg: 2 } as const;
+    const routes = routeEdges(layout, [...toRoute].sort((a, b) => order[a.kind as keyof typeof order] - order[b.kind as keyof typeof order]));
+    for (const e of out) {
+      const r = routes.get(e.id);
+      if (r && e.data) e.data = { ...e.data, bow: r.bow, flip: r.flip };
+    }
     return out;
-  }, [view, keys, showLinks, sel, selN, selBranch, focus, lang, graphOnly]);
+  }, [view, keys, layout, holds, showLinks, sel, selN, selBranch, focus, lang, graphOnly]);
 
   // React Flow keeps what it measured on its own node objects: carry it over, or it
   // forgets where the nodes' edges are and draws no line until it measures again
@@ -456,14 +469,39 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
   useEffect(() => {
     setNodes((cur) => {
       const was = new Map(cur.map((n) => [n.id, n]));
-      return builtNodes.map((n) => { const o = was.get(n.id); return o?.measured ? { ...n, measured: o.measured } : n; });
+      return builtNodes.map((n) => { const o = was.get(n.id); return o?.measured && o.type === n.type ? { ...n, measured: o.measured } : n; });
     });
   }, [builtNodes, setNodes]);
   useEffect(() => { setEdges(builtEdges); }, [builtEdges, setEdges]);
+  // a node's measured size goes into the layout (its frame and its neighbours make room for it)
+  const onNodesChangeMeasured = useCallback((changes: NodeChangeset<FlowNode>) => {
+    // what is measured is read before React Flow applies the changes
+    const dims = changes.getByType('dimensions').filter((c) => !!c.dimensions && !frameKeys.current.has(c.id));
+    onNodesChange(changes);
+    if (!dims.length) return;
+    setMeasured((cur) => {
+      let next: Map<string, { w: number; h: number }> | null = null;
+      for (const c of dims) {
+        const w = Math.round(c.dimensions!.width);
+        const h = Math.round(c.dimensions!.height);
+        const was = (next || cur).get(c.id);
+        if (was && Math.abs(was.w - w) < 2 && Math.abs(was.h - h) < 2) continue;
+        if (!next) next = new Map(cur);
+        next.set(c.id, { w, h });
+      }
+      return next || cur;
+    });
+  }, [onNodesChange]);
 
   const pick = useCallback((s: StorySel) => cb.current.onSelect(s), []);
   const toggleOpen = useCallback((k: string) => cb.current.onToggleOpen(k), []);
   const actions = useMemo(() => ({ pick, toggleOpen }), [pick, toggleOpen]);
+
+  /** Every drawn node's box on the map (a node in a frame is placed relative to it). */
+  const absBoxes = useCallback(() => rf.getNodes().map((n) => {
+    const p = rf.getInternalNode(n.id)?.internals.positionAbsolute ?? n.position;
+    return { id: n.id, frame: n.type === 'frame', x: p.x, y: p.y, w: n.measured?.width ?? n.width ?? NODE_W, h: n.measured?.height ?? n.height ?? 60 };
+  }), [rf]);
 
   // the first view of a deck: everything when it can still be read, else the current
   // beat's nodes (or the route's start) at a size that can — again whenever the canvas
@@ -477,22 +515,22 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
   }, [props.currentBeat, view]);
   const fitReadable = useCallback((duration: number) => {
     const el = wrapRef.current;
-    const ns = rf.getNodes();
-    if (!el || !ns.length || el.clientWidth < 60 || el.clientHeight < 60) return;
+    const bs = absBoxes();
+    if (!el || !bs.length || el.clientWidth < 60 || el.clientHeight < 60) return;
     let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
-    for (const n of ns) {
-      x0 = Math.min(x0, n.position.x); y0 = Math.min(y0, n.position.y);
-      x1 = Math.max(x1, n.position.x + (n.measured?.width ?? NODE_W)); y1 = Math.max(y1, n.position.y + (n.measured?.height ?? 60));
+    for (const b of bs) {
+      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+      x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
     }
     const z = Math.min(el.clientWidth / ((x1 - x0) * 1.2), el.clientHeight / ((y1 - y0) * 1.2));
     if (z >= READABLE_ZOOM) { void rf.fitView({ padding: 0.1, maxZoom: 1, duration }); return; }
     const k = startRef.current;
-    const n = k ? rf.getNode(k) : null;
+    const n = k ? bs.find((b) => b.id === k) : null;
     if (!n) { void rf.fitView({ padding: 0.1, maxZoom: 1, minZoom: READABLE_ZOOM, duration }); return; }
-    const cx = n.position.x + (n.measured?.width ?? NODE_W) / 2;
-    const cy = n.position.y + (n.measured?.height ?? 60) / 2 + el.clientHeight * 0.18 / READABLE_ZOOM;
+    const cx = n.x + n.w / 2;
+    const cy = n.y + (n.frame ? FRAME_HEAD : n.h) / 2 + el.clientHeight * 0.18 / READABLE_ZOOM;
     void rf.setCenter(cx, cy, { zoom: READABLE_ZOOM, duration });
-  }, [rf]);
+  }, [rf, absBoxes]);
   const fittedFor = useRef('');
   const userMoved = useRef(false);
   const nodeCount = builtNodes.length;
@@ -530,7 +568,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
     const W = NODE_W;
     const H = 60;
     const M = 16;
-    const rects = rf.getNodes().map((n) => ({ x: n.position.x, y: n.position.y, w: n.measured?.width ?? NODE_W, h: n.measured?.height ?? 60 }));
+    const rects = absBoxes().filter((b) => !b.frame);
     const hits = (x: number, y: number) => rects.some((r) => x < r.x + r.w + M && x + W + M > r.x && y < r.y + r.h + M && y + H + M > r.y);
     if (!hits(want.x, want.y)) return want;
     let best = want;
@@ -545,8 +583,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
       }
     }
     return best;
-  }, [rf]);
-
+  }, [absBoxes]);
   // a link drawn out of a node's dot: let go over a node = a link to it, over the canvas
   // = a new node there, linked
   const [connecting, setConnecting] = useState(false);
@@ -560,15 +597,46 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
     if (target) { if (target !== st.fromNode.id) cb.current.onLink(st.fromNode.id, target); return; }
     if (!under?.closest('.react-flow__pane')) return;
     const p = rf.screenToFlowPosition({ x: pt.clientX, y: pt.clientY });
-    cb.current.onAddNode(freeSpot({ x: p.x - NODE_W / 2, y: p.y - 10 }), st.fromNode.id);
+    cb.current.onAddNode(centreOfNew(freeSpot({ x: p.x - NODE_W / 2, y: p.y - 10 })), st.fromNode.id);
   }, [rf, freeSpot]);
 
   const onDoubleClick = useCallback((e: React.MouseEvent) => {
     const el = e.target as HTMLElement;
     if (!el.closest('.react-flow__pane') || el.closest('.react-flow__node') || !cb.current.canAdd) return;
     const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    cb.current.onAddNode(freeSpot({ x: p.x - NODE_W / 2, y: p.y - 20 }));
+    cb.current.onAddNode(centreOfNew(freeSpot({ x: p.x - NODE_W / 2, y: p.y - 20 })));
   }, [rf, freeSpot]);
+
+  /** Where the dragged nodes now are (their centres) — a frame's: every node in it. */
+  const onNodeDragStop = useCallback((dragged: FlowNode[]) => {
+    const ns = new Map(rf.getNodes().map((n) => [n.id, n]));
+    for (const d of dragged) { const n = ns.get(d.id); if (n) ns.set(d.id, { ...n, position: d.position }); }
+    const memo = new Map<string, { x: number; y: number }>();
+    const abs = (id: string): { x: number; y: number } => {
+      const hit = memo.get(id);
+      if (hit) return hit;
+      const n = ns.get(id);
+      if (!n) return { x: 0, y: 0 };
+      const p = n.parentId ? abs(n.parentId) : { x: 0, y: 0 };
+      const r = { x: p.x + n.position.x, y: p.y + n.position.y };
+      memo.set(id, r);
+      return r;
+    };
+    const kids = new Map<string, string[]>();
+    for (const n of ns.values()) if (n.parentId) kids.set(n.parentId, [...(kids.get(n.parentId) || []), n.id]);
+    const pos: Record<string, { x: number; y: number }> = {};
+    const put = (id: string) => {
+      const n = ns.get(id);
+      if (!n) return;
+      if (n.type === 'frame') { for (const c of kids.get(id) || []) put(c); return; }
+      const a = abs(id);
+      const w = n.measured?.width ?? NODE_W;
+      const h = n.measured?.height ?? 60;
+      pos[id] = { x: Math.round(a.x + w / 2), y: Math.round(a.y + h / 2) };
+    };
+    for (const d of dragged) put(d.id);
+    if (Object.keys(pos).length) cb.current.onMoved(pos);
+  }, [rf]);
 
   const colorMode = appThemeVariant(document.documentElement.getAttribute('data-app-theme') || 'dark');
   return (
@@ -581,7 +649,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
           ariaLabelConfig={ariaLabels}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          onNodesChange={onNodesChange}
+          onNodesChange={onNodesChangeMeasured}
           onEdgesChange={onEdgesChange}
           onNodeClick={(ev, n) => cb.current.onSelect({ kind: 'node', key: n.id }, { shift: ev.shiftKey })}
           onNodeDoubleClick={(_, n) => {
@@ -590,11 +658,7 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
           }}
           onEdgeClick={(_, e) => { if (e.data?.pick) cb.current.onSelect(e.data.pick); }}
           onPaneClick={() => cb.current.onSelect(null)}
-          onNodeDragStop={(_, _n, dragged) => {
-            const pos: Record<string, { x: number; y: number }> = {};
-            for (const d of dragged) pos[d.id] = { x: d.position.x, y: d.position.y };
-            cb.current.onMoved(pos);
-          }}
+          onNodeDragStop={(_, _n, dragged) => onNodeDragStop(dragged)}
           onMoveStart={(e) => { if (e) userMoved.current = true; }}
           onConnectStart={() => setConnecting(true)}
           onConnectEnd={onConnectEnd}
@@ -616,7 +680,9 @@ const Inner = forwardRef<StoryMapHandle, StoryMapProps>(function Inner(props, re
           <Controls showInteractive={false} position="top-right" />
           {wide && nodeCount > 12 && (
             <MiniMap pannable zoomable position="bottom-right"
-              nodeColor={(n) => ((n as FlowNode).data?.state === 'route' ? 'var(--story-route)' : (n as FlowNode).data?.color || '#9aa3ad')} />
+              nodeColor={(n) => ((n as FlowNode).type === 'frame' ? 'transparent' : (n as FlowNode).data?.state === 'route' ? 'var(--story-route)' : (n as FlowNode).data?.color || '#9aa3ad')}
+              nodeStrokeColor={(n) => ((n as FlowNode).type === 'frame' ? ((n as FlowNode).data?.color || '#9aa3ad') : 'transparent')}
+              nodeStrokeWidth={3} />
           )}
         </ReactFlow>
       </div>

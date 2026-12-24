@@ -33,8 +33,15 @@ const DEFAULT_VIEW = 'default';
 const GRAPH_JGF = Object.freeze(['id', 'label', 'directed', 'type', 'metadata', 'nodes', 'edges', 'hyperedges']);
 const NODE_JGF = Object.freeze(['label', 'metadata']);
 const EDGE_JGF = Object.freeze(['id', 'source', 'target', 'relation', 'directed', 'label', 'metadata']);
-const NODE_META = Object.freeze(['kind', 'level', 'summary', 'origin', 'tags', 'sources', 'aliases', 'content']);
+const NODE_META = Object.freeze(['kind', 'level', 'group', 'summary', 'origin', 'tags', 'style', 'sources', 'aliases', 'content']);
 const NODE_TEXT = Object.freeze(['kind', 'summary', 'origin']);
+// A node's look (`style`, §2.3; 2026-12-24 the author: 「ノード毎に見た目を変えられるようにしたい」). A colour is
+// written by NAME: the screen picks its light and dark pair (#rrggbb would be unreadable on a dark screen).
+const STYLE_KEYS = Object.freeze(['color', 'shape', 'border']);
+const COLORS = Object.freeze(['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray']);
+const SHAPES = Object.freeze(['box', 'round', 'ellipse', 'hexagon']);
+const DEFAULT_SHAPE = 'box';
+const DEFAULT_BORDER = 'solid';
 const NODE_LISTS = Object.freeze(['tags', 'sources', 'aliases', 'content']);
 const EDGE_META = Object.freeze(['line', 'head', 'origin', 'tags', 'note']);
 const GRAPH_META_HEAD = Object.freeze(['version', 'lang', 'description', 'imports', 'styles']);
@@ -47,6 +54,13 @@ const HEAD_WORDS = new Map([['end', 'end'], ['先だけ', 'end'], ['both', 'both
   ['none', 'none'], ['無し', 'none'], ['なし', 'none']]);
 const ORIGIN_WORDS = new Map([['既存', '既存'], ['existing', '既存'], ['known', '既存'],
   ['独自', '独自'], ['original', '独自'], ['own', '独自'], ['novel', '独自']]);
+const COLOR_WORDS = new Map([['red', 'red'], ['赤', 'red'], ['orange', 'orange'], ['橙', 'orange'], ['オレンジ', 'orange'],
+  ['yellow', 'yellow'], ['黄', 'yellow'], ['黄色', 'yellow'], ['green', 'green'], ['緑', 'green'],
+  ['teal', 'teal'], ['青緑', 'teal'], ['blue', 'blue'], ['青', 'blue'], ['purple', 'purple'],
+  ['紫', 'purple'], ['pink', 'pink'], ['桃', 'pink'], ['ピンク', 'pink'], ['gray', 'gray'],
+  ['grey', 'gray'], ['灰', 'gray'], ['灰色', 'gray'], ['グレー', 'gray']]);
+const SHAPE_WORDS = new Map([['box', 'box'], ['四角', 'box'], ['round', 'round'], ['丸', 'round'], ['ellipse', 'ellipse'],
+  ['楕円', 'ellipse'], ['hexagon', 'hexagon'], ['六角', 'hexagon'], ['六角形', 'hexagon']]);
 
 const LAYOUT_REASON = 'キーの順，字下げ，1 行の書き方，既定の値と空の欄';
 const MISSING = Symbol('missing'); // Python `_MISSING`
@@ -508,7 +522,7 @@ function dumpNode(n, ind) {
     let body;
     if (k === 'metadata' && isDict(v)) {
       const ps = [];
-      for (const [mk, mv] of v) ps.push(`${pad}  ${jstr(mk)}: ${pretty1(mv, ind + 4)}`);
+      for (const [mk, mv] of v) ps.push(`${pad}  ${jstr(mk)}: ${mk === 'style' ? compact(mv) : pretty1(mv, ind + 4)}`);
       body = block(ps, ind + 2);
     } else {
       body = pretty1(v, ind + 2);
@@ -892,6 +906,9 @@ function normNode(nid, n, legacyPos, probs, unw, notes, line) {
       } else if (v !== null) {
         om.set(k, v);
       }
+    } else if (k === 'style' && isDict(v)) {
+      const s = normStyle(v);
+      if (s.size) om.set(k, s);
     } else if (!empty(v)) {
       om.set(k, v);
     }
@@ -901,6 +918,23 @@ function normNode(nid, n, legacyPos, probs, unw, notes, line) {
   if (label !== MISSING && !empty(label)) out.set('label', label);
   for (const [k, v] of n) if (!skip.has(k)) out.set(k, v);
   if (om.size) out.set('metadata', om);
+  return out;
+}
+
+/**
+ * `_norm_style`: a node's look in the canonical form — color, shape, border, then other fields.
+ * The defaults (shape box, border solid) and empty fields are not written (an unreadable value is
+ * kept, and the check reports it).
+ */
+function normStyle(v) {
+  const out = new Map();
+  for (const k of STYLE_KEYS) {
+    if (!v.has(k) || empty(v.get(k))) continue;
+    const x = v.get(k);
+    if ((k === 'shape' && x === DEFAULT_SHAPE) || (k === 'border' && x === DEFAULT_BORDER)) continue;
+    out.set(k, x);
+  }
+  for (const [k, x] of v) if (!STYLE_KEYS.includes(k) && !empty(x)) out.set(k, x);
   return out;
 }
 
@@ -1166,13 +1200,69 @@ function nodesOf(root) {
       label: isStr(label) && label ? label : nid,
       kind: s_(pget(m, 'kind')),
       level: isInt(lv) && lv >= 1 ? lv : 1,
+      group: s_(pget(m, 'group')),
       summary: s_(pget(m, 'summary')),
       origin: s_(pget(m, 'origin')),
       tags: strs(pget(m, 'tags')),
+      style: styleOf(pget(m, 'style')),
       sources: strs(pget(m, 'sources')),
       aliases: strs(pget(m, 'aliases')),
       content: strs(pget(m, 'content')),
     });
+  }
+  return out;
+}
+
+/** `style_of`: a node's look in readable form (an unreadable value gives the default; no colour = ""). */
+function styleOf(v) {
+  const m = isDict(v) ? v : isPlainObject(v) ? fromPlain(v) : new Map();
+  const c = pget(m, 'color');
+  const s = pget(m, 'shape');
+  const b = pget(m, 'border');
+  return {
+    color: COLORS.includes(c) ? c : '',
+    shape: SHAPES.includes(s) ? s : DEFAULT_SHAPE,
+    border: LINES.includes(b) ? b : DEFAULT_BORDER,
+  };
+}
+
+/**
+ * `groups_of`: the frames (`group`) — node → its frame's node, a Map in the nodes' order. Left out:
+ * a node without one, one naming itself or a node not in the graph, and the nodes ON a cycle (the
+ * check reports it). A node that only leads INTO a cycle (a → b → c → b) keeps its frame: only b and
+ * c go, as the check's group-cycle has it.
+ */
+function groupsOf(root) {
+  root = asTree(root);
+  const n0 = pget(graphOf(root), 'nodes');
+  const nodes = isDict(n0) ? n0 : new Map();
+  const raw = new Map();
+  for (const [nid, n] of nodes) {
+    const gv = pget(metaOf(n), 'group');
+    if (isStr(gv) && gv !== nid && nodes.has(gv)) raw.set(nid, gv);
+  }
+  const out = new Map();
+  for (const [nid, gv] of raw) {
+    const seen = new Set([nid]);
+    let x = gv;
+    while (raw.has(x) && !seen.has(x)) {
+      seen.add(x);
+      x = raw.get(x);
+    }
+    if (x !== nid) out.set(nid, gv);
+  }
+  return out;
+}
+
+/** `frame_parents`: each shown node → the nearest shown frame (following group; a hidden frame passes on to the one above it). A Map. */
+function frameParents(root, shownIds) {
+  const gof = groupsOf(root);
+  const vis = new Set(shownIds);
+  const out = new Map();
+  for (const nid of vis) {
+    let x = gof.has(nid) ? gof.get(nid) : null;
+    while (x !== null && !vis.has(x)) x = gof.has(x) ? gof.get(x) : null;
+    if (x !== null) out.set(nid, x);
   }
   return out;
 }
@@ -1296,6 +1386,18 @@ function check(doc) {
     for (const k of NODE_LISTS) {
       if (m.has(k) && !(isList(m.get(k)) && m.get(k).every(isStr))) add('error', 'bad-value', `ノード ${nid} の ${k} が字の並びでない`, where);
     }
+    if (m.has('style')) {
+      const sv = m.get('style');
+      if (!isDict(sv)) {
+        add('error', 'bad-value', `ノード ${nid} の style が object（{…}）でない`, where);
+      } else {
+        for (const [k, allowed] of [['color', COLORS], ['shape', SHAPES], ['border', LINES]]) {
+          if (sv.has(k) && !allowed.includes(sv.get(k))) {
+            add('error', 'bad-value', `ノード ${nid} の style の ${k} が決まった値でない（${shown(sv.get(k))}．${allowed.join('，')} のどれか）`, where);
+          }
+        }
+      }
+    }
     for (const a of strs(pget(m, 'aliases'))) {
       if (nodes.has(a) && a !== nid) {
         add('warn', 'alias-clash', `ノード ${nid} の前の id ${a} が，ほかのノードの id と重なる`, where);
@@ -1309,6 +1411,42 @@ function check(doc) {
     if (origin && !ORIGINS.includes(origin)) add('warn', 'origin-value', `ノード ${nid} の由来（origin）が 既存 か 独自 でない（${origin}）`, where);
     if (origin === '既存' && !strs(pget(m, 'sources')).length) add('warn', 'origin-no-source', `ノード ${nid} の由来が既存なのに出典（sources）が無い`, where);
   }
+
+  // frames (`group`, §2.3): the id of a node of this graph; naming itself or going round is an error.
+  const groupOf = new Map();
+  for (const [nid, n] of nodes) {
+    const m = metaOf(n);
+    if (!m.has('group')) continue;
+    const gv = m.get('group');
+    const where = [['node', nid], ['line', nline(nid)]];
+    if (!isStr(gv)) {
+      add('error', 'bad-value', `ノード ${nid} の group が字でない（${shown(gv)}）`, where);
+    } else if (gv === nid) {
+      add('error', 'group-self', `ノード ${nid} の group が自分自身（group には枠になるほかのノードの id を書く）`, where);
+    } else if (!nodes.has(gv)) {
+      const hint = aliasOwner.has(gv) ? `（ノード ${aliasOwner.get(gv)} の前の id）` : '';
+      add('error', 'group-unknown', `ノード ${nid} の group の ${gv} というノードが無い${hint}`, where);
+    } else {
+      groupOf.set(nid, gv);
+    }
+  }
+  const toldLoop = new Set();
+  for (const nid of nodes.keys()) {
+    if (!groupOf.has(nid) || toldLoop.has(nid)) continue;
+    const path = [nid];
+    const seenG = new Set([nid]);
+    let x = groupOf.get(nid);
+    while (groupOf.has(x) && !seenG.has(x)) {
+      seenG.add(x);
+      path.push(x);
+      x = groupOf.get(x);
+    }
+    if (x === nid) {
+      for (const p of path) toldLoop.add(p);
+      add('error', 'group-cycle', `枠（group）がめぐっている（${[...path, nid].join(' → ')}）`, [['node', nid], ['line', nline(nid)]]);
+    }
+  }
+  for (const nid of toldLoop) groupOf.delete(nid);
 
   const good = []; // [i, source, target, relation]
   const seen = new Map(); // JSON [s, t, rel] → i
@@ -1385,6 +1523,10 @@ function check(doc) {
     adj.get(s).add(t);
     adj.get(t).add(s);
   }
+  for (const [x, gv] of groupOf) { // a node in a frame is linked to the frame's node (§2.3)
+    adj.get(x).add(gv);
+    adj.get(gv).add(x);
+  }
   const level = new Map(nodesOf(root).map((n) => [n.id, n.level]));
   const comp = new Map();
   const top = [];
@@ -1413,6 +1555,11 @@ function check(doc) {
       add('warn', 'unreachable-top', `ノード ${nid} は，一番上の階層のノードから関係をたどっても届かない（階層 ${pyIntStr(level.get(nid))} を選ばないと図に出ない）`,
         [['node', nid], ['line', nline(nid)]]);
     }
+  }
+  for (const [a, b, ev] of upperUnlinked([...nodes.keys()], level, good, groupOf)) {
+    const listed = ev.slice(0, 3).map(([s, t]) => `${s} → ${t}`).join('，') + (ev.length > 3 ? ` ほか ${ev.length - 3}` : '');
+    add('warn', 'upper-unlinked', `階層 ${pyIntStr(level.get(a))} のノード ${a} と ${b} の間に関係が無い（下の階層では関係が ${ev.length} 本ある：${listed}）．上の階層どうしにも関係を結ぶ`,
+      [['node', a], ['line', nline(a)]]);
   }
 
   const views = pget(gm, 'views');
@@ -1462,6 +1609,63 @@ function check(doc) {
   }
   const rank = (p) => (LEVEL_RANK.has(p.level) ? LEVEL_RANK.get(p.level) : 3);
   return probs.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+}
+
+/**
+ * `_upper_unlinked`: pairs of upper nodes with no relation between them although the lower levels have
+ * one (§2.5; the author 2026-12-24: 「上位階層で関係が見えないのが問題である．下位階層では関係がある．上位は
+ * 上位で関係を結んでおくべき」). A node's uppers = the shallower nodes reached by climbing the levels through
+ * relations or frames (group). For each relation s → t, the uppers of one level (s and t themselves
+ * included; the pair (s, t) itself not) with neither a relation nor a frame between them get s → t as
+ * evidence. In the file's relation order (a pair in the nodes' order): [[a, b, [[s, t], …]], …].
+ */
+function upperUnlinked(order, level, good, groupOf) {
+  const idx = new Map(order.map((nid, k) => [nid, k]));
+  const near = new Map(order.map((nid) => [nid, new Set()]));
+  const ordered = (x, y) => (idx.get(x) < idx.get(y) ? [x, y] : [y, x]);
+  const pairKey = (x, y) => JSON.stringify(ordered(x, y));
+  const direct = new Set();
+  for (const [, s, t] of good) {
+    if (s !== t) {
+      near.get(s).add(t);
+      near.get(t).add(s);
+      direct.add(pairKey(s, t));
+    }
+  }
+  for (const [x, gv] of groupOf) {
+    near.get(x).add(gv);
+    near.get(gv).add(x);
+    direct.add(pairKey(x, gv));
+  }
+  const byLevel = (a, b) => level.get(a) - level.get(b) || idx.get(a) - idx.get(b);
+  const up = new Map();
+  for (const x of [...order].sort(byLevel)) {
+    const got = new Set();
+    for (const y of near.get(x)) {
+      if (level.get(y) < level.get(x)) {
+        got.add(y);
+        for (const z of up.get(y)) got.add(z);
+      }
+    }
+    up.set(x, got);
+  }
+  const found = new Map(); // pair key → [a, b, evidence]
+  for (const [, s, t] of good) {
+    if (s === t) continue;
+    const ups = [...new Set([s, ...up.get(s)])].sort(byLevel);
+    const upt = [...new Set([t, ...up.get(t)])].sort(byLevel);
+    for (const a of ups) {
+      for (const b of upt) {
+        if (a === b || level.get(a) !== level.get(b) || (a === s && b === t)) continue;
+        const key = pairKey(a, b);
+        if (direct.has(key)) continue;
+        if (!found.has(key)) found.set(key, [...ordered(a, b), []]);
+        const ev = found.get(key)[2];
+        if (!ev.some(([x, y]) => x === s && y === t)) ev.push([s, t]);
+      }
+    }
+  }
+  return [...found.values()];
 }
 
 /** `relation_problems`: variants of a relation name (width, spaces, case only; one inside the other). */
@@ -1588,6 +1792,53 @@ function word(v, table, what, allowed) {
   return table.get(t);
 }
 
+/**
+ * `_style_arg`: the look's fields {color, shape, border} (Japanese words too) → {field: value}. An
+ * empty value (null or "") puts that field back to its default (null); an empty style takes the look
+ * away (null is returned).
+ */
+function styleArg(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (!isDict(v)) throw new KgError(`style は {color, shape, border} の形（${shown(v)} が来た）`, 'bad-value');
+  const out = new Map();
+  for (const [k, x] of v) {
+    if (k === 'color') out.set(k, word(x, COLOR_WORDS, 'style の color', COLORS.join('，')));
+    else if (k === 'shape') out.set(k, word(x, SHAPE_WORDS, 'style の shape', SHAPES.join('，')));
+    else if (k === 'border') out.set(k, word(x, LINE_WORDS, 'style の border', LINES.join('，')));
+    else throw new KgError(`style の欄は color，shape，border（${k} が来た）`, 'bad-value');
+  }
+  return out;
+}
+
+/** `_merge_style`: an operation's style laid over the node's look (only the fields written change); nothing left → the field goes (null). */
+function mergeStyle(node, given) {
+  if (given === null) return null;
+  const cur = pget(metaOf(node), 'style');
+  const out = isDict(cur) ? new Map(cur) : new Map();
+  for (const [k, x] of given) {
+    if (x === null) out.delete(k);
+    else out.set(k, x);
+  }
+  const s = normStyle(out);
+  return s.size ? s : null;
+}
+
+/** `_group_ref`: the frame's node (an id now of this graph; itself and a frame that would go round are refused). */
+function groupRef(w, nid, gv) {
+  if (gv === null) return null;
+  const gid = w.need(gv, 'group');
+  if (gid === nid) throw new KgError(`ノード ${nid} を自分の枠（group）にはできない`, 'bad-value');
+  const seen = new Set([nid]);
+  let x = gid;
+  for (;;) {
+    if (seen.has(x)) throw new KgError(`ノード ${nid} の枠を ${gid} にすると，枠（group）がめぐる`, 'bad-value');
+    seen.add(x);
+    const nxt = pget(metaOf(w.nodes.has(x) ? w.nodes.get(x) : null), 'group');
+    if (!isStr(nxt) || !w.nodes.has(nxt)) return gid;
+    x = nxt;
+  }
+}
+
 function jsonArg(v, what) {
   if (isStr(v) || typeof v === 'boolean' || v === null || isNum(v)) return v;
   if (isList(v)) return v.map((x) => jsonArg(x, what));
@@ -1605,12 +1856,14 @@ function nodeFields(op) {
   for (const k of ['kind', 'summary']) if (op.has(k)) got.set(k, oneLine(text(op.get(k), k)) || null);
   if (op.has('origin')) got.set('origin', word(op.get('origin'), ORIGIN_WORDS, 'origin', '既存，独自'));
   if (op.has('level')) got.set('level', levelArg(op.get('level')));
+  if (op.has('group')) got.set('group', oneLine(text(op.get('group'), 'group')) || null);
   for (const k of ['tags', 'aliases']) {
     if (op.has(k)) {
       const l = listArg(op.get(k), k);
       got.set(k, l.length ? l : null);
     }
   }
+  if (op.has('style')) got.set('style', styleArg(op.get('style')));
   if (op.has('sources')) {
     const l = sourcesArg(op.get('sources'));
     got.set('sources', l.length ? l : null);
@@ -1795,6 +2048,13 @@ class Work {
         }
       }
     }
+    for (const [k, n] of this.nodes) { // a node in a frame is a detail too (§2.3)
+      const gv = pget(metaOf(n), 'group');
+      if (isStr(gv) && adj.has(gv) && gv !== k) {
+        adj.get(k).push(gv);
+        adj.get(gv).push(k);
+      }
+    }
     const detail = new Set();
     const stack = [anchor];
     while (stack.length) {
@@ -1858,6 +2118,8 @@ function opAddNode(w, op) {
   if (!label && !want) throw new KgError('label か id が要る', 'missing-arg');
   const nid = w.freshId(want, label);
   const fields = nodeFields(op);
+  if (pget(fields, 'group') !== null) fields.set('group', groupRef(w, nid, fields.get('group')));
+  if (fields.has('style')) fields.set('style', mergeStyle(null, fields.get('style')));
   const node = new Map();
   if (label) node.set('label', label);
   setFields(node, dropNone(fields));
@@ -1877,7 +2139,8 @@ function opAddNode(w, op) {
     made.push([other, e, rel]);
   }
   const local = made.map(([o]) => o).filter((o) => w.nodes.has(o)); // never after a node of another knowledge graph
-  const at = local.length ? w.insertIndex(local[0]) : w.nodes.size;
+  const anchor = local.length ? local[0] : pget(fields, 'group'); // no relation: after the frame it goes into
+  const at = anchor ? w.insertIndex(anchor) : w.nodes.size;
   w.insertNode(nid, node, at);
   for (const [, e, rel] of made) {
     w.warnRelation(rel, `${e.get('source')} → ${e.get('target')}`);
@@ -1900,6 +2163,8 @@ function opSetNode(w, op) {
       if (w.nodes.has(a) && a !== nid) throw new KgError(`前の id ${a} はほかのノードの id`, 'id-taken');
     }
   }
+  if (pget(fields, 'group') !== null) fields.set('group', groupRef(w, nid, fields.get('group')));
+  if (fields.has('style')) fields.set('style', mergeStyle(node, fields.get('style')));
   setFields(node, fields);
 }
 
@@ -1907,6 +2172,12 @@ function opRemoveNode(w, op) {
   const nid = w.need(pget(op, 'id'));
   w.nodes.delete(nid);
   w.g.set('edges', w.edges.filter((e) => !(isDict(e) && (pget(e, 'source') === nid || pget(e, 'target') === nid))));
+  for (const [k, n] of w.nodes) { // a frame's node removed: the nodes in it leave the frame
+    if (isDict(n) && pget(metaOf(n), 'group') === nid) {
+      setFields(n, new Map([['group', null]]));
+      w.report.notes.push(`ノード ${k} を枠 ${nid} から出した`);
+    }
+  }
   for (const view of w.views().values()) {
     if (isDict(view)) {
       if (isDict(pget(view, 'positions'))) view.get('positions').delete(nid);
@@ -1931,6 +2202,10 @@ function opRename(w, op) {
   w.g.set('nodes', new Map([...w.nodes].map(([k, v]) => [k === old ? nw : k, v])));
   for (const e of w.edges) {
     if (isDict(e)) for (const end of ['source', 'target']) if (pget(e, end) === old) e.set(end, nw);
+  }
+  for (const n of w.nodes.values()) { // frames (group) to the id now too
+    const m = isDict(n) ? pget(n, 'metadata') : null;
+    if (isDict(m) && m.get('group') === old) m.set('group', nw);
   }
   for (const view of w.views().values()) {
     if (isDict(view)) {
@@ -2103,6 +2378,7 @@ function apply(doc, ops, expect = null) {
 function visible(root, level = null, opened = null) {
   root = asTree(root);
   const [ns, by, adj] = links(root);
+  const near = nearOf(root, adj);
   let k = level;
   if (k === null || k === undefined) {
     k = 1;
@@ -2118,7 +2394,7 @@ function visible(root, level = null, opened = null) {
     changed = false;
     for (const o of open) {
       if (!shownIds.has(o)) continue;
-      for (const [y] of adj.get(o)) {
+      for (const y of near.get(o)) {
         if (!shownIds.has(y)) {
           shownIds.add(y);
           changed = true;
@@ -2129,14 +2405,25 @@ function visible(root, level = null, opened = null) {
   return ns.filter((n) => shownIds.has(n.id)).map((n) => n.id);
 }
 
+/** `_near`: what opening a node brings out — the other ends of its relations, and the nodes a frame (group) links it to (the nodes in it, the frame it is in). */
+function nearOf(root, adj) {
+  const near = new Map([...adj].map(([x, l]) => [x, l.map(([y]) => y)]));
+  for (const [x, gv] of groupsOf(root)) {
+    near.get(x).push(gv);
+    near.get(gv).push(x);
+  }
+  return near;
+}
+
 /** `hidden_counts`: per shown node, how many of its linked nodes are hidden (the "+3"). A Map. */
 function hiddenCounts(root, shownIds) {
   root = asTree(root);
   const adj = links(root)[2];
+  const near = nearOf(root, adj);
   const vis = new Set(shownIds);
   const out = new Map();
   for (const x of shownIds) {
-    const c = new Set(adj.get(x).filter(([y]) => !vis.has(y)).map(([y]) => y)).size;
+    const c = new Set((near.get(x) || []).filter((y) => !vis.has(y))).size;
     if (c) out.set(x, c);
   }
   return out;
@@ -2195,7 +2482,7 @@ function withoutAlias(meta, nid) {
  * metadata's fields, other keys). For a renamed node, the former id added to aliases and the
  * new id taken out of them do not count.
  */
-function changedFields(na, nb, oldId = null, newId = null) {
+function changedFields(na, nb, oldId = null, newId = null, rename = null) {
   const da = isDict(na) ? na : new Map();
   const db = isDict(nb) ? nb : new Map();
   const out = [];
@@ -2205,6 +2492,10 @@ function changedFields(na, nb, oldId = null, newId = null) {
   if (oldId !== null && newId !== null) {
     fa = withoutAlias(fa, newId);
     fb = withoutAlias(fb, oldId);
+  }
+  if (rename && rename.size && isStr(pget(fa, 'group')) && rename.has(fa.get('group'))) {
+    fa = new Map(fa); // only the frame's id changed: not a change of this node
+    fa.set('group', rename.get(fa.get('group')));
   }
   for (const x of uniq([...fa.keys(), ...fb.keys()])) if (!same(pget(fa, x), pget(fb, x))) out.push(x);
   for (const x of uniq([...da.keys(), ...db.keys()])) {
@@ -2277,7 +2568,7 @@ function diff(oldRoot, newRoot) {
   for (const k of b.keys()) {
     const old = a.has(k) ? k : back.has(k) ? back.get(k) : null;
     if (old === null) continue;
-    const keys = old !== k ? changedFields(a.get(old), b.get(k), old, k) : changedFields(a.get(old), b.get(k));
+    const keys = old !== k ? changedFields(a.get(old), b.get(k), old, k, rename) : changedFields(a.get(old), b.get(k), null, null, rename);
     if (old !== k) renamed.push({ from: old, to: k, fields: keys });
     else if (keys.length) changed.push({ id: k, fields: keys });
     const from = lvA.has(old) ? lvA.get(old) : null;
@@ -2367,11 +2658,12 @@ function diffEmpty(d) {
 module.exports = {
   VERSION, TYPE, EXT, LINES, HEADS, ORIGINS, DEFAULT_LINE, DEFAULT_HEAD, DEFAULT_VIEW_JA, DEFAULT_VIEW,
   GRAPH_JGF, NODE_JGF, EDGE_JGF, NODE_META, NODE_TEXT, NODE_LISTS, EDGE_META, GRAPH_META_HEAD, VIEW_SETTINGS,
-  LINE_WORDS, HEAD_WORDS, ORIGIN_WORDS, LAYOUT_REASON, OPS: Object.freeze([...OPS.keys()]),
+  STYLE_KEYS, COLORS, SHAPES, DEFAULT_SHAPE, DEFAULT_BORDER,
+  LINE_WORDS, HEAD_WORDS, ORIGIN_WORDS, COLOR_WORDS, SHAPE_WORDS, LAYOUT_REASON, OPS: Object.freeze([...OPS.keys()]),
   KgError, JsonSyntaxError,
   parseJson, compact, dump, load, unreadable, canonicalText, newGraph, importGraph,
   check, relationProblems, relationStats, suggestRelations,
-  nodesOf, edgesOf, nodeHash, resolve, apply, visible, hiddenCounts, diff, diffEmpty,
+  nodesOf, edgesOf, styleOf, groupsOf, frameParents, nodeHash, resolve, apply, visible, hiddenCounts, diff, diffEmpty,
   slug, idProblem, relKey, oneLine, trim,
   fromPlain, toPlain,
 };

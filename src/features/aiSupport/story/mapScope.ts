@@ -25,7 +25,8 @@ export function maxLevel(view: StoryView): number {
   return m;
 }
 
-/** Each node's neighbours through the graphs' relations (both ways). */
+/** Each node's neighbours through the graphs' relations and frames (both ways: a frame and the
+ *  nodes drawn in it — ≡ app/kgFormat.cjs nearOf). */
 function neighbours(view: StoryView): Map<string, Set<string>> {
   const adj = new Map<string, Set<string>>();
   const add = (a: string, b: string) => { if (!adj.has(a)) adj.set(a, new Set()); adj.get(a)!.add(b); };
@@ -33,6 +34,11 @@ function neighbours(view: StoryView): Map<string, Set<string>> {
     if (e.type !== 'kg' || e.source === e.target) continue;
     add(e.source, e.target);
     add(e.target, e.source);
+  }
+  for (const n of view.map.nodes) {
+    if (!n.group || n.group === n.key) continue;
+    add(n.key, n.group);
+    add(n.group, n.key);
   }
   return adj;
 }
