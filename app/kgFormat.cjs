@@ -1703,6 +1703,34 @@ class Work {
     throw new KgError(`${nid} というノードが無い`, 'unknown-node');
   }
 
+  imports() {
+    const m = pget(this.g, 'metadata');
+    const v = isDict(m) ? pget(m, 'imports') : null;
+    return isDict(v) ? v : new Map();
+  }
+
+  /** An end of a relation: a node of this graph, or of another knowledge graph (an imports short name + ':' + id, §2.4).
+   * Not strict (when looking for a relation already there): the id after the short name is taken as it is. */
+  end(ref, what = 'ノード', strict = true) {
+    const nid = text(ref, what);
+    if (!this.nodes.has(nid)) {
+      const at = nid.indexOf(':');
+      if (at >= 0) {
+        const pre = nid.slice(0, at);
+        const rest = nid.slice(at + 1);
+        if (this.imports().has(pre) && rest && (!strict || idProblem(rest) === null)) return nid;
+      }
+    }
+    return this.need(nid, what);
+  }
+
+  /** At least one end of a relation is a node of this knowledge graph (§2.4). */
+  localEnd(s, t) {
+    if (!this.nodes.has(s) && !this.nodes.has(t)) {
+      throw new KgError(`関係 ${s} → ${t} の両端がほかの知識グラフのノード（少なくとも一方はこの知識グラフのノード）`, 'bad-value');
+    }
+  }
+
   level(nid) {
     const m = metaOf(this.nodes.has(nid) ? this.nodes.get(nid) : null);
     const lv = m.has('level') ? m.get('level') : 1;
@@ -1800,8 +1828,8 @@ class Work {
   }
 
   findEdges(op) {
-    const s = this.need(pget(op, 'source'), 'source');
-    const t = this.need(pget(op, 'target'), 'target');
+    const s = this.end(pget(op, 'source'), 'source', false);
+    const t = this.end(pget(op, 'target'), 'target', false);
     let hit = [];
     this.edges.forEach((e, i) => {
       if (isDict(e) && pget(e, 'source') === s && pget(e, 'target') === t) hit.push(i);
@@ -1841,14 +1869,15 @@ function opAddNode(w, op) {
     if (L.has('from') === L.has('to')) {
       throw new KgError('link には from（相手 → 新しいノード）か to（新しいノード → 相手）のどちらか 1 つを書く', 'bad-value');
     }
-    const other = w.need(L.has('from') ? L.get('from') : pget(L, 'to'), 'link の相手');
+    const other = w.end(L.has('from') ? L.get('from') : pget(L, 'to'), 'link の相手');
     const rel = oneLine(text(pget(L, 'relation'), 'relation'));
     const e = L.has('from') ? new Map([['source', other], ['target', nid]]) : new Map([['source', nid], ['target', other]]);
     if (rel) e.set('relation', rel);
     setFields(e, dropNone(edgeFields(L)));
     made.push([other, e, rel]);
   }
-  const at = made.length ? w.insertIndex(made[0][0]) : w.nodes.size;
+  const local = made.map(([o]) => o).filter((o) => w.nodes.has(o)); // never after a node of another knowledge graph
+  const at = local.length ? w.insertIndex(local[0]) : w.nodes.size;
   w.insertNode(nid, node, at);
   for (const [, e, rel] of made) {
     w.warnRelation(rel, `${e.get('source')} → ${e.get('target')}`);
@@ -1915,8 +1944,9 @@ function opRename(w, op) {
 }
 
 function opAddLink(w, op) {
-  const s = w.need(pget(op, 'source'), 'source');
-  const t = w.need(pget(op, 'target'), 'target');
+  const s = w.end(pget(op, 'source'), 'source');
+  const t = w.end(pget(op, 'target'), 'target');
+  w.localEnd(s, t);
   const rel = oneLine(text(pget(op, 'relation'), 'relation'));
   for (const e of w.edges) {
     if (isDict(e) && pget(e, 'source') === s && pget(e, 'target') === t && s_(pget(e, 'relation')) === rel) {
@@ -1947,7 +1977,8 @@ function opSetLink(w, op) {
     else e.delete('relation');
     w.warnRelation(rel, `${pyStr(pget(e, 'source'))} → ${pyStr(pget(e, 'target'))}`);
   }
-  for (const [k, end] of [['newSource', 'source'], ['newTarget', 'target']]) if (op.has(k)) e.set(end, w.need(op.get(k), k));
+  for (const [k, end] of [['newSource', 'source'], ['newTarget', 'target']]) if (op.has(k)) e.set(end, w.end(op.get(k), k));
+  if (op.has('newSource') || op.has('newTarget')) w.localEnd(e.get('source'), e.get('target'));
   setFields(e, edgeFields(op));
 }
 
