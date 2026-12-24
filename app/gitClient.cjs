@@ -150,9 +150,13 @@ async function readAdvertisement(reader) {
 }
 
 /** The request for ONE commit: at depth 1 (when the server can), with the commits we already
- *  have as `have` (and as our shallow boundary), so only what changed is sent. */
+ *  have as `have` (and as our shallow boundary), so only what changed is sent.
+ *  `thin-pack`: a delta may then name a base we have instead of one in the pack — readPack takes
+ *  those from the store. dulwich's upload-pack (KJPortal's git over SSH) refuses a client that
+ *  does not say it ("Client does not support required capability b'thin-pack'"), as it does
+ *  for side-band-64k and ofs-delta; git's own clients always say it. */
 function fetchRequest(want, caps, haves = []) {
-  const use = ['side-band-64k', 'ofs-delta', 'shallow', 'no-progress', 'agent'].filter((c) => caps.has(c) || (c === 'side-band-64k' && caps.has('side-band')));
+  const use = ['side-band-64k', 'thin-pack', 'ofs-delta', 'shallow', 'no-progress', 'agent'].filter((c) => caps.has(c) || (c === 'side-band-64k' && caps.has('side-band')));
   const words = use.map((c) => (c === 'agent' ? `agent=${AGENT}` : c === 'side-band-64k' && !caps.has('side-band-64k') ? 'side-band' : c));
   const deepen = caps.has('shallow');
   const parts = [pkt(`want ${want}${words.length ? ` ${words.join(' ')}` : ''}\n`)];
@@ -427,11 +431,37 @@ function lookup(store, commitSha, segs) {
 
 const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
+/** What a server wrote on stderr, in a few words: of a Python traceback only its last line (the
+ *  exception), and Python's noise at exit ("Exception ignored in: …" with its traceback) left
+ *  out — a dulwich server that failed printed its real reason first and then such noise (an
+ *  unclosed pack warned about while Python shut down), and the last lines shown were only that. */
+function serverWords(stderr) {
+  const ls = String(stderr).replace(/\r\n?/g, '\n').split('\n');
+  const TB = /^Traceback \(most recent call last\):/;
+  const out = [];
+  for (let i = 0; i < ls.length; i++) {
+    const ignored = /^Exception ignored /.test(ls[i]);
+    if (!ignored && !TB.test(ls[i])) {
+      if (ls[i].trim()) out.push(ls[i].trim());
+      continue;
+    }
+    let j = ignored ? i + 1 : i;
+    if (j < ls.length && TB.test(ls[j])) {
+      j += 1;
+      while (j < ls.length && /^\s/.test(ls[j])) j += 1;   // the frames (and their ^^^ marks)
+    }
+    if (!ignored && j < ls.length && ls[j].trim()) out.push(ls[j].trim());
+    i = j;
+  }
+  const words = out.slice(-3).join(' ');
+  return words || String(stderr).trim().split('\n').slice(-3).join(' ');
+}
+
 /** git over an SSH connection: `exec` = (command) → Promise<channel>. One channel per call:
  *  `advertise()` reads the refs and says goodbye (a flush); `fetch(want, haves)` reads them
  *  again and asks for the commit. */
 function sshTransport({ exec, repoPath }) {
-  const said = (stderr) => gitError('server', `The git server says: ${stderr.trim().split('\n').slice(-3).join(' ')}`);
+  const said = (stderr) => gitError('server', `The git server says: ${serverWords(stderr)}`);
   const run = async () => {
     const ch = await exec(`git-upload-pack ${shellQuote(repoPath)}`);
     const reader = new PktReader();
@@ -591,8 +621,16 @@ function httpTransport({ url, auth = null, open = null }) {
  *  commits already here, so only what changed comes). Returns {objects: count written}. */
 async function fetchCommit(transport, store, want, haves = []) {
   const usable = haves.filter((h) => h !== want && store.get(h) && store.get(h).type === 'commit');
-  const pack = await transport.fetch(want, usable.slice(0, 8));
-  const objects = readPack(pack, (sha) => store.get(sha));
+  let pack = await transport.fetch(want, usable.slice(0, 8));
+  let objects;
+  try {
+    objects = readPack(pack, (sha) => store.get(sha));
+  } catch (e) {
+    // a thin pack whose delta names a base this computer no longer has: ask again for the whole commit
+    if (!usable.length || !e.gitProblem || e.gitProblem.code !== 'pack') throw e;
+    pack = await transport.fetch(want, []);
+    objects = readPack(pack, (sha) => store.get(sha));
+  }
   const written = await store.putAll(objects);
   const c = store.get(want);
   if (!c || c.type !== 'commit') throw gitError('pack', 'The server did not send the commit asked for.');
@@ -615,5 +653,5 @@ async function fetchCommit(transport, store, want, haves = []) {
 module.exports = {
   AGENT, ZERO, SHA_RE, gitError, pkt, FLUSH, PktReader, readAdvertisement, fetchRequest, readFetchResponse,
   applyDelta, readPack, objectId, ObjectStore, parseCommit, parseTree, lookup,
-  sshTransport, httpTransport, httpRequest, tunnelSocket, fetchCommit, shellQuote,
+  sshTransport, httpTransport, httpRequest, tunnelSocket, fetchCommit, shellQuote, serverWords,
 };
