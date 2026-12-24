@@ -23,7 +23,8 @@ let portalHosts: string[] = [];
 // (it was given `false` — the file tree, asking second, offered `.mdplink` on the shared server).
 let answer: Promise<boolean> | null = null;
 export const isSharedMode = (): boolean => shared;
-/** The shared server: the hosts whose git links it reads as the person (KJPortal). */
+/** The shared server: the hosts whose git links it reads as the person (its portal's: the
+ *  `gitPortal` of its configuration names them). */
 export const sharedGitPortalHosts = (): string[] => portalHosts;
 export const askSharedMode = (): Promise<boolean> => {
   if (!answer) {

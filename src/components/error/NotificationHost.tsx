@@ -200,7 +200,9 @@ export function NotificationHost() {
       <Snackbar
         open={!!toast}
         autoHideDuration={4000}
-        onClose={() => setToast(null)}
+        // never on a click elsewhere: the click that raises the next toast (Save after a
+        // "Copied") would close that new toast at once, and nothing would be said
+        onClose={(_e, reason) => { if (reason !== 'clickaway') setToast(null); }}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
         {toast ? (

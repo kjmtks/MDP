@@ -453,8 +453,8 @@ const gitLinkMemo = new Map();    // the link file's key → {at, link, err}
 const linkFileKey = (f) => (f.kind === 'ssh' ? `ssh:${f.cfg.user || ''}@${f.cfg.host}:${f.cfg.port || 22}${f.rpath}` : `local:${f.abs}`);
 async function gitLinkOf(target) {
   const link = await gitLinkFileOf(target);
-  // the shared server reads a link to KJPortal as the person (app/gitLink.cjs): a COPY names
-  // them — the memo's reading is everyone's
+  // the shared server reads a link to the portal it names as the person (app/gitLink.cjs): a
+  // COPY names them — the memo's reading is everyone's
   return target.user ? { ...link, asUser: target.user } : link;
 }
 async function gitLinkFileOf(target) {
@@ -479,7 +479,7 @@ const forgetGitLinkFile = (f) => { if (f && GITLINK_RE.test(f.kind === 'ssh' ? f
 async function refuseGit(target) {
   let link = null;
   try { link = await gitLinkOf(target); } catch { /* the words without the address */ }
-  throw Object.assign(new Error(`This is a read-only link to ${link ? gitLink.displayOf(link) : 'a git repository'}: nothing in it can be changed here. Change it in the repository (KJPortal, or a clone of it); the link shows the newest commit of its branch.`), { code: 'READ_ONLY', status: 403 });
+  throw Object.assign(new Error(`This is a read-only link to ${link ? gitLink.displayOf(link) : 'a git repository'}: nothing in it can be changed here. To change it, edit a clone of the repository${link ? ` (${gitLink.cloneCommandOf(link)})` : ''} and push it with your git tool; the link shows the newest commit of its branch.`), { code: 'READ_ONLY', status: 403 });
 }
 
 // ---- VFS ops (target-aware: local fs or remote sftp) -----------------------
@@ -808,8 +808,9 @@ async function buildSubTree(baseDir, relPath) {
 // ---- git links: what the app and the tools ask -------------------------------------
 
 /** cacheDir (a folder of this computer), ssh (app/sshTunnel.cjs), onChange(info) when a
- *  check found a newer commit. The shared web server: portal ({api, hosts} — KJPortal's read
- *  API, read as the person a git target names) and publicOnly (other links: public HTTPS). */
+ *  check found a newer commit. The shared web server: portal ({api, hosts} — the portal's read
+ *  API and the hosts its administrator names, read as the person a git target names) and
+ *  publicOnly (other links: public HTTPS). */
 function initGit({ cacheDir: gitCache, ssh, onChange, portal, publicOnly } = {}) {
   sshStore = ssh || null;
   gitLink.init({ cacheDir: gitCache, ssh, getBypassJump: () => bypassJump, onChange, portal: portal || null, publicOnly: !!publicOnly });
@@ -822,15 +823,16 @@ async function readOnlyReasonOf(t) {
   try { link = await gitLinkOf(t); } catch { /* the words without the address */ }
   return `a read-only link to ${link ? gitLink.displayOf(link) : 'a git repository'}`;
 }
-/** KJPortal's page of the file in the git link `t` (a graph's own page), else null. */
-async function portalUrlOf(t) {
+/** The web page of the file (or folder) in the git link `t` on its host, else null. A folder is
+ *  told by the commit last read (no network); a path not in it is taken for a file. */
+async function webUrlOf(t) {
   if (!t || t.kind !== 'git') return null;
-  try { return gitLink.portalUrlOf(await gitLinkOf(t), t.rpath) || null; } catch { return null; }
-}
-/** The graph in the git link `t` as KJPortal's MCP tools name it ({repo, ref, path}), else null. */
-async function portalRefOf(t) {
-  if (!t || t.kind !== 'git') return null;
-  try { return gitLink.portalRefOf(await gitLinkOf(t), t.rpath) || null; } catch { return null; }
+  try {
+    const link = await gitLinkOf(t);
+    let isDir = !t.rpath;
+    if (t.rpath) { try { isDir = !!(await gitLink.stat(link, t.rpath)).isDir; } catch { /* a file */ } }
+    return gitLink.webUrlOf(link, t.rpath, isDir) || null;
+  } catch { return null; }
 }
 /** The commit a path inside a git link is read from ({commit, short}), else null. No network:
  *  the state the last read used (a story's knowledge graphs: what the deck saw — app/kgSeen.cjs). */
@@ -879,7 +881,7 @@ async function gitRepoOfTarget(t) {
 }
 
 /** A git link's state ({display, branch, commit, short, subject, time, checkedAt, offline,
- *  problem, portal, inFileSecrets}) for `rel` (the link, or a path inside it). `force` asks the
+ *  problem, web, commitUrl, clone, inFileSecrets}) for `rel` (the link, or a path inside it). `force` asks the
  *  server now (「最新にする」); otherwise at most once a minute. null when `rel` is not in one. */
 async function gitLinkInfo(baseDir, rel, opts = {}) {
   return gitLinkInfoOf(resolve(baseDir, rel), opts);
@@ -894,11 +896,55 @@ async function gitLinkInfoOf(t, { force = false } = {}) {
   let failed = null;
   try { await gitLink.current(link, { force }); } catch (e) { failed = e; }
   const info = gitLink.infoOf(link);
-  const portal = gitLink.portalUrlOf(link, t.rpath);
-  if (portal) info.portal = portal;
+  // the page of this file or folder (the link's own is info.web)
+  if (t.rpath) {
+    let isDir = false;
+    if (!failed) { try { isDir = !!(await gitLink.stat(link, t.rpath)).isDir; } catch { /* a file */ } }
+    const page = gitLink.webUrlOf(link, t.rpath, isDir);
+    if (page) info.web = page;
+  }
   if (failed && !info.problem) info.problem = problemOf(failed) || { code: 'other', message: failed.message };
   if (failed) info.error = failed.message;
   return info;
+}
+
+/** Where MDP keeps the knowledge checks of the graph `rel` when the graph is kept in git — read
+ *  through a git link, or a file of a local working copy (a clone) —: a check is not knowledge and
+ *  stays out of the repository and its history (docs/spec-knowledge-graph.md §4.3), so it goes
+ *  into the `.mdp` of the nearest workspace folder outside the repository: beside the link file,
+ *  or beside the clone — `<folder>/.mdp/kg-checks/<link or clone name>/<path in it>` with
+ *  `.kg.json` → `.checks.json`. `res(rel)` resolves a workspace path (the caller's spaces).
+ *  → {side: a workspace path, repo: what keeps it}, {refuse: why, repo} when no folder of the
+ *  workspace is outside the repository (the workspace itself is in it), or null when the graph is
+ *  not kept in git (its checks are kept in it, graph.metadata.checks). */
+async function kgChecksPlace(rel, res) {
+  const segs = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!segs.length || !/\.kg\.json$/i.test(segs[segs.length - 1])) return null;
+  let t;
+  try { t = res(segs.join('/')); } catch { return null; }
+  const sideOf = (place, name, inner) => {
+    const leaf = inner.length ? [...inner.slice(0, -1), inner[inner.length - 1].replace(/\.kg\.json$/i, '.checks.json')] : [];
+    return [...place, '.mdp', 'kg-checks', name.replace(GITLINK_RE, '').replace(/\.mdplink$/i, ''), ...leaf].join('/');
+  };
+  if (t.kind === 'git') {
+    const i = segs.findIndex((x) => GITLINK_RE.test(x));
+    if (i < 0) return null;
+    let repo = 'a git repository';
+    try { repo = gitLink.displayOf(await gitLinkOf(t)); } catch { /* the words without the address */ }
+    return { side: sideOf(segs.slice(0, i), segs[i], segs.slice(i + 1)), repo };
+  }
+  if (t.kind !== 'local') return null;
+  const root = await gitRepoOfTarget(t);
+  if (!root) return null;
+  const inside = (abs) => { const r = path.relative(root, abs); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+  // the nearest folder of the workspace (from the file up) that is not in the working copy
+  for (let k = segs.length - 1; k >= 0; k--) {
+    let pt;
+    try { pt = res(segs.slice(0, k).join('/')); } catch { break; }
+    if (!pt || pt.kind !== 'local') break;
+    if (!inside(pt.abs)) return { side: sideOf(segs.slice(0, k), segs[k], segs.slice(k + 1)), repo: segs.slice(0, k + 1).join('/') };
+  }
+  return { refuse: 'the workspace itself is in that git working copy, so every place MDP could keep them would go into its history', repo: path.basename(root) };
 }
 
 /** A trusted host key or a secret stored: the git links' remembered problems are dropped, so
@@ -958,6 +1004,6 @@ module.exports = {
   initLocalState, getBypassJump, setBypassJump,
   getCacheInfo, setCacheConfig, clearCache, prefetchDeck,
   GITLINK_RE, isGitPath, initGit, readOnlyReason, readOnlyReasonOf, gitRepoOf, gitRepoOfTarget,
-  gitLinkInfo, gitLinkInfoOf, gitCredentialsChanged, portalUrlOf, portalRefOf, gitCommitOf,
+  gitLinkInfo, gitLinkInfoOf, gitCredentialsChanged, webUrlOf, gitCommitOf, kgChecksPlace,
   gitLinkNode, buildGitTree, normalizeSegs,
 };

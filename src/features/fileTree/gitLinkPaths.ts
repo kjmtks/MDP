@@ -1,6 +1,7 @@
 // Paths of git links (`.mdpgitrepos`, app/gitLink.cjs): a link is shown as a folder whose
 // path keeps the file's name (`知識.mdpgitrepos/統計.kg.json`), and everything in it is
-// read-only — it is changed in the repository (KJPortal, or a clone of it).
+// read-only — it is changed in a clone of the repository, committed and pushed with one's own
+// git tool (MDP is not a git client: a link always shows its branch's newest commit).
 
 import { t } from '../../i18n';
 
@@ -9,8 +10,8 @@ export const GITLINK_RE = /\.mdpgitrepos$/i;
 /** What a git link's problem says to the person: the shared server's refusals in the UI's own
  *  words; any other problem as the server words it. */
 export function gitProblemText(p: { code: string; message: string }): string {
-  if (p.code === 'denied') return t('KJPortal does not let you read this repository. Ask its owner for access, or check the address.');
-  if (p.code === 'not-public') return t('This server reads KJPortal’s repositories as you, and other repositories only when they are public over HTTPS.');
+  if (p.code === 'denied') return t('The portal that keeps this repository does not let you read it. Ask its owner for access, or check the address.');
+  if (p.code === 'not-public') return t('This server reads the repositories of the portal it is set up for as you, and other repositories only when they are public over HTTPS.');
   return p.message;
 }
 

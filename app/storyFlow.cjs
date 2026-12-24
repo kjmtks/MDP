@@ -59,15 +59,16 @@ function flowStatus(input = {}) {
   const nodes = ok.reduce((a, k) => a + (k.nodes || 0), 0);
   const edges = ok.reduce((a, k) => a + (k.edges || 0), 0);
   const unreadable = kgs.length - ok.length;
-  // a graph read through a git link, or kept in git, is checked where it is kept (spec §4.3):
-  // it does not hold step ① up here
+  // a graph read through a git link is kept up in its repository (changed in a clone of it and
+  // pushed): MDP may check it, but it does not hold step ① up here — nor a graph MDP has no place
+  // to keep checks for (noChecks: the workspace itself is in its git working copy)
   const kcAll = (input.knowledgeChecks || []).filter((x) => x && x.path);
-  const kc = kcAll.filter((x) => !x.elsewhere);
+  const kc = kcAll.filter((x) => !x.readOnly && !x.noChecks);
   const kcDone = kc.filter((x) => x.check && x.check.status === 'done');
   const kcFresh = kcDone.filter((x) => !x.check.stale);
   const sum = (list, key) => list.reduce((a, x) => a + ((x.check.metrics && x.check.metrics[key]) || 0), 0);
   const kcheck = kc.length || kcAll.length ? {
-    graphs: kc.length, checked: kcDone.length, fresh: kcFresh.length, ...(kcAll.length > kc.length ? { elsewhere: kcAll.length - kc.length } : {}),
+    graphs: kc.length, checked: kcDone.length, fresh: kcFresh.length, ...(kcAll.length > kc.length ? { notHere: kcAll.length - kc.length } : {}),
     running: kc.filter((x) => x.check && x.check.status === 'running').length,
     open: sum(kcDone, 'open'), major: sum(kcDone, 'major'),
     ...(kcDone.length ? { at: kcDone.map((x) => x.check.at).sort().pop() } : {}),

@@ -17,6 +17,13 @@ export function readOnlyWhy(why: string): string {
   return m ? t('a read-only link to {where}', { where: m[1] }) : why;
 }
 
+/** Why MDP keeps no knowledge check for a graph (app/mdplink.cjs kgChecksPlace), in the UI's words. */
+export function noChecksWhy(why: string): string {
+  return /^the workspace itself is in that git working copy/.test(why)
+    ? t('the workspace itself is in that git working copy, so every place MDP could keep them would go into its history')
+    : why;
+}
+
 export function findingText(f: StoryFinding): string {
   switch (f.code) {
     case 'kg-unreadable': return t('The knowledge graph {path} cannot be read: {error}', { path: P(f, 'path'), error: P(f, 'error') });

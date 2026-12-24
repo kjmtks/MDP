@@ -100,6 +100,9 @@ const GitLinkForm: React.FC<LinkProps> = ({ parentPath = '', editPath, onClose, 
   const [url, setUrl] = useState('');
   const [branch, setBranch] = useState('main');
   const [inPath, setInPath] = useState('');
+  // the repository's web pages ("Open on the web"): '' = the host's own when MDP knows it,
+  // 'none' = none, else a kind (github, gitlab, gitea, bitbucket) or an address with {repo} …
+  const [web, setWeb] = useState('');
   const [user, setUser] = useState('');
   const [identityFile, setIdentityFile] = useState('');
   const [useJump, setUseJump] = useState(false);
@@ -120,6 +123,7 @@ const GitLinkForm: React.FC<LinkProps> = ({ parentPath = '', editPath, onClose, 
         const cfg = parseLenient((await apiClient.getLinkConfig(editPath)) || '{}');
         if (cancelled) return;
         setUrl(String(cfg.url || '')); setBranch(String(cfg.branch || 'main')); setInPath(String(cfg.path || ''));
+        setWeb(cfg.web === false ? 'none' : (typeof cfg.web === 'string' ? cfg.web : ''));
         setUser(String(cfg.user || '')); setIdentityFile(String(cfg.identityFile || ''));
         let j = cfg.proxyJump || cfg.jump;
         if (typeof j === 'string') {
@@ -130,7 +134,7 @@ const GitLinkForm: React.FC<LinkProps> = ({ parentPath = '', editPath, onClose, 
           setUseJump(true); setJumpHost(String(j.host)); setJumpPort(String(j.port || 22));
           setJumpUser(String(j.user || '')); setJumpKey(String(j.identityFile || ''));
         }
-        const known = new Set(['url', 'branch', 'path', 'user', 'identityFile', 'proxyJump', 'jump', ...SECRET_KEYS]);
+        const known = new Set(['url', 'branch', 'path', 'web', 'user', 'identityFile', 'proxyJump', 'jump', ...SECRET_KEYS]);
         setExtra(Object.fromEntries(Object.entries(cfg).filter(([k]) => !known.has(k))));
         setSecrets(secretsIn(cfg));
       } catch (e) { if (!cancelled) reportError(t('Could not read the link configuration.'), { detail: e }); }
@@ -166,6 +170,8 @@ const GitLinkForm: React.FC<LinkProps> = ({ parentPath = '', editPath, onClose, 
       const cfg: Record<string, any> = { ...extra, url: cleanUrl(url.trim()) };
       if (branch.trim() && branch.trim() !== 'main') cfg.branch = branch.trim();
       if (inPath.trim().replace(/^\/+|\/+$/g, '')) cfg.path = inPath.trim().replace(/^\/+|\/+$/g, '');
+      if (web.trim().toLowerCase() === 'none') cfg.web = false;
+      else if (web.trim()) cfg.web = web.trim();
       if (user.trim()) cfg.user = user.trim();
       if (identityFile.trim()) cfg.identityFile = identityFile.trim();
       if (useJump && jumpHost.trim()) {
@@ -230,12 +236,15 @@ const GitLinkForm: React.FC<LinkProps> = ({ parentPath = '', editPath, onClose, 
           <TextField label={t('Name (virtual folder)')} size="small" value={name} onChange={(e) => setName(e.target.value)}
             helperText={t('File: {name}.mdpgitrepos', { name: shown })} sx={fieldSx} />
           <TextField label={t('Repository URL')} size="small" value={url} onChange={(e) => setUrl(e.target.value)}
-            placeholder="git@kj.eng.kagawa-u.ac.jp:kojima/statistics.git"
+            placeholder="git@github.com:owner/statistics.git"
             helperText={t('SSH (git@host:owner/name.git, ssh://…) or HTTPS. A password in the URL is not used.')} sx={fieldSx} />
           <Stack direction="row" spacing={1}>
             <TextField label={t('Branch')} size="small" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" sx={{ ...fieldSx, flex: 1 }} />
             <TextField label={t('Folder in the repository (optional)')} size="small" value={inPath} onChange={(e) => setInPath(e.target.value)} placeholder="knowledge" sx={{ ...fieldSx, flex: 2 }} />
           </Stack>
+          <TextField label={t('Web pages (optional)')} size="small" value={web} onChange={(e) => setWeb(e.target.value)}
+            placeholder="https://git.example.org/{repo}/{kind}/{branch}/{path}" slotProps={{ htmlInput: { 'data-field': 'web' } }}
+            helperText={t('For “Open on the web”. Empty: the host’s own, where MDP knows it (GitHub, GitLab, Bitbucket, Codeberg). Another host: its software (github, gitlab, gitea or bitbucket), or an address with {repo} {branch} {path} {kind} (blob or tree). none: no web pages.')} sx={fieldSx} />
           {!shared && <>
           <Stack direction="row" spacing={1}>
             <TextField label={t('User (optional)')} size="small" value={user} onChange={(e) => setUser(e.target.value)} placeholder={t('(from the URL)')} sx={{ ...fieldSx, flex: 1 }} />

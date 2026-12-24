@@ -562,9 +562,10 @@ export const useFileManager = ({ setCurrentSlideIndex, syncDrawings, onFileLoade
 
     const { path: saveFileName, type: saveFileType, content: saveMarkdown } = currentTab;
     if (saveFileType === 'image' || saveFileType === 'binary' || saveFileType === 'video' || saveFileType === 'limit-exceeded') return { status: 'nothing', path: saveFileName };
-    // A file in a git link (`.mdpgitrepos`) is read-only here: it is changed in the repository.
+    // A file in a git link (`.mdpgitrepos`) is read-only here: it is changed in a clone of the
+    // repository, committed and pushed with one's own git tool.
     if (isInGitLink(saveFileName)) {
-      const why = t('This file is in a read-only git link: change it in the repository (KJPortal, or a clone of it).');
+      const why = t('This file is in a read-only git link: change it in a clone of the repository and push it.');
       if (!fromMcp) notify(why, { severity: 'info' });
       return { status: 'error', path: saveFileName, error: why };
     }

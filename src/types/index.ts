@@ -74,7 +74,14 @@ export interface GitLinkInfo {
   display: string;
   branch: string;
   path?: string;
-  portal?: string;
+  /** The page of the link's folder (or of a file in it) on the host's web pages, when MDP knows
+   *  them: GitHub, GitLab, Bitbucket, Codeberg, or the link's own `web` field. */
+  web?: string;
+  /** The page of the commit shown (hosts of a known kind only). */
+  commitUrl?: string;
+  /** `git clone --branch … <url>`: the way to change what the link shows (a clone, pushed with
+   *  one's git tool). Left out on the shared server, which reads only public repositories. */
+  clone?: string;
   commit?: string;
   short?: string;
   subject?: string;

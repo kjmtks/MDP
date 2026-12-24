@@ -1415,10 +1415,12 @@ const storyService = storyServiceLib.createStoryService({
   write: (rel, text) => mdplink.vfsWrite(vresolve(rel), Buffer.from(text, 'utf-8')),
   remove: (rel) => mdplink.vfsRemove(vresolve(rel)),
   key: (rel) => storyServiceLib.targetKey(vresolve(rel)),
-  // a graph in a git link is read only; one in a git working copy is checked where it is kept
+  // a graph in a git link is read only; the knowledge checks of a graph kept in git (a link's,
+  // a clone's) are kept outside its repository
   readOnly: (rel) => mdplink.readOnlyReason(currentBaseDir, rel),
   inGit: (rel) => mdplink.gitRepoOf(currentBaseDir, rel),
-  portalUrl: (rel) => mdplink.portalUrlOf(vresolve(rel)),
+  webUrl: (rel) => mdplink.webUrlOf(vresolve(rel)),
+  checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vresolve(r)),
   gitCommit: (rel) => mdplink.gitCommitOf(vresolve(rel)),
 });
 ipcMain.handle('storyCompute', async (event, req) => {

@@ -18,7 +18,7 @@ import type { KgGraphShared } from '../../../pages/EditorPage/dock/DockContext';
 import { StoryInspector } from './StoryInspector';
 import type { StoryMapHandle } from './StoryMap';
 import type { KgApplyResult, KgCheckChangeResult, KgOp, KgTextChange, StoryApplyResult, StoryFinding, StorySel, StoryViewResult } from './storyTypes';
-import { findingText, readOnlyWhy } from './storyText';
+import { findingText, noChecksWhy, readOnlyWhy } from './storyText';
 import { storyMenuPaper } from './storyStyles';
 import { requestAiJob } from '../jobs/aiJobRequest';
 import { maxLevel, shownKeys, type MapScope } from './mapScope';
@@ -138,13 +138,16 @@ export const KnowledgeGraphView: React.FC<{ kg: KgGraphShared }> = ({ kg }) => {
     setBusy(true);
     try {
       const r = await apiClient.storyCompute<KgTextChange>({ ...req, path, text });
-      if (r.changed) {
+      if (r.changed && r.edit) {
         if (!ed.apply(text, r.edit)) {
           reportError(t('The text changed meanwhile — nothing was changed; try again.'), { severity: 'warning' });
           return null;
         }
         if (r.rewritten) notify(t('The file is now in the canonical layout (the portal\'s): this first change rewrote it whole.'), { severity: 'info' });
         void load(r.text);
+      } else if (r.checksAt) {
+        // a graph kept in git: the check changed in its side file, the text did not
+        void load(text);
       }
       return r;
     } catch (e) {
@@ -235,7 +238,9 @@ export const KnowledgeGraphView: React.FC<{ kg: KgGraphShared }> = ({ kg }) => {
   const [aiMenu, setAiMenu] = useState<HTMLElement | null>(null);
   const kc = cur ? (cur.knowledgeChecks || []).find((x) => x.path === path) || null : null;
   const openFindings = kc?.check && kc.check.status === 'done' ? kc.check.metrics.open : 0;
-  const checkedElsewhere = kc?.elsewhere || '';
+  // a graph MDP keeps no check for (the workspace itself is in its working copy); one read only
+  // here (a git link's) is checked, but its findings are fixed in a clone of its repository
+  const noChecks = kc?.noChecks || '';
   const askAi = async (what: 'check' | 'fix') => {
     setAiMenu(null);
     const ed = kgRef.current;
@@ -327,13 +332,14 @@ export const KnowledgeGraphView: React.FC<{ kg: KgGraphShared }> = ({ kg }) => {
         <IconButton size="small" onClick={(e) => setAiMenu(e.currentTarget)} aria-label={t('Ask AI')} data-act="ai"><AutoAwesomeOutlinedIcon sx={{ fontSize: 17 }} /></IconButton>
       </Tooltip>
       <Menu anchorEl={aiMenu} open={!!aiMenu} onClose={() => setAiMenu(null)} slotProps={{ paper: storyMenuPaper }}>
-        <MenuItem dense disabled={!!checkedElsewhere || unreadable} onClick={() => void askAi('check')} data-act="ai-check">
+        <MenuItem dense disabled={!!noChecks || unreadable} onClick={() => void askAi('check')} data-act="ai-check">
           <span className="mdp-story-ai-mark" aria-hidden>✦</span>{kc?.check ? t('Check the knowledge graph again…') : t('Check the knowledge graph…')}
         </MenuItem>
-        <MenuItem dense disabled={!!checkedElsewhere || unreadable || !openFindings} onClick={() => void askAi('fix')} data-act="ai-fix">
+        <MenuItem dense disabled={!!noChecks || !!ro || unreadable || !openFindings} onClick={() => void askAi('fix')} data-act="ai-fix">
           <span className="mdp-story-ai-mark" aria-hidden>✦</span>{openFindings === 1 ? t('Fix the open finding with AI…') : t('Fix the {n} open findings with AI…', { n: openFindings })}
         </MenuItem>
-        {checkedElsewhere && <MenuItem dense disabled><span className="mdp-ai-muted" style={{ whiteSpace: 'normal', maxWidth: 320 }}>{t('Checked where it is kept (KJPortal) — MDP records no knowledge check in it.')}</span></MenuItem>}
+        {noChecks && <MenuItem dense disabled><span className="mdp-ai-muted" style={{ whiteSpace: 'normal', maxWidth: 320 }}>{t('MDP keeps no knowledge check for it: {why}.', { why: noChecksWhy(noChecks) })}</span></MenuItem>}
+        {!noChecks && ro && <MenuItem dense disabled><span className="mdp-ai-muted" style={{ whiteSpace: 'normal', maxWidth: 320 }}>{t('Read only here: its findings are fixed in a clone of the repository and pushed.')}</span></MenuItem>}
       </Menu>
     </div>
   );
@@ -342,8 +348,8 @@ export const KnowledgeGraphView: React.FC<{ kg: KgGraphShared }> = ({ kg }) => {
     <>
       {ro && (
         <div className="mdp-story-banner muted" data-banner="readonly">
-          <span><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: readOnlyWhy(ro) })}</span>
-          {k0?.portal && <a className="mdp-ai-link" href={k0.portal} target="_blank" rel="noopener noreferrer" data-act="portal">{t('Open in KJPortal')}</a>}
+          <span><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: readOnlyWhy(ro) })} {t('To change it, edit a clone of the repository and push it.')}</span>
+          {k0?.web && <a className="mdp-ai-link" href={k0.web} target="_blank" rel="noopener noreferrer" data-act="web">{t('Open on the web')}</a>}
         </div>
       )}
       {!ro && kg.locked && <div className="mdp-story-banner" data-banner="locked"><span>{t('{why} — the graph cannot be changed here now.', { why: kg.locked })}</span></div>}

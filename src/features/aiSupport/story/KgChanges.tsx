@@ -27,8 +27,8 @@ function parts(c: KgNodeChange, labelOf: (id: string) => string): string[] {
   return out;
 }
 
-/** The head of the Story panel (spec §5.3): a graph read through a git link — changed in
- *  KJPortal — at a newer commit than this deck last saw, with the nodes its story names that
+/** The head of the Story panel (spec §5.3): a graph read through a git link — changed in its
+ *  repository — at a newer commit than this deck last saw, with the nodes its story names that
  *  changed since (each one a click away on the map) and 「確認した」, which takes them as seen. */
 export function KgChangesBanner({ changes, busy, labelOf, onSelect, onConfirm }: {
   changes: KgChangesOfGraph[];
@@ -48,8 +48,8 @@ export function KgChangesBanner({ changes, busy, labelOf, onSelect, onConfirm }:
               {t('The knowledge graph “{name}” changed after this deck last saw it ({from} → {to}). What the story names:', { name: g.label || g.written, from: shortOf(g.seen), to: shortOf(g.now) })}
             </span>
             <span className="mdp-kgchg-acts">
-              {g.portal && (
-                <a className="mdp-ai-link" href={`${g.portal}?tab=history`} target="_blank" rel="noopener noreferrer" data-part="kgchg-history">{t('History in KJPortal')}</a>
+              {g.web && (
+                <a className="mdp-ai-link" href={g.web} target="_blank" rel="noopener noreferrer" data-part="kgchg-web">{t('Open on the web')}</a>
               )}
               <Button size="small" variant="contained" disableElevation disabled={busy} sx={{ textTransform: 'none', flexShrink: 0 }}
                 onClick={() => onConfirm(g.path)} data-act="kg-seen">{t('Checked')}</Button>

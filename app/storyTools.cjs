@@ -46,7 +46,7 @@ const FLOW_NOTE = 'The way a deck is made (the author\'s four steps), each of th
 
 const FORMAT_NOTE = 'A deck\'s STORY is written IN the deck (MDP 1.6; the old `<deck>.flow.md` is retired — get_story says when a deck still has one, and patch_story {ops: [{op: "importFlow"}]} moves it in). On the meta page (slide 0): `<!-- @knowledge path.kg.json[, other.kg.json] -->` = the KNOWLEDGE GRAPHS the deck routes through (relative to the deck\'s folder; `/x` = from the workspace root), and `<!-- @story: … -->` = the story sheet (free Markdown — the scene, the conclusion said first, the deeper point… — with `- ゴール: #id, …` the goals and `- 前提: #id（前回の授業で扱った）, …` what the audience already knows: kept in mind, needs no slide). On a slide: `<!-- @beat: title {id}` + field lines + `-->` = a BEAT of the ROUTE (the one path the talk takes through the knowledge, never branching), from that slide to the slide before the next beat or branch. Its fields: `- 知識: #id, #id（note）, words of this deck` (what it visits, in order — `#id` = a graph node, plain words = something of this deck only), `- 問い:` (the audience\'s question at that point), `- 仕掛け:`, `- 腹落ち:` (what they come to hold), `- つなぎ:` (the question it leaves for the next beat), `- 時間:`, `- 種類:` (free words), and `- 枝: #a → #b（label）` = a dashed SIDE PATH off the route, one per line, its label free words (what it is for — 質疑で聞かれたら, 余談…). `<!-- @branch: title {id}` with `- から: <beat id>`, `- 用途: …`, `- 知識: …` marks slides OFF the route (backup, appendix). English labels work too (knowledge, question, device, insight, link, time, kind, branch; goal, assumes; from, purpose). Write a `-->` inside a value as `--&gt;`. Beats have no numbers to keep: they are counted in order.';
 
-const KG_NOTE = 'A KNOWLEDGE GRAPH is one `.kg.json` file — anywhere in the workspace, or in a git repository read through a git link (`<name>.mdpgitrepos`: read only) — what a field knows, shared by every deck that routes through it (the more it holds, the faster decks are made from it). Its format is KJPortal\'s (JSON Graph Format, written in one canonical layout that diffs well — MDP and the portal write the same bytes): {"graph": {"label", "type": "mdp-knowledge", "directed": true, "metadata": {"version": 2, "lang", "description", …, "views": {name: {"settings": {"level", "open"}, "positions": {id: [x, y]}}}}, "nodes": {"<id>": {"label", "metadata": {"kind", "level", "summary", "origin", "tags", "sources", "aliases", "content": [lines]}}}, "edges": [{"source", "target", "relation", "metadata": {"line", "head", "origin", "tags", "note"}}]}}. Ids: letters, digits, `_ . -` (never digits only). `kind` and `relation` are free words — name a relation as the graph already does (`relations` lists its names with their usual arrow); what a relation means is what its words say: MDP reads no meaning into any (前提 too — the story check, an AI, reads them). `level`: 1 = the main roads, larger = more detail (the map shows the levels chosen and opens a node to its details). `line` (solid, dashed, dotted, thick) and `head` (end, both, none) are the arrow\'s look only. `origin`: 既存 (known in the field: give its sources) or 独自 (the lab\'s own). `aliases`: ids a node had before — a deck naming one still finds it and is told to rename it. `content` = Markdown + TeX \\( \\): the material slides are made from; `sources` = where it comes from. Edit it with patch_knowledge (never write_file: the layout, the relations and views of a renamed id and unknown fields are kept).';
+const KG_NOTE = 'A KNOWLEDGE GRAPH is one `.kg.json` file — anywhere in the workspace (a clone of a git repository too: an ordinary folder here, committed and pushed with the person\'s git tool), or in a git repository read through a git link (`<name>.mdpgitrepos`: read only, always its branch\'s newest commit) — what a field knows, shared by every deck that routes through it (the more it holds, the faster decks are made from it). Its format is KJPortal\'s (JSON Graph Format, written in one canonical layout that diffs well — MDP and the portal write the same bytes): {"graph": {"label", "type": "mdp-knowledge", "directed": true, "metadata": {"version": 2, "lang", "description", …, "views": {name: {"settings": {"level", "open"}, "positions": {id: [x, y]}}}}, "nodes": {"<id>": {"label", "metadata": {"kind", "level", "summary", "origin", "tags", "sources", "aliases", "content": [lines]}}}, "edges": [{"source", "target", "relation", "metadata": {"line", "head", "origin", "tags", "note"}}]}}. Ids: letters, digits, `_ . -` (never digits only). `kind` and `relation` are free words — name a relation as the graph already does (`relations` lists its names with their usual arrow); what a relation means is what its words say: MDP reads no meaning into any (前提 too — the story check, an AI, reads them). `level`: 1 = the main roads, larger = more detail (the map shows the levels chosen and opens a node to its details). `line` (solid, dashed, dotted, thick) and `head` (end, both, none) are the arrow\'s look only. `origin`: 既存 (known in the field: give its sources) or 独自 (the lab\'s own). `aliases`: ids a node had before — a deck naming one still finds it and is told to rename it. `content` = Markdown + TeX \\( \\): the material slides are made from; `sources` = where it comes from. Edit it with patch_knowledge (never write_file: the layout, the relations and views of a renamed id and unknown fields are kept).';
 
 const OPS_NOTE = 'ops (in order, all or nothing): {op:"addBeat", title, id?, kind?, knowledge?:[entries], fields?:{label: value}, sidePaths?:[{path:[entries], label?} or "#a → #b（label）"], slide?:N | after?:beatId|null} (slide = on that slide; else on a NEW slide after that beat\'s slides — after:null = before the first beat; neither = a new slide at the end) · {op:"setBeat", id, title?, kind?, knowledge?, fields?:{label: value, or null to remove}, sidePaths?, newId?} · {op:"removeBeat", id} (a slide it leaves blank goes too) · {op:"setBeatSlide", id, slide} · {op:"setBeatSlides", beat, slides:[markdown, …]} (the beat\'s slides written anew, one Markdown text per slide without `---` and without story marks; the beat\'s mark stays on the first — how slides are made beat by beat) · {op:"moveBeat", id, after: beatId|null} (its slides move with it) · {op:"visit", beat, entry, index?} · {op:"unvisit", beat, key} (key = "#id" or "local:words") · {op:"addSidePath", beat, path:[entries], label?} · {op:"removeSidePath", beat, index} · {op:"addBranch", title, id?, from?, purpose?, knowledge?, slide? | after?} · {op:"setBranch", id, title?, from?, purpose?, knowledge?, fields?} · {op:"removeBranch", id} · {op:"setSheet", text} · {op:"setSheetField", field:"goal"|"assumed", entries} · {op:"setKnowledgeFiles", paths} · {op:"renameRef", from, to} (a graph id renamed: every #from in the deck) · {op:"promote", name, to} (the deck\'s own words → #to, once the graph has it) · {op:"importFlow", replace?} (the retired flow file → beats; a step without slides gets a new slide) · {op:"clearStory"}. An entry = "#id", "#id（note）" or plain words; fields take the labels above or their roles (question, insight, link, device, time). A side path = {path:[entries], label?} or its text "#a → #b（label）"; every other value is text (an object there is refused). Titles and fields: one line, Markdown + TeX \\( \\).';
 
@@ -60,11 +60,12 @@ function createStoryTools(h) {
     write: (rel, text) => mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(text, 'utf-8')),
     remove: (rel) => mdplink.vfsRemove(vres(baseDir, rel, 'w')),
     key: (rel) => targetKey(vres(baseDir, rel)),
-    // a graph in a git link is read only; one in a git working copy is checked where it is kept
+    // a graph in a git link is read only; the knowledge checks of a graph kept in git (a link's,
+    // a clone's) are kept outside its repository
     readOnly: async (rel) => mdplink.readOnlyReasonOf(vres(baseDir, rel)),
     inGit: async (rel) => mdplink.gitRepoOfTarget(vres(baseDir, rel)),
-    portalUrl: async (rel) => mdplink.portalUrlOf(vres(baseDir, rel)),
-    portalRef: async (rel) => mdplink.portalRefOf(vres(baseDir, rel)),
+    webUrl: async (rel) => mdplink.webUrlOf(vres(baseDir, rel)),
+    checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vres(baseDir, r)),
     gitCommit: async (rel) => mdplink.gitCommitOf(vres(baseDir, rel)),
     // the editor's text when the deck is open (its unsaved edits count)
     deckText: async (deckPath) => {
@@ -132,10 +133,10 @@ function createStoryTools(h) {
     return {
       graphs: list.map((g) => ({
         path: g.path, label: g.label, seen: g.seen.short || g.seen.commit.slice(0, 7), now: g.now.short || g.now.commit.slice(0, 7),
-        ...(g.portal ? { portal: g.portal } : {}),
+        ...(g.web ? { web: g.web } : {}),
         changes: g.changes.map(kgSeen.changeLine),
       })),
-      note: 'These knowledge graphs are read through a git link (read only here; changed in KJPortal) and have a newer commit than this deck last saw. Listed: the nodes this story names that changed since — removed, a new id, renamed, a new summary or text, another level, relations added or taken away. Look at each beat that visits one (get_knowledge for the node now; its slides) and mend the deck where the change matters (patch_story renameRef for a new id). The person sees the same list at the head of the Story panel and takes it as seen with 「確認した」; once you have dealt with them, confirm_knowledge_changes {path} does the same.',
+      note: 'These knowledge graphs are read through a git link (read only here; changed in their repository) and have a newer commit than this deck last saw. Listed: the nodes this story names that changed since — removed, a new id, renamed, a new summary or text, another level, relations added or taken away. Look at each beat that visits one (get_knowledge for the node now; its slides) and mend the deck where the change matters (patch_story renameRef for a new id). The person sees the same list at the head of the Story panel and takes it as seen with 「確認した」; once you have dealt with them, confirm_knowledge_changes {path} does the same.',
     };
   }
 
@@ -143,11 +144,12 @@ function createStoryTools(h) {
   function checksOut(r) {
     const kc = (r.knowledgeChecks || []).map((k) => {
       const v = k.check;
-      if (!v && k.kjportal) return { graph: k.path, check: 'kept in KJPortal: checked there, not by MDP (KJPortal\'s MCP kg_checks / kg_check_start with kjportal)', kjportal: k.kjportal, ...(k.portal ? { page: `${k.portal}?tab=checks` } : {}) };
-      if (!v && k.elsewhere) return { graph: k.path, check: `checked where it is kept (${k.elsewhere}), not by MDP` };
-      if (!v) return { graph: k.path, check: 'none yet (start_knowledge_check)' };
+      // a graph read through a git link: checked here too, its findings fixed in a clone of its repository
+      const kept = { ...(k.readOnly ? { readOnly: 'read through a git link: its findings are fixed in a clone of its repository and pushed (it does not hold step ① up)' } : {}), ...(k.checksAt ? { checksAt: k.checksAt } : {}) };
+      if (!v && k.noChecks) return { graph: k.path, check: `MDP keeps no knowledge check for it: ${k.noChecks}` };
+      if (!v) return { graph: k.path, check: 'none yet (start_knowledge_check)', ...kept };
       const m = v.metrics;
-      return { graph: k.path, id: v.id, at: v.at, status: v.status, findings: m.findings, open: m.open, major: m.major, ...(v.stale ? { stale: 'the graph changed since' } : {}) };
+      return { graph: k.path, id: v.id, at: v.at, status: v.status, findings: m.findings, open: m.open, major: m.major, ...(v.stale ? { stale: 'the graph changed since' } : {}), ...kept };
     });
     const st = r.storyCheck;
     const sc = r.slideCheck;
@@ -279,7 +281,7 @@ function createStoryTools(h) {
           const arrow = (e) => (e.line !== 'solid' || e.head !== 'end' ? ` [${e.line}${e.head !== 'end' ? `, head ${e.head}` : ''}]` : '');
           return {
             path: v.path, label: v.label, ...(v.description ? { description: v.description } : {}), ...(v.lang ? { lang: v.lang } : {}),
-            ...(v.readOnly ? { readOnly: v.readOnly } : {}), ...(v.inGit ? { inGit: v.inGit } : {}), ...(v.portal ? { portal: v.portal } : {}), ...(v.kjportal ? { kjportal: v.kjportal } : {}),
+            ...(v.readOnly ? { readOnly: v.readOnly } : {}), ...(v.inGit ? { inGit: v.inGit } : {}), ...(v.web ? { web: v.web } : {}),
             levels: v.levels,
             nodes: v.nodes.map((n) => ({
               id: n.id, label: n.label, ...(n.kind ? { kind: n.kind } : {}), ...(n.level > 1 ? { level: n.level } : {}), ...(n.summary ? { summary: n.summary } : {}),
@@ -292,7 +294,9 @@ function createStoryTools(h) {
             ...(v.problems && v.problems.length ? { problems: v.problems } : {}),
             ...(v.layout ? { layout: `Not in the canonical layout (${v.layout.join(', ')}) — MDP's next edit rewrites it so.` } : {}),
             analysis: v.analysis,
-            note: `${KG_NOTE} ${v.readOnly ? `This graph is read only here (${v.readOnly})${v.portal ? `: change it in KJPortal (${v.portal}${v.kjportal ? `; with KJPortal's MCP tools: workspace_open {repo: "${v.kjportal.repo}"}, kg_edit, workspace_commit — kg_read and kg_check_start take repo, path and ref as kjportal says` : ''})` : ''}.` : 'Edit with patch_knowledge.'}`,
+            note: `${KG_NOTE} ${v.readOnly
+              ? `This graph is read only here (${v.readOnly}): it is changed in a clone of its repository (an ordinary folder of the workspace, edited with patch_knowledge there) and pushed with the person's git tool — or on its host${v.web ? ` (${v.web})` : ''}; the link then shows the new commit.`
+              : `Edit with patch_knowledge.${v.inGit ? ` It is kept in git (${v.inGit}): the person commits and pushes the change with their git tool.` : ''}`}`,
           };
         }
         const deckPath = await deckPathOf({ path: p.deck }, baseDir);
@@ -414,23 +418,25 @@ function createStoryTools(h) {
           try {
             const r = await svc.kgCheckStart(g.path, { by, job: p.job ? String(p.job) : null, lang: p.lang, deck, goals: goals.filter((x) => !x.kg || x.kg === g.path).map((x) => x.ref) });
             procedure = r.procedure;
-            runs.push({ graph: g.path, run: r.run, label: r.graph.label, nodes: r.graph.nodes, edges: r.graph.edges, ...(r.goals ? { goals: r.goals } : {}) });
-            changed(baseDir, [g.path]);
+            runs.push({
+              graph: g.path, run: r.run, label: r.graph.label, nodes: r.graph.nodes, edges: r.graph.edges, ...(r.goals ? { goals: r.goals } : {}),
+              ...(r.checksAt ? { checksAt: r.checksAt } : {}), ...(r.readOnly ? { readOnly: r.readOnly } : {}),
+            });
+            changed(baseDir, [g.path, ...(r.checksAt ? [r.checksAt] : [])]);
           } catch (e) {
-            // a graph of KJPortal's is checked there: the arguments of its kg_check_start
-            runs.push({ graph: g.path, error: String(e.message || e), ...(e.kjportal ? { kjportal: e.kjportal } : {}) });
+            runs.push({ graph: g.path, error: String(e.message || e) });
           }
         }
         const started = runs.filter((x) => x.run);
-        const there = runs.filter((x) => x.kjportal);
-        const portalNote = there.length
-          ? ` Kept in KJPortal and checked there, not by MDP: ${there.map((x) => x.graph).join(', ')} — with KJPortal's MCP tools, kg_check_start {repo, path, ref} as each one's kjportal says, then its procedure (kg_check_record … done: true); without them, say in your answer that these were not checked.`
-          : '';
+        const apart = started.filter((x) => x.checksAt);
+        const readOnly = started.filter((x) => x.readOnly);
         return {
           ...(deck ? { deck } : {}), runs, ...(procedure ? { procedure } : {}),
           note: (started.length
             ? `Check each graph in turn: get_knowledge {path: <graph>, content: true}, then record_knowledge_check {path: <graph>, run: <its id>, findings: [...]} as you go and end it with overall and done: true. Runs: ${started.map((x) => `${x.graph} → ${x.run.id}`).join('; ')}.`
-            : 'No graph could be checked by MDP (see runs).') + portalNote,
+            : 'No graph could be checked by MDP (see runs).')
+            + (apart.length ? ` Kept in git, so MDP keeps the checks outside the repository (checksAt) — a check is not knowledge and never goes into its history: ${apart.map((x) => x.graph).join(', ')}.` : '')
+            + (readOnly.length ? ` Read through a git link (read only here): ${readOnly.map((x) => x.graph).join(', ')} — record each finding with its operations as usual (they say what to change), but they cannot be applied here: the person makes the change in a clone of the repository and pushes it.` : ''),
         };
       }
       case 'record_knowledge_check': {
@@ -444,7 +450,7 @@ function createStoryTools(h) {
           // a graph changed by applied operations: the previous version kept in .mdp/mcp-backups
           beforeWrite: applying ? async (x) => { backedUp = (await backupFiles(baseDir, [x]).catch(() => []))[0] || null; } : null,
         });
-        changed(baseDir, [path]);
+        changed(baseDir, [path, ...(r.checksAt ? [r.checksAt] : [])]);
         return {
           ...r,
           ...(r.errors ? { note: 'Some entries were not recorded (errors): fix them and record those again.' } : r.runStatus !== 'done' ? { note: 'Go on, and end with overall and done: true.' } : {}),

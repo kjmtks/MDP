@@ -90,10 +90,11 @@ const kgRel = (p) => {
  *   remove?(rel) → Promise        (retiring a flow file)
  *   deckText?(deckPath) → Promise<string|null>  (the editor's text when the deck is open)
  *   readOnly?(rel) → Promise<string|null>  (why a file cannot be written — a git link's — else null)
- *   inGit?(rel) → Promise<string|null>     (the git repository a file is kept in, else null:
- *                                          a knowledge check is never written into such a graph)
- *   portalUrl?(rel) → Promise<string|null> (KJPortal's page of a graph read through a git link)
- *   portalRef?(rel) → Promise<{repo, ref, path}|null>  (the same graph as KJPortal's MCP tools name it)
+ *   inGit?(rel) → Promise<string|null>     (the git repository a file is kept in, else null)
+ *   webUrl?(rel) → Promise<string|null>    (the page of a graph read through a git link, on its host)
+ *   checksPlace?(rel) → Promise<{side, repo} | {refuse, repo} | null>  (where the knowledge checks of
+ *                                          a graph kept in git are kept: outside its repository —
+ *                                          a check is not knowledge and stays out of its history)
  * }
  *
  * A knowledge graph is written in the canonical layout (no BOM, LF — the portal's bytes), whatever
@@ -103,17 +104,20 @@ function createStoryService(io) {
   const key = (rel) => (io.key ? io.key(rel) : rel);
   const readOnlyOf = async (rel) => { if (!io.readOnly) return null; try { return (await io.readOnly(rel)) || null; } catch { return null; } };
   const inGitOf = async (rel) => { if (!io.inGit) return null; try { return (await io.inGit(rel)) || null; } catch { return null; } };
-  const portalOf = async (rel) => { if (!io.portalUrl) return null; try { return (await io.portalUrl(rel)) || null; } catch { return null; } };
-  const kjportalOf = async (rel) => { if (!io.portalRef) return null; try { return (await io.portalRef(rel)) || null; } catch { return null; } };
+  const webOf = async (rel) => { if (!io.webUrl) return null; try { return (await io.webUrl(rel)) || null; } catch { return null; } };
+  // a place that cannot be told is no place: never the graph itself, which may be in a repository
+  const checksPlaceOf = async (rel) => {
+    if (!io.checksPlace) return null;
+    try { return (await io.checksPlace(rel)) || null; } catch (e) { return { refuse: `MDP cannot tell where to keep them (${e.message || e})` }; }
+  };
   // the commit a graph read through a git link is read from now ({commit, short}), else null
   const gitCommitOf = async (rel) => { if (!io.gitCommit) return null; try { return (await io.gitCommit(rel)) || null; } catch { return null; } };
-  /** What is said about where a graph is kept: read only (and the portal's page of it), or in git. */
+  /** What is said about where a graph is kept: read only (and its page on its host), or in git. */
   async function placeOf(rel) {
     const ro = await readOnlyOf(rel);
     if (ro) {
-      const portal = await portalOf(rel);
-      const kjportal = portal ? await kjportalOf(rel) : null;
-      return { readOnly: ro, ...(portal ? { portal } : {}), ...(kjportal ? { kjportal } : {}) };
+      const web = await webOf(rel);
+      return { readOnly: ro, ...(web ? { web } : {}) };
     }
     const git = await inGitOf(rel);
     return git ? { inGit: git } : {};
@@ -121,22 +125,80 @@ function createStoryService(io) {
   /** Refuses a write to a graph that cannot be written (a git link's: read only). */
   async function writable(path) {
     const why = await readOnlyOf(path);
-    if (why) throw Object.assign(new Error(`"${path}" is read only — ${why}`), { status: 403, code: 'READ_ONLY' });
+    if (why) throw Object.assign(new Error(`"${path}" is read only — ${why}. To change it, edit a clone of the repository and push it with your git tool (the link then shows the new commit).`), { status: 403, code: 'READ_ONLY' });
   }
-  /** Refuses a knowledge check of a graph kept in git (the author's rule, spec §4.3: a check is
-   *  not knowledge and does not go into the history). A graph of KJPortal's is checked there: the
-   *  refusal names the arguments of KJPortal's kg_check_start (`kjportal`). */
+  /** Where a graph's knowledge checks are kept: in the graph (null), or — a graph kept in git, read
+   *  through a git link or a file of a clone — in a file of their own outside the repository
+   *  ({side, repo}; the author's rule, spec §4.3: a check is not knowledge and does not go into
+   *  the history). Refused when the graph is in git and no such place is found, or when its
+   *  checks are kept in it and it cannot be written. */
   async function checkable(path) {
-    if (await readOnlyOf(path)) {
-      const ref = await kjportalOf(path);
-      if (ref) {
-        throw Object.assign(new Error(`"${path}" is kept in KJPortal (${ref.repo}, branch ${ref.ref}, ${ref.path}) and read here through a git link: it is checked there — KJPortal's MCP kg_check_start {repo: "${ref.repo}", path: "${ref.path}", ref: "${ref.ref}"}, then its procedure (kg_check_record … done: true); the person sees the findings on the graph's checks page in KJPortal.`), { status: 409, code: 'IN_KJPORTAL', kjportal: ref });
-      }
+    const place = await checksPlaceOf(path);
+    if (place && place.side) return place;
+    if (place && place.refuse) {
+      throw Object.assign(new Error(`"${path}" is kept in git${place.repo ? ` (${place.repo})` : ''} and MDP has no place outside the repository for its knowledge checks: ${place.refuse}. A check is not knowledge and is never written into a repository.`), { status: 409, code: 'IN_GIT' });
     }
     await writable(path);
-    const repo = await inGitOf(path);
-    if (repo) throw Object.assign(new Error(`"${path}" is kept in git (${repo}): a knowledge check is not recorded in it — it is not knowledge, and would go into the history. Check it where the repository is kept (KJPortal's checks of a knowledge graph).`), { status: 409, code: 'IN_GIT' });
+    return null;
   }
+  /** A finding's operations change the graph itself: refused for a graph read only here (a git
+   *  link's — the change is made in a clone of its repository and pushed). */
+  async function appliable(path) {
+    const why = await readOnlyOf(path);
+    if (why) throw Object.assign(new Error(`"${path}" is read only — ${why}. A finding's operations cannot be applied here: make the change in a clone of the repository and push it (or mark the finding applied once the new commit has it).`), { status: 403, code: 'READ_ONLY' });
+  }
+
+  // ---- the knowledge checks of a graph kept in git: a JSON file of their own outside the
+  // repository (kgChecksPlace) — {version, graph, repo, checks: [runs, newest first]} —, put into
+  // the model in place of the graph's own while a check is read or changed, and taken out again
+  // before the graph itself is written (the graph's own `checks`, if any, kept as they are).
+  const isPlainObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  async function readSideRuns(place) {
+    const f = await readFmt(place.side);
+    if (!f || !f.text.trim()) return { runs: [], text: f ? f.text : null };
+    let j;
+    try { j = JSON.parse(f.text); } catch { throw new Error(`${place.side} (the knowledge checks MDP keeps for a graph kept in git) is not valid JSON — fix or remove it; it was not overwritten.`); }
+    return { runs: isPlainObj(j) && Array.isArray(j.checks) ? j.checks : [], text: f.text };
+  }
+  async function writeSideRuns(place, graphPath, runs, before) {
+    if (!runs.length) {
+      if (before != null && io.remove) { await io.remove(place.side); return; }
+      if (before == null) return;
+    }
+    const text = `${JSON.stringify({
+      version: 1, graph: graphPath, ...(place.repo ? { repo: place.repo } : {}),
+      note: 'The knowledge checks MDP keeps for a graph kept in git, outside its repository: a check is not knowledge.',
+      checks: runs,
+    }, null, 2)}\n`;
+    if (text !== before) await io.write(place.side, text);
+  }
+  /** The side runs put into the model in place of its own; → what to put back (own). */
+  function injectRuns(model, runs) {
+    const meta = isPlainObj(model.graph.metaExtra) ? model.graph.metaExtra : {};
+    const own = Object.prototype.hasOwnProperty.call(meta, 'checks') ? meta.checks : undefined;
+    model.graph.metaExtra = { ...meta, checks: runs };
+    return own;
+  }
+  /** The runs taken out of the model (the graph's own `checks` put back). */
+  function extractRuns(model, own) {
+    const meta = isPlainObj(model.graph.metaExtra) ? model.graph.metaExtra : {};
+    const runs = Array.isArray(meta.checks) ? meta.checks : [];
+    const rest = { ...meta };
+    if (own === undefined) delete rest.checks; else rest.checks = own;
+    model.graph.metaExtra = rest;
+    return runs;
+  }
+  /** The knowledge-check runs of a graph read for a view (a graph kept in git: its side file's). */
+  async function runsFor(k) {
+    if (!k.checksPlace || !k.checksPlace.side) return knowledgeChecks.runsOf(k.model);
+    try {
+      const { runs } = await readSideRuns(k.checksPlace);
+      return knowledgeChecks.runsOf({ graph: { metaExtra: { checks: runs } } });
+    } catch { return []; }
+  }
+  /** What the views say about where a graph's checks are kept. */
+  const checksMarks = (k) => (k.checksPlace && k.checksPlace.side ? { checksAt: k.checksPlace.side }
+    : (k.checksPlace && k.checksPlace.refuse ? { noChecks: k.checksPlace.refuse } : {}));
   async function readFmt(rel) {
     try { return formatOf(await io.read(rel)); } catch { return null; }
   }
@@ -166,7 +228,8 @@ function createStoryService(io) {
       }
       const model = kgLib.parseKnowledge(text);
       const marks = await placeOf(p);
-      out.push(model.ok ? { written: w, path: p, ok: true, model, ...marks } : { written: w, path: p, ok: false, error: model.error || 'unreadable', ...marks });
+      const checksPlace = await checksPlaceOf(p);
+      out.push(model.ok ? { written: w, path: p, ok: true, model, ...marks, ...(checksPlace ? { checksPlace } : {}) } : { written: w, path: p, ok: false, error: model.error || 'unreadable', ...marks });
     }
     return { kgs: out, fresh };
   }
@@ -198,9 +261,9 @@ function createStoryService(io) {
       levels: k.model.nodes.reduce((m, n) => Math.max(m, n.level || 1), 1), problems: k.model.problems,
       // the graph's start view (the portal opens it so): the map starts at its level
       startView: (() => { const v = k.model.views.find((x) => x.name === k.model.view); return v ? { name: v.name, level: v.level == null ? null : v.level, open: v.open || [] } : null; })(),
-      ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.inGit ? { inGit: k.inGit } : {}), ...(k.portal ? { portal: k.portal } : {}), ...(k.kjportal ? { kjportal: k.kjportal } : {}),
+      ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.inGit ? { inGit: k.inGit } : {}), ...(k.web ? { web: k.web } : {}), ...checksMarks(k),
     }
-    : { written: k.written, path: k.path, ok: false, error: k.error, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.portal ? { portal: k.portal } : {}), ...(k.kjportal ? { kjportal: k.kjportal } : {}) });
+    : { written: k.written, path: k.path, ok: false, error: k.error, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.web ? { web: k.web } : {}) });
 
   /** The deck's story: the map (graph nodes and the deck's own entries, the route, the
    *  side paths), beats, branches, each slide's beat, the analysis — and the graphs read
@@ -227,15 +290,15 @@ function createStoryService(io) {
     };
     // the checks that bear on the story (the newest of each kind, placed in the deck — or the
     // graph — as it is now) and where the deck stands on the author's four steps (app/storyFlow.cjs)
-    out.knowledgeChecks = kgs.filter((k) => k.ok && k.model).map((k) => {
-      const kr = knowledgeChecks.runsOf(k.model);
-      const elsewhere = k.readOnly || k.inGit;   // checked where it is kept, not by MDP (spec §4.3)
-      return {
+    out.knowledgeChecks = [];
+    for (const k of kgs.filter((x) => x.ok && x.model)) {
+      const kr = await runsFor(k);
+      out.knowledgeChecks.push({
         path: k.path, written: k.written, label: k.model.graph.label || '', runs: kr.map(knowledgeChecks.summary), check: kr[0] ? knowledgeChecks.view(kr[0], k.model) : null,
-        // a graph of KJPortal's: its checks page there, and how KJPortal's MCP tools name it
-        ...(elsewhere ? { elsewhere, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.portal ? { portal: k.portal } : {}), ...(k.kjportal ? { kjportal: k.kjportal } : {}) } : {}),
-      };
-    });
+        // a graph kept in git: its checks are kept outside the repository (checksAt), or nowhere (noChecks)
+        ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.web ? { web: k.web } : {}), ...checksMarks(k),
+      });
+    }
     const lastStory = storyChecks.runsOf(ai)[0] || null;
     const lastSlides = slideChecks.runsOf(ai)[0] || null;
     const pc = personaChecks.checksOf(ai);
@@ -279,7 +342,7 @@ function createStoryService(io) {
           path: k.path, written: k.written, label: k.model.graph.label || '',
           seen: { commit: seen.commit, ...(seen.short ? { short: seen.short } : {}), ...(seen.at ? { at: seen.at } : {}) },
           now: { commit: now.commit, ...(now.short ? { short: now.short } : {}) },
-          changes: r.changes, ...(k.portal ? { portal: k.portal } : {}),
+          changes: r.changes, ...(k.web ? { web: k.web } : {}),
         });
       }
       if (r.record && fresh[k.path] != null) updates[k.path] = r.record;
@@ -472,19 +535,35 @@ function createStoryService(io) {
   // ---- knowledge checks: kept in the graph file (graph.metadata.checks), written under its
   // lock with the file's BOM / line endings, like any change of the graph
 
-  /** The graph read for a check (refused when it cannot be read: it is never written over). */
-  async function kgForCheck(path) {
+  /** The graph read for a check (refused when it cannot be read: it is never written over); a
+   *  graph kept in git (`place`) with the runs of its side file in the model. */
+  async function kgForCheck(path, place) {
     const fmt = await readFmt(path);
     if (!fmt) throw Object.assign(new Error(`No knowledge graph "${path}".`), { status: 404 });
     const model = kgLib.parseKnowledge(fmt.raw);
     if (!model.ok) throw new Error(`"${path}" cannot be read (${model.error}) — fix it by hand first; it was not changed.`);
-    return { fmt, model };
+    if (!place || !place.side) return { fmt, model };
+    const side = await readSideRuns(place);
+    // the graph as read, canonical: only a change of the graph itself (a finding applied) writes
+    // it — a check recorded never rewrites a file of a repository (one not in the canonical layout)
+    const base = kgLib.serializeKnowledge(model);
+    const own = injectRuns(model, side.runs);
+    return { fmt, model, side: { ...side, own, base } };
   }
-  async function kgPut(path, fmt, model, beforeWrite) {
-    const text = kgLib.serializeKnowledge(model);
-    if (text !== fmt.raw) {
+  /** The model written back: the graph's text (when it changed — a finding applied), and a graph
+   *  kept in git's runs into their side file. → the graph's text (as it is now on disk, LF). */
+  async function kgPut(path, fmt, model, beforeWrite, place, side) {
+    let runs = null;
+    if (place && place.side && side) runs = extractRuns(model, side.own);
+    let text = kgLib.serializeKnowledge(model);
+    if (runs && text === side.base) text = fmt.text;   // the graph itself unchanged: left as it is
+    else if (text !== fmt.raw) {
       if (beforeWrite) await beforeWrite(path);
       await io.write(path, text);
+    }
+    if (runs) {
+      await writeSideRuns(place, path, runs, side.text);
+      injectRuns(model, runs);   // the caller's view goes on with them
     }
     return text;
   }
@@ -498,23 +577,30 @@ function createStoryService(io) {
    *  `deck` / `goals` = the deck it was started from. */
   async function kgCheckStart(path0, opts = {}) {
     const path = kgRel(path0);
-    await checkable(path);
+    const place = await checkable(path);
+    const ro = place ? await readOnlyOf(path) : null;
     return withLock(key(path), async () => {
-      const { fmt, model } = await kgForCheck(path);
+      const { fmt, model, side } = await kgForCheck(path, place);
       const run = knowledgeChecks.newRun({ path, model, by: opts.by, job: opts.job, lang: opts.lang, deck: opts.deck, goals: opts.goals });
       knowledgeChecks.putRun(model, run);
-      await kgPut(path, fmt, model);
-      return { path, run: knowledgeChecks.summary(run), ...knowledgeChecks.instructionsOf(run, path, model) };
+      await kgPut(path, fmt, model, null, place, side);
+      return {
+        path, run: knowledgeChecks.summary(run), ...knowledgeChecks.instructionsOf(run, path, model),
+        ...(place ? { checksAt: place.side, keptIn: place.repo || 'git' } : {}),
+        ...(ro ? { readOnly: `${ro}: record the findings with their operations as usual; they cannot be applied here (the person changes the graph in a clone of the repository and pushes it)` } : {}),
+      };
     });
   }
   /** Results of a knowledge check (findings, decisions, overall, done) and, with `apply`
    *  (finding numbers), their operations applied to the graph — one write. */
   async function kgCheckRecord(path0, runId, input = {}, opts = {}) {
     const path = kgRel(path0);
-    await checkable(path);
+    const place = await checkable(path);
+    const wantApply = Array.isArray(input.apply) ? input.apply.length > 0 : input.apply != null;
+    if (wantApply && place) await appliable(path);
     return withLock(key(path), async () => {
-      const g = await kgForCheck(path);
-      const { fmt } = g;
+      const g = await kgForCheck(path, place);
+      const { fmt, side } = g;
       let { model } = g;
       const run = runOfKg(model, path, runId);
       const r = knowledgeChecks.record(run, input, model);
@@ -531,26 +617,26 @@ function createStoryService(io) {
           renamed.push(...a.renamed);
         } catch (e) { failed.push(`finding ${i}: ${e.message}`); }
       }
-      await kgPut(path, fmt, model, applied.length ? opts.beforeWrite : null);
+      await kgPut(path, fmt, model, applied.length ? opts.beforeWrite : null, place, side);
       const now = knowledgeChecks.findRun(model, run.id);
       return {
         path, run: run.id, ...r, ...(applied.length ? { applied } : {}), ...(failed.length ? { applyFailed: failed } : {}),
         ...(created.length ? { created } : {}), ...(renamed.length ? { renamed } : {}),
-        metrics: knowledgeChecks.summary(now).metrics,
+        metrics: knowledgeChecks.summary(now).metrics, ...(place ? { checksAt: place.side } : {}),
       };
     });
   }
   /** The person's (or an AI's) decision on one finding: open | dismissed | applied. */
   async function kgCheckDecide(path0, runId, i, status, note, by) {
     const path = kgRel(path0);
-    await checkable(path);
+    const place = await checkable(path);
     return withLock(key(path), async () => {
-      const { fmt, model } = await kgForCheck(path);
+      const { fmt, model, side } = await kgForCheck(path, place);
       const run = runOfKg(model, path, runId);
       const before = fmt.text;
       const r = knowledgeChecks.record(run, { decisions: [{ finding: i, status, note, by }] }, model);
       if (r.errors) throw new Error(r.errors.join(' '));
-      const text = await kgPut(path, fmt, model);
+      const text = await kgPut(path, fmt, model, null, place, side);
       return { path, before, text, changed: text !== before, view: kgLib.knowledgeView(model, path), check: knowledgeChecks.view(run, model) };
     });
   }
@@ -558,33 +644,38 @@ function createStoryService(io) {
    *  the panel's undo takes back whole (the text before and after, like a graph edit). */
   async function kgCheckApply(path0, runId, i, by, beforeWrite) {
     const path = kgRel(path0);
-    await checkable(path);
+    const place = await checkable(path);
+    if (place) await appliable(path);
     return withLock(key(path), async () => {
-      const { fmt, model } = await kgForCheck(path);
+      const { fmt, model, side } = await kgForCheck(path, place);
       runOfKg(model, path, runId);
       const a = knowledgeChecks.applyFinding(model, runId, i, by);
       const before = fmt.text;
-      const text = await kgPut(path, fmt, a.model, beforeWrite);
+      const text = await kgPut(path, fmt, a.model, beforeWrite, place, side);
       return { path, before, text, changed: text !== before, ids: a.created, renamed: a.renamed, view: kgLib.knowledgeView(a.model, path), check: knowledgeChecks.view(a.run, a.model) };
     });
   }
   async function kgCheckRemove(path0, runId) {
     const path = kgRel(path0);
-    await checkable(path);
+    const place = await checkable(path);
     return withLock(key(path), async () => {
-      const { fmt, model } = await kgForCheck(path);
+      const { fmt, model, side } = await kgForCheck(path, place);
       const removed = knowledgeChecks.removeRun(model, String(runId || ''));
-      if (removed) await kgPut(path, fmt, model);
+      if (removed) await kgPut(path, fmt, model, null, place, side);
       return { path, removed };
     });
   }
   /** A graph's knowledge checks: the runs (newest first) and one in full (`run`, else the newest). */
   async function kgChecks(path0, runId) {
     const path = kgRel(path0);
-    const { model } = await kgForCheck(path);
+    const place = await checksPlaceOf(path);
+    const { model } = await kgForCheck(path, place && place.side ? place : null);
     const runs = knowledgeChecks.runsOf(model);
     const one = runId ? runOfKg(model, path, runId) : runs[0] || null;
-    return { path, label: model.graph.label || '', runs: runs.map(knowledgeChecks.summary), check: one ? knowledgeChecks.view(one, model) : null };
+    return {
+      path, label: model.graph.label || '', runs: runs.map(knowledgeChecks.summary), check: one ? knowledgeChecks.view(one, model) : null,
+      ...(place && place.side ? { checksAt: place.side } : {}), ...(place && place.refuse ? { noChecks: place.refuse } : {}),
+    };
   }
 
   // ---- one knowledge graph alone: a .kg.json opened in the editor. Its TEXT is the editor's
@@ -600,11 +691,11 @@ function createStoryService(io) {
     if (!f) throw Object.assign(new Error(`No knowledge graph "${path}".`), { status: 404 });
     const model = kgLib.parseKnowledge(f.raw);
     const marks = await placeOf(path);
-    const k = model.ok ? { written: path, path, ok: true, model, ...marks } : { written: path, path, ok: false, error: model.error || 'unreadable', ...marks };
+    const checksPlace = await checksPlaceOf(path);
+    const k = model.ok ? { written: path, path, ok: true, model, ...marks, ...(checksPlace ? { checksPlace } : {}) } : { written: path, path, ok: false, error: model.error || 'unreadable', ...marks };
     const v = story.storyView('', [k], {});
     const g = model.graph;
-    const elsewhere = k.readOnly || k.inGit;
-    const runs = model.ok ? knowledgeChecks.runsOf(model) : [];
+    const runs = model.ok ? await runsFor(k) : [];
     return {
       deck: '',
       graph: path,
@@ -616,7 +707,7 @@ function createStoryService(io) {
       positions: {},
       knowledgeChecks: model.ok ? [{
         path, written: path, label: g.label || '', runs: runs.map(knowledgeChecks.summary), check: runs[0] ? knowledgeChecks.view(runs[0], model) : null,
-        ...(elsewhere ? { elsewhere, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.portal ? { portal: k.portal } : {}), ...(k.kjportal ? { kjportal: k.kjportal } : {}) } : {}),
+        ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.web ? { web: k.web } : {}), ...checksMarks(k),
       }] : [],
       graphInfo: {
         ok: !!model.ok, ...(model.ok ? {} : { error: model.error || 'unreadable' }),
@@ -659,16 +750,38 @@ function createStoryService(io) {
    *  applied) or the person's decision (`dismissed` / `open`) — `edit` for the editor. */
   async function kgCheckEdit(path0, text0, runId, i, act, note) {
     const path = kgRel(path0);
-    await checkable(path);
+    const place = await checkable(path);
+    if (act === 'apply' && place) await appliable(path);
     const { before, model } = textModel(path, text0);
-    const run = runOfKg(model, path, runId);
-    if (act === 'apply') {
-      const a = knowledgeChecks.applyFinding(model, run.id, i, 'person');
-      return textChange(path, before, kgLib.serializeKnowledge(a.model), { ids: a.created, renamed: a.renamed, check: knowledgeChecks.view(a.run, a.model) });
+    if (!place) {
+      const run = runOfKg(model, path, runId);
+      if (act === 'apply') {
+        const a = knowledgeChecks.applyFinding(model, run.id, i, 'person');
+        return textChange(path, before, kgLib.serializeKnowledge(a.model), { ids: a.created, renamed: a.renamed, check: knowledgeChecks.view(a.run, a.model) });
+      }
+      const r = knowledgeChecks.record(run, { decisions: [{ finding: i, status: act, note, by: 'person' }] }, model);
+      if (r.errors) throw new Error(r.errors.join(' '));
+      return textChange(path, before, kgLib.serializeKnowledge(model), { check: knowledgeChecks.view(run, model) });
     }
-    const r = knowledgeChecks.record(run, { decisions: [{ finding: i, status: act, note, by: 'person' }] }, model);
-    if (r.errors) throw new Error(r.errors.join(' '));
-    return textChange(path, before, kgLib.serializeKnowledge(model), { check: knowledgeChecks.view(run, model) });
+    // a graph kept in git: the check's change goes into its side file now; the graph's own text
+    // changes only when a finding is applied (an edit for the editor, as for any graph)
+    return withLock(key(path), async () => {
+      const side = await readSideRuns(place);
+      const own = injectRuns(model, side.runs);
+      const run = runOfKg(model, path, runId);
+      if (act === 'apply') {
+        const a = knowledgeChecks.applyFinding(model, run.id, i, 'person');
+        const runs = extractRuns(a.model, own);
+        await writeSideRuns(place, path, runs, side.text);
+        const text = kgLib.serializeKnowledge(a.model);
+        injectRuns(a.model, runs);
+        return textChange(path, before, text, { ids: a.created, renamed: a.renamed, check: knowledgeChecks.view(a.run, a.model), checksAt: place.side });
+      }
+      const r = knowledgeChecks.record(run, { decisions: [{ finding: i, status: act, note, by: 'person' }] }, model);
+      if (r.errors) throw new Error(r.errors.join(' '));
+      await writeSideRuns(place, path, extractRuns(model, own), side.text);
+      return { path, before, text: before, changed: false, edit: null, check: knowledgeChecks.view(run, model), checksAt: place.side };
+    });
   }
 
   /** The map's layout of the deck's own entries (`local:<name>` → {x, y}; null forgets

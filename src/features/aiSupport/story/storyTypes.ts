@@ -113,12 +113,16 @@ export interface StoryKgInfo {
   levels?: number;
   /** The view the graph opens with (the portal's start view): the map starts at its level. */
   startView?: { name: string; level: number | null; open: string[] } | null;
-  /** Why it cannot be written here (a git link's graph). */
+  /** Why it cannot be written here (a git link's graph: changed in a clone of its repository). */
   readOnly?: string;
-  /** The portal's page of it (a git link to a KJPortal repository): where it is changed. */
-  portal?: string;
-  /** The git working tree it is kept in (no knowledge check is recorded in it). */
+  /** Its page on its host's web pages (a graph read through a git link). */
+  web?: string;
+  /** The git working copy it is kept in (a clone: committed and pushed with one's git tool). */
   inGit?: string;
+  /** Where MDP keeps its knowledge checks: a graph kept in git — outside its repository. */
+  checksAt?: string;
+  /** Why MDP keeps no knowledge check for it (the workspace itself is in its working copy). */
+  noChecks?: string;
 }
 
 // ---- the author's four steps (app/storyFlow.cjs) and their checks: the knowledge check
@@ -226,11 +230,13 @@ export interface KnowledgeChecksOfGraph {
   path: string; written: string; label: string;
   runs: { id: string; at: string; status: string; metrics: { findings: number; open: number; major: number } }[];
   check: KnowledgeCheckView | null;
-  /** Checked where it is kept (read only, or kept in git): MDP records no check in it. */
-  elsewhere?: string;
+  /** Read through a git link: its findings are fixed in a clone of its repository and pushed. */
   readOnly?: string;
-  /** KJPortal's page of the graph (its checks: `?tab=checks`) when it is kept there. */
-  portal?: string;
+  web?: string;
+  /** A graph kept in git: where MDP keeps its checks, outside the repository. */
+  checksAt?: string;
+  /** Why MDP keeps no knowledge check for it. */
+  noChecks?: string;
 }
 /** A slide (as it is now) where the newest audience check found personas below their target. */
 export interface AudienceShort { slide: number; short: { name: string; target: number; value: number; shortfall: number }[]; changed?: boolean }
@@ -283,7 +289,10 @@ export interface KgTextChange {
   before: string;
   text: string;
   changed: boolean;
-  edit: { from: number; to: number; insert: string };
+  /** null: nothing to change in the text (a graph kept in git: a check's decision went into its side file). */
+  edit: { from: number; to: number; insert: string } | null;
+  /** A graph kept in git: where MDP keeps its knowledge checks (written by this change too). */
+  checksAt?: string;
   ids?: string[];
   renamed?: { from: string; to: string }[];
   warnings?: string[];
@@ -308,7 +317,7 @@ export interface KgChangesOfGraph {
   seen: { commit: string; short?: string; at?: number };
   now: { commit: string; short?: string };
   changes: KgNodeChange[];
-  portal?: string;
+  web?: string;
 }
 /** A knowledge check's finding decided or applied in the panel: the graph's text before and after (the panel's undo). */
 export interface KgCheckChangeResult { path: string; before: string; text: string; changed: boolean; ids?: string[]; check: KnowledgeCheckView }

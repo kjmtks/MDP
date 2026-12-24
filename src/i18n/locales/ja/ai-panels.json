@@ -849,11 +849,11 @@
   "Written #{old}: the node is called #{id} in its graph now — the old id still finds it": "#{old} と書かれています．このノードはグラフでは今は #{id} です（古い ID でも見つかります）．",
   "Write #{id} in the deck (everywhere it says #{old})": "デッキの #{old} をすべて #{id} に書き換える",
   "Rename in the deck": "デッキの中で書き換える",
-  "Checked where it is kept (KJPortal) — MDP records no knowledge check in it.": "このグラフは置き場所（KJPortal）でチェックします．MDP はこのグラフに知識のチェックを記録しません．",
-  "Open its checks in KJPortal": "KJPortal でチェックを開く",
+  "MDP keeps no knowledge check for it: {why}.": "MDP はこのグラフの知識のチェックを保存しません：{why}．",
+  "MDP keeps its checks outside the repository: {path}": "MDP はチェックをリポジトリの外に保存しています：{path}",
   "{n} levels": "{n} 階層",
   "Read only here: {why}": "ここでは読むだけです：{why}",
-  "Kept in git ({repo}): a change here is a change of the working tree — commit it there. Knowledge checks are made where the graph is kept.": "git で管理されています（{repo}）．ここでの変更は作業ツリーの変更なので，そちらでコミットしてください．知識のチェックはグラフの置き場所で行います．",
+  "Kept in git ({repo}): a change here is a change of the working copy — commit and push it with your git tool. MDP keeps its knowledge checks outside the repository.": "git で管理されています（{repo}）．ここでの変更は作業コピーの変更なので，git のツールでコミットしてプッシュしてください．MDP は知識のチェックをリポジトリの外に保存します．",
   "The map: the knowledge graphs' nodes and relations (faint, each with its own line and head); the thick line is this deck's route through them, numbered by beat; dashed lines are side paths and branches.": "地図：知識グラフのノードと関係です（関係は薄く，それぞれの線と矢じりで描きます）．太い線はこのデッキの道筋で，段の番号が付きます．破線は枝と脇道です．",
   "What the map shows: around the route, down to a level of the graphs (1 = the trunk), or all. +N on a node shows the nodes it is linked to.": "地図に出すもの：道筋のまわり，グラフの階層（1 が幹）まで，またはすべてです．ノードの +N で，そのノードとつながるノードを出します．",
   "Former ids: {ids} (decks that name one still find it)": "前の ID：{ids}（これを書いたデッキからも見つかります）",
@@ -921,7 +921,7 @@
   "relation added: {rel}": "関係が増えた：{rel}",
   "relation taken away: {rel}": "関係が外れた：{rel}",
   "The knowledge graph “{name}” changed after this deck last saw it ({from} → {to}). What the story names:": "知識グラフ「{name}」は，このデッキが前に見たときから変わりました（{from} → {to}）．ストーリーが通るノードのうち変わったもの：",
-  "History in KJPortal": "KJPortal で履歴を見る",
+  "Open on the web": "ウェブで開く",
   "Checked": "確認した",
   "a read-only link to {where}": "{where} への読み取り専用のリンクです",
   "{why} — the graph was not changed.": "{why}．グラフは変えていません．",
@@ -960,5 +960,8 @@
   "Double-click the map: a new node · drag a node's right dot to another node: a link · to an empty place: a new linked node · <0>Delete</0> · <0>Ctrl+Z</0>": "地図をダブルクリック：新しいノード · ノードの右の点をほかのノードへドラッグ：関係 · 空いた所へ：関係でつながった新しいノード · <0>Delete</0> · <0>Ctrl+Z</0>",
   "A change made here is a change of the file's text in the editor: <0>Ctrl+Z</0> takes it back, <0>Ctrl+S</0> saves the file.": "ここでの変更は，エディタにあるファイルのテキストの変更です．<0>Ctrl+Z</0> で取り消し，<0>Ctrl+S</0> でファイルに保存します．",
   "Decks name its nodes as #id in their story (@knowledge, @beat) and draw their routes through it in the Story panel; an AI reads and edits it with get_knowledge / patch_knowledge.": "デッキはストーリー（@knowledge，@beat）でノードを #id と書き，ストーリーのパネルでこのグラフの上に道筋を引きます．AI は get_knowledge / patch_knowledge で読み書きします．",
-  "The graph keeps #{id} as a former id: decks that name it still find it (and are told to rename it).": "グラフは #{id} を前の ID として残すので，それを書いたデッキからも見つかります（書き換えるよう知らせます）．"
+  "The graph keeps #{id} as a former id: decks that name it still find it (and are told to rename it).": "グラフは #{id} を前の ID として残すので，それを書いたデッキからも見つかります（書き換えるよう知らせます）．",
+  "Read only here: its findings are fixed in a clone of the repository and pushed.": "ここでは読み取り専用です．指摘の直しは，リポジトリのクローンで行ってプッシュします．",
+  "To change it, edit a clone of the repository and push it.": "変更するには，リポジトリのクローンを編集してプッシュしてください．",
+  "the workspace itself is in that git working copy, so every place MDP could keep them would go into its history": "ワークスペースそのものがその git の作業コピーの中にあり，どこに保存しても履歴に入ってしまうためです"
 }

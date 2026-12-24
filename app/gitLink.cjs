@@ -3,7 +3,7 @@
 // §5.1; the author, 2026-12-23). A JSON file `<name>.mdpgitrepos`; the file tree shows it as a
 // folder `<name>` holding the files of the newest commit of the branch (only `path` inside the
 // repository when given):
-//   { "url": "git@kj.eng.kagawa-u.ac.jp:kojima/statistics.git", "branch": "main",
+//   { "url": "git@github.com:owner/statistics.git", "branch": "main",
 //     "path": "knowledge", "identityFile": "~/.ssh/id_ed25519",
 //     "proxyJump": { "host": "<bastion>", "user": "<user>" } }
 // url     SSH (`user@host:ns/name.git`, `ssh://user@host[:port]/path`) or HTTP(S)
@@ -14,6 +14,15 @@
 // proxyJump  the bastion, as in a KJNAS `.mdplink`: {host, port, user, identityFile} or
 //            "user@host:port"; its user and key default to the link's. The per-computer switch
 //            "connect directly" (mdplink.getBypassJump) skips it, for KJNAS links and git links alike.
+// web     the repository's web pages ("Open on the web"; webUrlOf): a host MDP knows
+//         (github.com, gitlab.com, bitbucket.org, codeberg.org, gitea.com) needs nothing; another
+//         host gets the kind of its software ("github" | "gitlab" | "gitea" | "bitbucket") or an
+//         address with {repo} {branch} {path} {kind} (blob | tree) {host} filled in; false = none.
+//
+// A link is only READ (2026-12-24, the author asked whether MDP should commit and push, and chose
+// not to make MDP a git client): it always shows what is published on its branch. To change the
+// files, the person keeps a clone of the repository in the workspace — an ordinary folder for MDP
+// — and commits and pushes with their own git tool; the link then shows the new commit.
 //
 // Secrets are never in the file: a key's passphrase and an HTTPS password (token) are kept on
 // THIS computer only (app/sshTunnel.cjs, bound to the key file / to user@host:port). A secret
@@ -26,12 +35,13 @@
 // the last commit fetched is shown, said so.
 //
 // The SHARED web server (app/webspaces.cjs: many people, one MDP; spec §5.2) holds nobody's
-// keys and speaks no git to KJPortal. A link to KJPortal (a host in `portal.hosts`) is read
-// through the portal's read API (`portal.api` + `/api/git/<ns>/<name>/head|tree|raw`, on the
-// server's internal network) AS THE PERSON who opens it: their name goes in a header, and the
-// portal checks that they may read the repository. The commit a person sees is theirs (their
-// check, at most once a minute, `refresh` at once); a refusal clears it, so nothing read before
-// is shown to them again. What a commit holds is kept in memory for everyone (a commit is only
+// keys and writes to no repository. A link to a portal the administrator names (`portal.hosts`
+// — KJPortal's read API, set in the server's configuration; MDP's code names no host) is read
+// through that API (`portal.api` + `/api/git/<ns>/<name>/head|tree|raw`, on the server's
+// internal network) AS THE PERSON who opens it: their name goes in a header, and the portal
+// checks that they may read the repository. The commit a person sees is theirs (their check,
+// at most once a minute, `refresh` at once); a refusal clears it, so nothing read before is
+// shown to them again. What a commit holds is kept in memory for everyone (a commit is only
 // reached through one's own check). Any other link is read only as a public HTTPS repository
 // (`publicOnly`): no user, key, password or bastion, never an address of a private network.
 // The person is the link's `asUser` (set by mdplink from the resolved target); a portal link
@@ -147,6 +157,8 @@ function parseGitLink(content, where = '.mdpgitrepos') {
     identityFile,
     auth: cfg.auth === 'password' ? 'password' : 'key',
     sshUser: remote.proto === 'ssh' ? remote.user : '',
+    // the web pages: undefined = a known host's own, false = none, else a kind or an address
+    web: cfg.web === false || cfg.web === '' ? false : (typeof cfg.web === 'string' ? cfg.web.trim() : undefined),
   };
   link.proxyJump = jumpOf(cfg.proxyJump || cfg.jump, { sshUser: remote.proto === 'ssh' ? remote.user : String(cfg.user || '').trim(), identityFile });
   const secrets = SECRET_FIELDS.filter((k) => cfg[k] != null && cfg[k] !== '');
@@ -163,37 +175,80 @@ function displayOf(link) {
   return `${where} (${link.branch}${link.path ? `, ${link.path}` : ''})`;
 }
 
-const PORTAL_HOSTS = ['kj.eng.kagawa-u.ac.jp'];
-/** "owner/name" of the repository the link names (as KJPortal names one), else ''. */
-function portalRepoName(link) {
+/** The repository's name in its url without ".git" ("owner/name", "group/sub/name"), else ''. */
+function repoNameOf(link) {
   const r = link.remote;
   let repo = '';
-  try { repo = (r.proto === 'ssh' ? r.repoPath : new URL(r.url).pathname).replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/i, ''); } catch { return ''; }
-  return /^[^/]+\/[^/]+$/.test(repo) && !repo.split('/').some((s) => s === '.' || s === '..') ? repo : '';
+  try { repo = (r.proto === 'ssh' ? r.repoPath : new URL(r.url).pathname).replace(/^\/+/, '').replace(/^~\/*/, '').replace(/\/+$/, '').replace(/\.git$/i, ''); } catch { return ''; }
+  return repo && !repo.split('/').some((s) => !s || s === '.' || s === '..') ? repo : '';
 }
-/** Where KJPortal shows it (spec §5.3) — a knowledge graph's own page
- *  (`/repos/<ns>/<name>/kg/<branch>/<file>`; a branch with slashes is resolved there), else the
- *  repository's page —, when the link's host is the portal; else ''. */
-function portalUrlOf(link, rpath = '') {
-  const r = link.remote;
-  if (!PORTAL_HOSTS.includes(String(r.host).toLowerCase()) && !isPortalLink(link)) return '';
-  const repo = portalRepoName(link);
-  if (!repo) return '';
-  const base = `https://${r.host}/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
-  const file = segsOf(link, rpath);
-  if (/\.kg\.json$/i.test(file[file.length - 1] || '')) {
-    return `${base}/kg/${link.branch.split('/').map(encodeURIComponent).join('/')}/${file.map(encodeURIComponent).join('/')}`;
-  }
-  return base;
+/** "owner/name" as the shared server's portal API names a repository, else ''. */
+const portalRepoName = (link) => (/^[^/]+\/[^/]+$/.test(repoNameOf(link)) ? repoNameOf(link) : '');
+
+// ---- the repository's web pages (any host) -----------------------------------------------------
+// "Open on the web" is the page of a file or a folder of the link's branch on its host, and the
+// bar's commit links to the commit's page. The hosting software MDP knows by its page layout —
+// github.com, gitlab.com, bitbucket.org, codeberg.org / gitea.com by their host; a server of the
+// same software elsewhere by the link's `web` naming its kind —, any other host by an address the
+// link gives with {repo} {branch} {path} {kind} (blob | tree) {host}. Nothing here knows a
+// particular service.
+const WEB_KINDS = {
+  github: { page: '{root}/{repo}/{kind}/{branch}/{path}', commit: '{root}/{repo}/commit/{sha}' },
+  gitlab: { page: '{root}/{repo}/-/{kind}/{branch}/{path}', commit: '{root}/{repo}/-/commit/{sha}' },
+  gitea: { page: '{root}/{repo}/src/branch/{branch}/{path}', commit: '{root}/{repo}/commit/{sha}' },
+  bitbucket: { page: '{root}/{repo}/src/{branch}/{path}', commit: '{root}/{repo}/commits/{sha}' },
+};
+const KNOWN_HOSTS = { 'github.com': 'github', 'gitlab.com': 'gitlab', 'bitbucket.org': 'bitbucket', 'codeberg.org': 'gitea', 'gitea.com': 'gitea' };
+const encSegs = (s) => String(s || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+
+/** {kind} or {template} of the link's web pages, or null (none). */
+function webOf(link) {
+  if (link.web === false) return null;
+  const host = String(link.remote.host || '').toLowerCase();
+  const name = typeof link.web === 'string' ? link.web.toLowerCase() : '';
+  if (name && WEB_KINDS[name]) return { kind: name };
+  if (typeof link.web === 'string' && /^https?:\/\//i.test(link.web)) return { template: link.web };
+  if (!link.web && KNOWN_HOSTS[host]) return { kind: KNOWN_HOSTS[host] };
+  return null;
 }
-/** The same place as KJPortal's MCP tools name it — {repo: "ns/name", ref: the branch, path: the
- *  file in the repository} — when the link's host is the portal and the file a knowledge graph,
- *  else null (kg_check_start, kg_read … take these; a branch with slashes is not split here). */
-function portalRefOf(link, rpath = '') {
-  if (!portalUrlOf(link, rpath)) return null;
-  const file = segsOf(link, rpath);
-  if (!/\.kg\.json$/i.test(file[file.length - 1] || '')) return null;
-  return { repo: portalRepoName(link), ref: link.branch, path: file.join('/') };
+function fillWeb(template, link, vals) {
+  const host = link.remote.host;
+  const root = `https://${/:/.test(host) ? `[${host}]` : host}`;
+  const out = template.replace(/\{(root|host|repo|branch|path|kind|sha)\}/g, (m, k) => {
+    switch (k) {
+      case 'root': return root;
+      case 'host': return host;
+      case 'repo': return encSegs(repoNameOf(link));
+      case 'branch': return encSegs(vals.branch);
+      case 'path': return encSegs(vals.path);
+      case 'kind': return vals.kind || 'tree';
+      case 'sha': return vals.sha || '';
+      default: return m;
+    }
+  });
+  // an empty {path} leaves a slash at the end or two in the middle
+  const url = out.replace(/([^:/])\/+$/, '$1').replace(/([^:])\/{2,}/g, '$1/');
+  return /^https?:\/\/[^/\s]/i.test(url) ? url : '';
+}
+/** The page of `rpath` (a file, or a folder: `isDir`) of the link's branch, else ''. */
+function webUrlOf(link, rpath = '', isDir = !rpath) {
+  const w = webOf(link);
+  if (!w || !repoNameOf(link)) return '';
+  const vals = { branch: link.branch, path: segsOf(link, rpath).join('/'), kind: isDir ? 'tree' : 'blob' };
+  return fillWeb(w.kind ? WEB_KINDS[w.kind].page : w.template, link, vals);
+}
+/** A commit's page, else '' (only where MDP knows the host's software). */
+function commitUrlOf(link, sha) {
+  const w = webOf(link);
+  if (!w || !w.kind || !repoNameOf(link) || !G.SHA_RE.test(sha || '')) return '';
+  return fillWeb(WEB_KINDS[w.kind].commit, link, { sha });
+}
+/** The command that makes a clone of the link's branch (to change its files with a git tool). */
+function cloneCommandOf(link) {
+  const q = (v) => (/^[\w@%+=:,./~-]+$/.test(v) ? v : `"${String(v).replace(/["\\$`]/g, '\\$&')}"`);
+  // an HTTPS address without what the file may hold before the host (never a password)
+  const url = link.remote.proto === 'http' ? link.remote.url : link.url;
+  return `git clone --branch ${q(link.branch)} ${q(url)}`;
 }
 
 const repoKey = (link) => {
@@ -380,12 +435,24 @@ function forgetProblems() {
   for (const s of pstates.values()) if (s.problem || s.error) { s.checkedAt = 0; s.error = null; }
 }
 
+/** Where the link's branch and commit are on the web, and how to clone it (not on the shared
+ *  server: nobody clones into a space there). */
+function pagesOf(link, commit) {
+  const out = {};
+  const web = webUrlOf(link);
+  if (web) out.web = web;
+  const cu = commit ? commitUrlOf(link, commit) : '';
+  if (cu) out.commitUrl = cu;
+  if (!publicOnly) out.clone = cloneCommandOf(link);
+  return out;
+}
+
 /** What the tree and the panels show about a link: the commit, its subject and time, when it
- *  was checked, offline / the problem (of this link's route). */
+ *  was checked, offline / the problem (of this link's route), its web pages. */
 function infoOf(link) {
   if (isPortalLink(link)) return portalInfoOf(link);
   const s ={ ...stateOf(link), ...(() => { const c = checkOf(link); return { checkedAt: c.checkedAt, problem: c.problem, offline: c.offline }; })() };
-  const out = { url: link.url, display: displayOf(link), branch: link.branch, path: link.path, portal: portalUrlOf(link) || undefined };
+  const out = { url: link.url, display: displayOf(link), branch: link.branch, path: link.path, ...pagesOf(link, s.commit) };
   if (link.inFileSecrets && link.inFileSecrets.length) out.inFileSecrets = [...link.inFileSecrets];
   // (the shared server goes through no jump host)
   if (link.proxyJump && !publicOnly) out.jump = `${link.proxyJump.user}@${link.proxyJump.host}${link.proxyJump.port === 22 ? '' : `:${link.proxyJump.port}`}`;
@@ -458,7 +525,9 @@ function portalCfgOf(p) {
     if (!/^https?:$/.test(u.protocol)) return null;
     api = u.toString().replace(/\/+$/, '');
   } catch { return null; }
-  const hosts = new Set((Array.isArray(p.hosts) && p.hosts.length ? p.hosts : PORTAL_HOSTS).map((h) => String(h).trim().toLowerCase()).filter(Boolean));
+  // the hosts are the administrator's to name (MDP's code names none)
+  const hosts = new Set((Array.isArray(p.hosts) ? p.hosts : []).map((h) => String(h).trim().toLowerCase()).filter(Boolean));
+  if (!hosts.size) return null;
   return { api, hosts, header: String(p.header || 'X-Preferred-Username') };
 }
 /** Is the link read through KJPortal's read API here (the shared server, a portal host)? */
@@ -575,9 +644,9 @@ async function portalCurrent(link, force) {
 }
 
 function portalInfoOf(link) {
-  const out = { url: link.url, display: displayOf(link), branch: link.branch, path: link.path, portal: portalUrlOf(link) || undefined };
-  if (link.inFileSecrets && link.inFileSecrets.length) out.inFileSecrets = [...link.inFileSecrets];
   const s = link.asUser && portalRepoName(link) ? pstates.get(pkeyOf(link)) : null;
+  const out = { url: link.url, display: displayOf(link), branch: link.branch, path: link.path, ...pagesOf(link, s && s.commit) };
+  if (link.inFileSecrets && link.inFileSecrets.length) out.inFileSecrets = [...link.inFileSecrets];
   if (!s) return out;
   if (s.commit) {
     out.commit = s.commit;
@@ -726,6 +795,6 @@ async function publicOpen(host, port) {
 }
 
 module.exports = {
-  init, parseGitLink, remoteOf, displayOf, portalUrlOf, portalRefOf, repoKey, current, forgetProblems, infoOf,
-  list, read, stat, problemOf, isPortalLink, isPublicAddress, FRESH_MS, SECRET_FIELDS,
+  init, parseGitLink, remoteOf, displayOf, webUrlOf, commitUrlOf, cloneCommandOf, repoNameOf, repoKey, current,
+  forgetProblems, infoOf, list, read, stat, problemOf, isPortalLink, isPublicAddress, FRESH_MS, SECRET_FIELDS,
 };

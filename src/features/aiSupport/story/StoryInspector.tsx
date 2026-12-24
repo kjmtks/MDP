@@ -7,7 +7,7 @@ import type {
   KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
 } from './storyTypes';
 import { BEAT_FIELDS, fieldOf, kindColor } from './storyTypes';
-import { FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
+import { FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, noChecksWhy, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from './storyStyles';
 import { SlidePicture } from './SlidePicture';
 import { t, tRich, useLang } from '../../../i18n';
@@ -191,6 +191,19 @@ const renameRef = (p: StoryInspectorProps) => (e: StoryEntry) => {
 
 /** Why a graph cannot be changed here (a git link's), or ''. */
 const readOnlyOf = (res: StoryViewResult, path: string | null | undefined) => (path && res.knowledge.find((k) => k.path === path)?.readOnly) || '';
+const webOf = (res: StoryViewResult, path: string | null | undefined) => (path && res.knowledge.find((k) => k.path === path)?.web) || '';
+
+/** A graph read through a git link: read only here, changed in a clone of its repository (and
+ *  pushed with one's own git tool); its page on the host's web pages when MDP knows them. */
+const KgReadOnly: React.FC<{ why: string; web?: string; part: string }> = ({ why, web, part }) => {
+  useLang();
+  return (
+    <div className="mdp-story-kg-ro" data-part={`${part}-readonly`} title={why}>
+      <span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(why) })} {t('To change it, edit a clone of the repository and push it.')}
+      {web && <> · <a className="mdp-ai-link" data-part={`${part}-web`} href={web} target="_blank" rel="noopener noreferrer">{t('Open on the web')}</a></>}
+    </div>
+  );
+};
 
 // ---- the checks: ① a knowledge check's findings, ② the story check's verdicts ------------
 
@@ -211,7 +224,7 @@ function opText(op: KgOp, labelOf: (id: string) => string): string {
 }
 
 /** One finding of a knowledge check: what it says, and Apply (its operations) / Dismiss / Open again. */
-const KgFindingRow: React.FC<{ f: KgFinding; path: string; run: string; p: StoryInspectorProps }> = ({ f, path, run, p }) => {
+const KgFindingRow: React.FC<{ f: KgFinding; path: string; run: string; ro?: boolean; p: StoryInspectorProps }> = ({ f, path, run, ro, p }) => {
   useLang();
   const { view, busy } = p;
   const ops = f.ops || [];
@@ -247,7 +260,7 @@ const KgFindingRow: React.FC<{ f: KgFinding; path: string; run: string; p: Story
         </details>
       )}
       <div className="acts">
-        {f.status === 'open' && ops.length > 0 && (
+        {f.status === 'open' && ops.length > 0 && !ro && (
           <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{applyTitle}</span>}>
             <span><Button size="small" variant="outlined" disabled={busy} sx={{ textTransform: 'none', minWidth: 0, py: 0, px: 1 }} data-act="kgf-apply"
               onClick={() => void p.kgFinding(path, run, f.i, 'apply', t('apply a finding'))}>{t('Apply')}</Button></span>
@@ -271,11 +284,12 @@ const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps 
   useLang();
   const [showClosed, setShowClosed] = useState(false);
   const c = kc.check;
-  if (kc.elsewhere && !c) {
+  // a graph kept in git: MDP keeps its checks outside the repository (said, with the file)
+  const kept = kc.checksAt ? <div className="mdp-ai-muted" data-part="kg-checks-at" title={kc.checksAt}>{t('MDP keeps its checks outside the repository: {path}', { path: kc.checksAt })}</div> : null;
+  if (kc.noChecks && !c) {
     return (
-      <div className="mdp-story-kgcheck none" data-part="kg-check" data-state="elsewhere">
-        <span className="mdp-ai-muted">{t('Checked where it is kept (KJPortal) — MDP records no knowledge check in it.')}</span>
-        {kc.portal && <> · <a className="mdp-ai-link" data-part="kg-portal-checks" href={`${kc.portal}?tab=checks`} target="_blank" rel="noopener noreferrer">{t('Open its checks in KJPortal')}</a></>}
+      <div className="mdp-story-kgcheck none" data-part="kg-check" data-state="no-checks">
+        <span className="mdp-ai-muted">{t('MDP keeps no knowledge check for it: {why}.', { why: noChecksWhy(kc.noChecks) })}</span>
       </div>
     );
   }
@@ -284,6 +298,7 @@ const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps 
       <div className="mdp-story-kgcheck none" data-part="kg-check" data-state="none">
         <span className="mdp-ai-muted">{t('Not checked yet.')}</span>
         {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-check')} data-act="kg-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check it with AI…')}</button>}
+        {kept}
       </div>
     );
   }
@@ -299,19 +314,21 @@ const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps 
       </div>
       {c.overall?.line && <div className="line">「{c.overall.line}」</div>}
       {c.overall?.summary && <details className="more"><summary>{t('Summary')}</summary><div className="txt"><RichText text={c.overall.summary} block /></div></details>}
-      {open.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} p={p} />)}
+      {open.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} ro={!!kc.readOnly} p={p} />)}
       {closed.length > 0 && (
         <button type="button" className="mdp-ai-link" onClick={() => setShowClosed(!showClosed)} data-act="kg-closed">
           {showClosed ? t('Hide the applied and dismissed') : t('{n} applied or dismissed', { n: closed.length })}
         </button>
       )}
-      {showClosed && closed.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} p={p} />)}
-      {p.onAction && c.status === 'done' && !kc.elsewhere && (
+      {showClosed && closed.map((f) => <KgFindingRow key={f.i} f={f} path={kc.path} run={c.id} ro={!!kc.readOnly} p={p} />)}
+      {p.onAction && c.status === 'done' && !kc.noChecks && (
         <div className="mdp-story-row">
-          {open.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-fix')} data-act="kg-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Fix them with AI…')}</button>}
+          {open.length > 0 && !kc.readOnly && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-fix')} data-act="kg-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Fix them with AI…')}</button>}
           <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('kg-check')} data-act="kg-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check again…')}</button>
         </div>
       )}
+      {kc.readOnly && open.some((f) => (f.ops || []).length > 0) && <div className="mdp-ai-hint" data-part="kg-fix-in-clone">{t('Read only here: its findings are fixed in a clone of the repository and pushed.')}</div>}
+      {kept}
     </div>
   );
 };
@@ -423,8 +440,8 @@ const GraphOverview: React.FC<StoryInspectorProps> = (p) => {
     <div className="mdp-story-insp" data-part="graph-overview">
       <div className="mdp-story-insp-head"><span className="t">{info?.label || baseName(path)}</span></div>
       <div className="mdp-ai-muted" title={path}>{baseName(path)}{counts ? ` · ${counts}` : ''}</div>
-      {ro && <div className="mdp-story-kg-ro" data-part="kg-readonly" title={ro}><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(ro) })}{k?.portal && <> · <a className="mdp-ai-link" data-part="kg-portal" href={k.portal} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
-      {!ro && k?.inGit && <div className="mdp-ai-hint" data-part="kg-ingit">{t('Kept in git ({repo}): a change here is a change of the working tree — commit it there. Knowledge checks are made where the graph is kept.', { repo: k.inGit })}</div>}
+      {ro && <KgReadOnly why={ro} web={k?.web} part="kg" />}
+      {!ro && k?.inGit && <div className="mdp-ai-hint" data-part="kg-ingit">{t('Kept in git ({repo}): a change here is a change of the working copy — commit and push it with your git tool. MDP keeps its knowledge checks outside the repository.', { repo: k.inGit })}</div>}
       <Label>{t('Name')}</Label>
       <FieldEdit value={info?.label || ''} multiline={false} disabled={off} label={t('Name')} onCommit={(v) => { if (v.trim() && v !== info?.label) set({ label: v.trim() }, t('name')); }} />
       <Label>{t('Description')}</Label>
@@ -580,10 +597,10 @@ const Graphs: React.FC<StoryInspectorProps> = (p) => {
           <div className="mdp-ai-muted">{k.ok
             ? `${k.written} · ${t('{nodes} nodes, {edges} links', { nodes: k.nodes ?? 0, edges: k.edges ?? 0 })}${(k.levels ?? 1) > 1 ? ` · ${t('{n} levels', { n: k.levels ?? 1 })}` : ''}`
             : `${k.written} · ${k.error || t('cannot be read')}`}</div>
-          {k.readOnly && <div className="mdp-story-kg-ro" data-part="kg-readonly" title={k.readOnly}><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(k.readOnly) })}{k.portal && <> · <a className="mdp-ai-link" data-part="kg-portal" href={k.portal} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
-          {!k.readOnly && k.inGit && <div className="mdp-ai-hint" data-part="kg-ingit">{t('Kept in git ({repo}): a change here is a change of the working tree — commit it there. Knowledge checks are made where the graph is kept.', { repo: k.inGit })}</div>}
+          {k.readOnly && <KgReadOnly why={k.readOnly} web={k.web} part="kg" />}
+          {!k.readOnly && k.inGit && <div className="mdp-ai-hint" data-part="kg-ingit">{t('Kept in git ({repo}): a change here is a change of the working copy — commit and push it with your git tool. MDP keeps its knowledge checks outside the repository.', { repo: k.inGit })}</div>}
           {(k.problems || []).map((pr, j) => <div key={j} className="mdp-story-kg-problem">{pr}</div>)}
-          {k.ok && <KgCheckBox kc={(res.knowledgeChecks || []).find((x) => x.path === k.path) || { path: k.path, written: k.written, label: k.label || '', runs: [], check: null, ...(k.readOnly || k.inGit ? { elsewhere: k.readOnly || k.inGit } : {}), ...(k.portal ? { portal: k.portal } : {}) }} p={p} />}
+          {k.ok && <KgCheckBox kc={(res.knowledgeChecks || []).find((x) => x.path === k.path) || { path: k.path, written: k.written, label: k.label || '', runs: [], check: null, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.web ? { web: k.web } : {}), ...(k.checksAt ? { checksAt: k.checksAt } : {}), ...(k.noChecks ? { noChecks: k.noChecks } : {}) }} p={p} />}
         </div>
       ))}
       <div className="mdp-story-row">
@@ -910,7 +927,6 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
   const kg = n.kg;
   const ref = n.ref;
   const ro = readOnlyOf(res, kg);
-  const portal = ro ? res.knowledge.find((k) => k.path === kg)?.portal : undefined;
   const off = busy || !!ro;
   const levels = Math.max(1, ...view.map.nodes.filter((x) => x.kg === kg).map((x) => x.level || 1));
   return (
@@ -920,7 +936,7 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
         <span className="t">{n.label}</span>
       </div>
       <div className="mdp-ai-muted">#{ref} · <button type="button" className="mdp-ai-link" onClick={() => p.onOpenFile(kg)} title={kg}>{kgName(kg)}</button></div>
-      {ro && <div className="mdp-story-kg-ro" data-part="node-readonly"><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(ro) })}{portal && <> · <a className="mdp-ai-link" data-part="node-portal" href={`${portal}?n=${encodeURIComponent(ref)}`} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
+      {ro && <KgReadOnly why={ro} web={webOf(res, kg)} part="node" />}
       {n.aliases && n.aliases.length > 0 && <div className="mdp-ai-muted" data-part="aliases">{t('Former ids: {ids} (decks that name one still find it)', { ids: n.aliases.map((a) => `#${a}`).join(', ') })}</div>}
       {nodeChecks && nodeFindings.length > 0 && (
         <div className="mdp-story-kgcheck" data-part="node-findings">
@@ -1024,7 +1040,6 @@ const LinkInspector: React.FC<StoryInspectorProps & { link: Extract<StorySel, { 
   const line: KgLine = e?.line || 'solid';
   const head: KgHead = e?.head || 'end';
   const ro = readOnlyOf(res, l.kg);
-  const portal = ro ? res.knowledge.find((k) => k.path === l.kg)?.portal : undefined;
   const off = busy || !!ro;
   // the names to offer: this graph's (most used first, with the arrow they usually have), then the other graphs'
   const sugg = useMemo(() => relationSuggestions(view, l.kg), [view, l.kg]);
@@ -1038,7 +1053,7 @@ const LinkInspector: React.FC<StoryInspectorProps & { link: Extract<StorySel, { 
         <span className={`sym kg ${line}`}>{arrowSym(head, true)}</span>
         <button type="button" className="to" onClick={() => p.onSelect({ kind: 'node', key: `#${l.target}` })}>{labelOf(`#${l.target}`)}</button>
       </div>
-      {ro && <div className="mdp-story-kg-ro" data-part="link-readonly"><span aria-hidden>🔒</span> {t('Read only here: {why}', { why: roWhy(ro) })}{portal && <> · <a className="mdp-ai-link" data-part="link-portal" href={`${portal}?n=${encodeURIComponent(l.source)}`} target="_blank" rel="noopener noreferrer">{t('Open in KJPortal')}</a></>}</div>}
+      {ro && <KgReadOnly why={ro} web={webOf(res, l.kg)} part="link" />}
       <Label>{t('Relation')}</Label>
       <FieldEdit value={l.relation} multiline={false} disabled={off} label={t('Relation')} list="mdp-story-rel-list" placeholder={t('前提, 例, 一般化, 対比… (free words)')} autoFocusToken={ro ? undefined : p.titleFocus}
         onCommit={async (v) => {

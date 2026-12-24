@@ -116,9 +116,9 @@ const webspaces = require('./app/webspaces.cjs');
 const SPACES = webspaces.load(process.env.MDP_WEB_CONFIG || '');
 const MULTI = !!SPACES;
 // Read-only git links on the SHARED server (docs/spec-knowledge-graph.md §5.2): it holds
-// nobody's keys. A link to KJPortal is read through the portal's read API as the person who
-// opens it — the deployment says where: "gitPortal": {"hosts": [...], "api": "http://…"} in
-// MDP_WEB_CONFIG —; any other link only as a public HTTPS repository. The commits of public
+// nobody's keys. A link to a host the deployment names is read through that portal's read API
+// (KJPortal's) as the person who opens it — "gitPortal": {"hosts": [...], "api": "http://…"} in
+// MDP_WEB_CONFIG; without hosts named, none —; any other link only as a public HTTPS repository. The commits of public
 // repositories are kept in MDP_GIT_CACHE (default: under the system's temp — the app's own
 // folder may be read-only).
 if (MULTI) {
@@ -307,7 +307,7 @@ const vresSelf = (req, rel) => {
 const assertWritable = (req, rel) => {
   if (!MULTI) return;
   if (gitIn(req, rel, { self: true })) {
-    const e = new Error('This is inside a read-only link to a git repository: nothing in it can be changed here. Change it in the repository (KJPortal, or a clone of it).');
+    const e = new Error('This is inside a read-only link to a git repository: nothing in it can be changed here. Change it on the repository\'s host, or in a clone of it, and push it.');
     e.status = 403; throw e;
   }
   const loc = webspaces.locate(SPACES, req, rel);
@@ -942,10 +942,12 @@ app.post('/api/story', async (req, res) => {
         if (MULTI) pokeClients();
       },
       key: (rel) => storyServiceLib.targetKey(vres(req, rel)),
-      // a graph in a git link is read only; one in a git working copy is checked where it is kept
+      // a graph in a git link is read only; the knowledge checks of a graph kept in git (a
+      // link's, a clone's) are kept outside its repository
       readOnly: async (rel) => mdplink.readOnlyReasonOf(vres(req, rel)),
       inGit: async (rel) => mdplink.gitRepoOfTarget(vres(req, rel)),
-      portalUrl: async (rel) => mdplink.portalUrlOf(vres(req, rel)),
+      webUrl: async (rel) => mdplink.webUrlOf(vres(req, rel)),
+      checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vres(req, r)),
       gitCommit: async (rel) => mdplink.gitCommitOf(vres(req, rel)),
     });
     res.json(await svc.compute(req.body || {}));

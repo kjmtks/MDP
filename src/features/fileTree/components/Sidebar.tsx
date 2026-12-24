@@ -186,7 +186,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // so don't offer the menu item at all.
   // (also gates the other link-backed features: offline pinning).
   const [linksAvailable, setLinksAvailable] = useState(true);
-  // The shared server has no `.mdplink`, but reads git links (KJPortal's as the person).
+  // The shared server has no `.mdplink`, but reads git links (those of the portal it is set up
+  // for as the person, others when they are public over HTTPS).
   const [sharedServer, setSharedServer] = useState(false);
   useEffect(() => {
     if (isElectron()) return;
@@ -370,14 +371,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     } catch (e) { reportError(t('Could not check the git link.'), { detail: e }); }
   };
 
-  // The file (a knowledge graph: its graph view) or the repository in KJPortal.
-  const openInPortal = async (path: string) => {
+  // The file, folder or repository on its host's web pages (any host: app/gitLink.cjs webUrlOf).
+  const openOnWeb = async (path: string) => {
     try {
       const info = await apiClient.gitLinkInfo(path);
-      const url = info?.portal;
+      const url = info?.web;
       if (url) window.open(url, '_blank', 'noopener');
-      else notify(t('This repository is not on KJPortal.'), { severity: 'info' });
+      else notify(t('MDP does not know this repository\'s web pages: give them as "web" in the link\'s settings.'), { severity: 'info' });
     } catch (e) { reportError(t('Could not check the git link.'), { detail: e }); }
+  };
+  // A link is only read: its files are changed in a clone of the repository, with one's git tool.
+  const copyCloneCommand = async (cmd: string) => {
+    try { await navigator.clipboard.writeText(cmd); notify(t('Copied: {command}', { command: cmd }), { severity: 'info' }); }
+    catch (e) { reportError(t('Could not copy.'), { detail: e }); }
   };
 
   const handleSelect = (e: React.MouseEvent, node: FileNode) => {
@@ -1050,9 +1056,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <ListItemIcon><SyncIcon fontSize="small" /></ListItemIcon> {t('Check for a newer commit')}
           </MenuItem>
         )}
-        {ctxGitRoot && ctxGitNode?.git?.portal && (
-          <MenuItem onClick={() => { const p = contextMenu!.path; setContextMenu(null); void openInPortal(p); }}>
-            <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon> {t('Open in KJPortal')}
+        {ctxGitRoot && ctxGitNode?.git?.web && (
+          <MenuItem onClick={() => { const p = contextMenu!.path; setContextMenu(null); void openOnWeb(p); }}>
+            <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon> {t('Open on the web')}
+          </MenuItem>
+        )}
+        {ctxGitRoot && ctxGitNode?.git?.clone && (
+          <MenuItem onClick={() => { const cmd = ctxGitNode.git!.clone!; setContextMenu(null); void copyCloneCommand(cmd); }}>
+            <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon> {t('Copy the clone command')}
           </MenuItem>
         )}
         {((contextMenu?.node?.isLink && contextMenu.node.linkType === 'ssh') || (ctxIsGit && !!ctxNode?.git?.jump)) && (

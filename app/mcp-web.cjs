@@ -70,7 +70,7 @@ function mount(app, deps) {
       // inside a read-only git link (`<name>.mdpgitrepos/…`): read as this person, never written
       const g = gitTarget ? gitTarget(req, rel) : null;
       if (g) {
-        if (mode === 'w') throw new Error(`"${rel}" is inside a read-only link to a git repository: change it in the repository (KJPortal, or a clone of it).`);
+        if (mode === 'w') throw new Error(`"${rel}" is inside a read-only link to a git repository: change it on the repository's host, or in a clone of it, and push it.`);
         return g;
       }
       const loc = webspaces.locate(spaces, req, rel);
