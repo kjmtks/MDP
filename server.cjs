@@ -1178,8 +1178,13 @@ if (MULTI) {
   mcpWeb.mount(app, {
     spaces: SPACES, webspaces, walk: walkShared, lockHolder,
     pokeClients: () => pokeClients(), assetDir: publicDir,
-    // a path inside a git link: read as the person, never written (gitIn)
-    gitTarget: (req, rel) => gitIn(req, rel, { self: true }),
+    // a path inside a git link: read as the person, never written (gitIn). A path that ENDS at
+    // a link file is the folder it shows, as on the desktop (mdplink.resolve) and in the screens'
+    // routes (vres): skills.cjs and personas.cjs list a `.mdp`'s links that way. The MCP tools
+    // never act on a link file itself (fileTools refuses `.mdplink` / `.mdpgitrepos`); until
+    // 1.7.2 this passed `self: true`, and the skills of a link in `.mdp/skills` came back as
+    // ENOTDIR while the personas of one in `.mdp/personas` were left out without a word.
+    gitTarget: (req, rel) => gitIn(req, rel),
   });
   console.log(`MCP endpoint at POST /mcp${mcpRender.enabled() ? '' : ' (visual tools off: no browser)'}`);
 }
