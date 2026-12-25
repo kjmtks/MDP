@@ -108,10 +108,14 @@ export interface JobRequest {
 
 export const JOB_KIND_MINUTES: Record<string, [number, number]> = {
   knowledgeBuild: [3, 15],
+  storyTags: [2, 10],
   storyRoute: [3, 12],
+  storyPlan: [2, 10],
   storyGenerate: [5, 30],
   knowledgeCheck: [3, 15],
+  tagCheck: [2, 8],
   storyCheck: [3, 10],
+  planCheck: [2, 8],
   slideCheck: [3, 12],
   storyBuild: [3, 10],
   storyReorganize: [5, 20],

@@ -35,6 +35,7 @@ function createReviewTools(h) {
     webUrl: async (rel) => mdplink.webUrlOf(vres(baseDir, rel)),
     checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vres(baseDir, r)),
     gitCommit: async (rel) => mdplink.gitCommitOf(vres(baseDir, rel)),
+    list: async (rel) => mdplink.vfsList(vres(baseDir, rel)),
   });
   const kitStatus = typeof h.kitStatus === 'function' ? h.kitStatus : null;   // desktop only
   const noBom = (s) => { const t = String(s || ''); return t.startsWith(BOM) ? t.slice(1) : t; };
@@ -174,19 +175,19 @@ function createReviewTools(h) {
 
       case 'get_flow': {
         // The story in the old flow file's form (skills and agents written for it keep
-        // working): rendered from the deck's @story / @beat; a deck whose story is still in
+        // working): rendered from the deck's @story / @step; a deck whose story is still in
         // its retired flow file → that file.
         const deckPath = await deckPathOf(p, baseDir);
         const deck = await deckOf(baseDir, deckPath, false);
         const model = story.parseDeckStory(deck.text);
-        const has = !!(model.sheet || model.beats.length || model.branches.length);
+        const has = !!(model.sheet || model.marks.length || model.branches.length);
         if (has) {
           const v = await storyOf(baseDir).summary(deckPath, { deckText: deck.text, legacy: false });
           return {
             path: deckPath, exists: true, inDeck: true, content: story.renderFlow(deck.text),
-            steps: v.beats.map((b) => ({ n: b.n, title: b.title, slides: b.from === b.to ? [b.from] : [b.from, b.to], ...(b.question ? { question: b.question } : {}) })),
+            steps: v.steps.map((b) => ({ n: b.n, node: b.key.startsWith('#') ? `${b.key.replace(/~\d+$/, '')}${b.label && b.label !== b.key ? ` = ${b.label}` : ''}` : b.label, slides: b.from === b.to ? [b.from] : [b.from, b.to] })),
             check: v.check,
-            note: 'The story is IN the deck (@story / @beat — get_story, patch_story); this is it in the old flow file\'s form. write_flow with this text (or edits on it) rewrites the deck\'s story.',
+            note: 'The story is IN the deck (@story / @step — get_story, patch_story); this is it in the old flow file\'s form. write_flow with this text (or edits on it) rewrites the deck\'s story.',
           };
         }
         const flowText = await readFlow(baseDir, deckPath);
@@ -199,13 +200,13 @@ function createReviewTools(h) {
         const title = ((/<!--\s*@title\s+([\s\S]*?)\s*-->/.exec(splitBlocks(deck.text)[0] || '') || [])[1] || '').trim();
         return {
           path: deckPath, exists: false, template: review.flowTemplate(title),
-          note: 'No story yet. Build it with patch_story (get_story gives the notation) — or write_flow with this template filled in: each step becomes a @beat in the deck (a step naming no slide gets a new slide). A step whose audience\'s question you cannot write is a flat one: rethink it before writing slides.',
+          note: 'No story yet. Build it with patch_story (get_story gives the notation) — or write_flow with this template filled in: each step becomes @step marks in the deck, one per node its 知識 names (a step naming no slide gets a new slide), its other fields go into the story sheet. A step whose audience\'s question you cannot write is a flat one: rethink it before writing slides.',
         };
       }
 
       case 'write_flow': {
         // The whole text (`content`), or exact replacements in get_flow's text (`edits`) —
-        // either way it becomes the deck's @story / @beat / @branch (the story is replaced).
+        // either way it becomes the deck's @story / @step / @branch (the story is replaced).
         const deckPath = requireDeckPath(p.path);
         const hasContent = typeof p.content === 'string' && !!p.content.trim();
         const hasEdits = Array.isArray(p.edits) && p.edits.length > 0;
@@ -216,7 +217,7 @@ function createReviewTools(h) {
           assertUtf8Writable(cur, deckPath);
           const text = String(cur.text).replace(/\r\n?/g, '\n');
           const model = story.parseDeckStory(text);
-          const has = !!(model.sheet || model.beats.length || model.branches.length);
+          const has = !!(model.sheet || model.marks.length || model.branches.length);
           let flowText;
           let replaced;
           if (hasEdits) {
@@ -240,7 +241,7 @@ function createReviewTools(h) {
           return {
             path: deckPath, changed: true, ...res, imported: r.report, check: v.check,
             ...(replaced != null ? { replaced } : {}), ...(flowFile ? { flowFile } : {}),
-            note: 'Written into the deck as @story / @beat / @branch (get_story shows them; patch_story edits one beat without rewriting the rest).',
+            note: 'Written into the deck as @story / @step / @branch (get_story shows them; patch_story edits one step without rewriting the rest).',
           };
         });
       }
@@ -341,9 +342,9 @@ function createReviewTools(h) {
   async function summary(baseDir, deckPath, text) {
     const [file, sum] = await Promise.all([readReview(baseDir, deckPath), storyOf(baseDir).summary(deckPath, { deckText: text }).catch(() => null)]);
     const counts = review.countItems(file);
-    const st = sum && (sum.check.beats || sum.check.legacyFlow) ? sum.check : null;
+    const st = sum && (sum.check.steps || sum.check.legacyFlow) ? sum.check : null;
     if (!counts.total && !st) return null;
-    return { ...(counts.total ? { review: counts } : {}), ...(st ? { story: { ...st, note: st.legacyFlow && !st.beats ? 'The story is still in the old flow file: patch_story importFlow moves it in.' : 'get_story / analyze_story for the findings.' } } : {}) };
+    return { ...(counts.total ? { review: counts } : {}), ...(st ? { story: { ...st, note: st.legacyFlow && !st.steps ? 'The story is still in the old flow file: patch_story importFlow moves it in.' : st.oldBeats ? 'The story is in the old @beat form: patch_story convertBeats rewrites it as steps.' : 'get_story / analyze_story for the findings.' } } : {}) };
   }
 
   return { handles: (m) => METHODS.has(m), handle, summary, audienceIndex };

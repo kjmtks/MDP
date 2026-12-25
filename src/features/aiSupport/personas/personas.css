@@ -115,3 +115,23 @@
 .mdp-persona-scale-anchors { margin: 4px 0 0; padding-left: 0; list-style: none; font-size: 12px; color: var(--app-text-muted); }
 .mdp-persona-scale-anchors li { margin: 1px 0; }
 .mdp-persona-scale-anchors b { display: inline-block; min-width: 2.2em; text-align: right; margin-right: 6px; color: var(--app-text); font-variant-numeric: tabular-nums; }
+/* the route's steps over their pages: each step's plan (care ●○○, slides, minutes, additions) */
+.mdp-plan { --story-route: #e8590c; --story-tag: #7e57c2; }
+.mdp-plan-stepbar { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 5px 10px; border-bottom: 1px solid var(--app-border); font-size: 12px; background: color-mix(in srgb, var(--story-route) 5%, transparent); }
+.mdp-plan-steprow td { border-top: 1px solid var(--app-border); background: color-mix(in srgb, var(--story-route) 6%, var(--app-bg-panel)); }
+.mdp-plan-steprow.current td { background: color-mix(in srgb, var(--story-route) 14%, var(--app-bg-panel)); }
+.mdp-plan-steprow.skel td { opacity: 0.8; }
+.mdp-plan-table td.mdp-plan-page.step { cursor: pointer; font-weight: 600; display: table-cell; }
+.mdp-plan-page.step .mdp-story-badge { margin-right: 5px; vertical-align: 1px; }
+.mdp-plan-page.step .nm { color: var(--app-text); }
+.mdp-plan-page.step .tg { margin-left: 5px; font-size: 10px; color: var(--story-tag); letter-spacing: -1px; }
+.mdp-plan-table td.mdp-plan-stepcell { text-align: left; white-space: normal; }
+.mdp-plan-stepline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mdp-plan-verdict { font-weight: 700; font-size: 12px; }
+.mdp-plan-verdict.v-fits { color: #2e7d32; }
+.mdp-plan-verdict.v-more, .mdp-plan-verdict.v-less { color: #ef8f00; }
+.mdp-plan-verdict.v-rethink { color: #d32f2f; }
+.mdp-plan-branchrow td { border-top: 1px dashed var(--story-route); color: var(--app-text-secondary); }
+.mdp-plan-table td.mdp-plan-page.branch { cursor: pointer; max-width: none; }
+.mdp-plan-row.under td.mdp-plan-page { padding-left: 22px; }
+.mdp-plan-steppop .mdp-story-badge { margin-right: 4px; }

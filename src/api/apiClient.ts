@@ -473,7 +473,7 @@ export const apiClient = {
   },
 
   // The story of a deck and its knowledge graphs (app/storyService.cjs): the deck's
-  // @story / @beat / @branch read against its .kg.json files with the analysis (view),
+  // @story / @step / @branch read against its .kg.json files with the analysis (view),
   // story edits computed for the editor (apply), graph edits written at once (kgApply,
   // kgWrite — refused over a file changed meanwhile), the map's layout (positions).
   storyCompute: async <T = StoryResult>(req: StoryRequest): Promise<T> => {

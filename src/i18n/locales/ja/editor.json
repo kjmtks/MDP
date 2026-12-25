@@ -599,7 +599,7 @@
   "メモ note": "メモ",
   "用語 term": "用語",
   "読み reading": "読み",
-  "A beat of the deck's story — click to expand": "デッキのストーリーの段です．クリックで開きます．",
+  "A beat of the deck's story (the old form: the Story panel converts it to steps) — click to expand": "デッキのストーリーの段です（古い形です．ストーリーのパネルでステップに書き換えられます）．クリックで開きます．",
   "A branch of the deck's story (slides off the route) — click to expand": "デッキのストーリーの脇道（道筋から外れるスライド）です．クリックで開きます．",
   "The deck's story sheet — click to expand": "デッキの筋書きです．クリックで開きます．",
   "Read-only git link: {where}": "読み取り専用の git リンク：{where}",
@@ -672,5 +672,7 @@
   "This server reads the repositories of the portal it is set up for as you, and other repositories only when they are public over HTTPS.": "このサーバーは，設定されたポータルのリポジトリはあなたとして読み，ほかのリポジトリは HTTPS で公開されているときだけ読みます．",
   "{name} is editing this file": "{name} がこのファイルを編集しています",
   "Web pages (optional)": "ウェブのページ（任意）",
-  "For “Open on the web”. Empty: the host’s own, where MDP knows it (GitHub, GitLab, Bitbucket, Codeberg). Another host: its software (github, gitlab, gitea or bitbucket), or an address with {repo} {branch} {path} {kind} (blob or tree). none: no web pages.": "「ウェブで開く」に使います．空のときは，MDP が知っているホスト（GitHub，GitLab，Bitbucket，Codeberg）のページです．ほかのホストでは，そのソフトウェアの名前（github，gitlab，gitea，bitbucket）か，{repo} {branch} {path} {kind}（blob か tree）を含むアドレスを書きます．none と書くと，ウェブのページを使いません．"
+  "For “Open on the web”. Empty: the host’s own, where MDP knows it (GitHub, GitLab, Bitbucket, Codeberg). Another host: its software (github, gitlab, gitea or bitbucket), or an address with {repo} {branch} {path} {kind} (blob or tree). none: no web pages.": "「ウェブで開く」に使います．空のときは，MDP が知っているホスト（GitHub，GitLab，Bitbucket，Codeberg）のページです．ほかのホストでは，そのソフトウェアの名前（github，gitlab，gitea，bitbucket）か，{repo} {branch} {path} {kind}（blob か tree）を含むアドレスを書きます．none と書くと，ウェブのページを使いません．",
+  "Step": "ステップ",
+  "A step of the deck's story: the knowledge node the route visits here — click to expand": "デッキのストーリーのステップです：道筋がここでたどる知識のノードです．クリックで開きます．"
 }

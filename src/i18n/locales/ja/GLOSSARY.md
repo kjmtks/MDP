@@ -63,6 +63,13 @@
 | satisfaction / comfort / mastery | 満足度 / 話しやすさ / 習熟度 |
 | briefing | ブリーフィング |
 | story / story graph / main line / node | ストーリー / ストーリーグラフ / 本筋 / ノード |
+| step (of a story's route: one node, numbered in the deck's order) / route / story sheet / side path / branch (slides off the route) | ステップ / 道筋 / 筋書き / 枝 / 脇道 |
+| beat (the story's old form, before steps) | 段（古い形を言うときだけ） |
+| the phases of making a deck (knowledge graph, tagging, route, slide plan, slides, trial and error) | 名前（知識グラフ / タグ付け / 道筋 / スライド計画 / スライド / 試行錯誤）で言う．道筋の「ステップ」と呼ばない |
+| tag (what a deck does with a node) / its kinds goal, include, review, known / a kind of the deck's own | タグ / ゴール，含める，おさらい，既知 / デッキ独自の種類（"Review" は文脈 `tag kind` で「おさらい」．パネルの Review は「レビュー」） |
+| keywords (a graph node's own `tags` field) | キーワード（デッキのタグと区別する） |
+| a step's plan / care (light, normal, careful) / additions / the deck's time | 計画 / 丁寧さ（軽く，ふつう，丁寧） / 追加 / デッキの時間 |
+| tag check / plan check / the lectures before | タグのチェック / 計画のチェック / 前の回 |
 | knowledge graph / relation (an edge, named in free words) / level (1 = the trunk) / line / head | 知識グラフ / 関係 / 階層（1 が幹） / 線 / 矢じり |
 | strategy | ストラテジ |
 | paradigm / slide paradigm | パラダイム / スライドパラダイム |

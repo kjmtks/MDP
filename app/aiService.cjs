@@ -2,9 +2,11 @@
 // The file side of the AI panels (2026-12-17): personas (app/personas.cjs), slide
 // paradigms (skills.cjs listGuides — `<cdir>/paradigm/<name>/PARADIGM.md`), the
 // deck's plan directives (app/deckPlan.cjs), the persona checks' runs (app/personaChecks.cjs,
-// in `<deck minus .md>.ai.json` → checks), the story checks (app/storyChecks.cjs, → checks.story:
-// does the route hold?) and the slide checks (app/slideChecks.cjs, → checks.slides: do the
-// slides carry it?) — the knowledge checks live in the graphs (app/storyService.cjs) —,
+// in `<deck minus .md>.ai.json` → checks), the tag checks (app/tagChecks.cjs, → checks.tags:
+// are the tags right for the audience?), the story checks (app/storyChecks.cjs, → checks.story:
+// does the route hold?), the plan checks (app/planChecks.cjs, → checks.plan: does the slide plan
+// fit?) and the slide checks (app/slideChecks.cjs, → checks.slides: do the slides carry it?) —
+// the knowledge checks live in the graphs (app/storyService.cjs) —,
 // the generation strategies (app/strategy.cjs:
 // `<cdir>/strategy/<name>.json` + the built-ins; their runs in the .ai.json → strategy)
 // and the AI jobs (app/aiJobs.cjs). ONE implementation for every caller —
@@ -29,6 +31,8 @@ const jobKinds = require('./aiJobKinds.cjs');
 const checks = require('./personaChecks.cjs');
 const storyChecks = require('./storyChecks.cjs');
 const slideChecks = require('./slideChecks.cjs');
+const tagChecks = require('./tagChecks.cjs');
+const planChecks = require('./planChecks.cjs');
 const knowledgeChecks = require('./knowledgeChecks.cjs');
 const strategy = require('./strategy.cjs');
 const story = require('./story.cjs');
@@ -38,6 +42,13 @@ const { splitBlocks } = require('./deckBlocks.cjs');
 const { withLock, targetKey, aiPathFor } = require('./storyService.cjs');
 
 const { PARADIGM_DIR, PARADIGM_FILE } = skills;
+// the checks kept in the deck's records that a strategy's check step needs (`TYPES[type].check`)
+const DECK_CHECKS = {
+  tags: { lib: tagChecks, what: 'tag check', tool: 'tag' },
+  story: { lib: storyChecks, what: 'story check', tool: 'story' },
+  plan: { lib: planChecks, what: 'plan check', tool: 'plan' },
+  slides: { lib: slideChecks, what: 'slide check', tool: 'slide' },
+};
 const BOM = '\uFEFF';
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
 const flat = (rel) => String(rel).replace(/[\\/]/g, '__');
@@ -546,9 +557,11 @@ function createAiService(io) {
     },
   };
 
-  // ---- the story check (app/storyChecks.cjs: does the route hold for its audience?) and the
-  // slide check (app/slideChecks.cjs: do the slides carry the story?) — both in the deck's
-  // records (checks.story / checks.slides), the same operations
+  // ---- the tag check (app/tagChecks.cjs: are the tags right for the audience?), the story check
+  // (app/storyChecks.cjs: does the route hold for its audience?), the plan check
+  // (app/planChecks.cjs: does the slide plan fit?) and the slide check (app/slideChecks.cjs: do
+  // the slides carry the story?) — all in the deck's records (checks.tags / .story / .plan /
+  // .slides), the same operations
   const deckCheckOps = (lib, what, listTool, recordTool) => {
     const runOfLib = (ai, id, deck) => {
       const run = lib.findRun(ai, String(id || ''));
@@ -573,13 +586,13 @@ function createAiService(io) {
         const [ai, text] = await Promise.all([readAiJson(aiPathFor(deck), false), deckTextOf(req, deck)]);
         return lib.view(runOfLib(ai, req.run, deck), text);
       },
-      // a new run (the AI's start_…): the beats to read and the procedure
+      // a new run (the AI's start_…): the steps to read and the procedure
       async start(req) {
         const deck = deckOk(req.deck);
         const text = await deckTextOf(req, deck);
         return mutateAi(deck, (ai) => {
           const previous = lib.runsOf(ai)[0] || null;
-          const run = lib.newRun({ deck, text, beats: req.beats, by: req.by, job: req.job, lang: req.lang, onlyChanged: !!req.onlyChanged, previous });
+          const run = lib.newRun({ deck, text, steps: req.steps != null ? req.steps : req.beats, nodes: req.nodes, by: req.by, job: req.job, lang: req.lang, onlyChanged: !!req.onlyChanged, previous });
           lib.putRun(ai, run);
           return { run: lib.summary(run), ...lib.instructionsOf(run) };
         });
@@ -588,7 +601,7 @@ function createAiService(io) {
         const deck = deckOk(req.deck);
         return mutateAi(deck, (ai) => {
           const run = runOfLib(ai, req.run, deck);
-          const r = lib.record(run, { beats: req.beats, sheet: req.sheet, overall: req.overall, done: !!req.done });
+          const r = lib.record(run, { steps: req.steps != null ? req.steps : req.beats, nodes: req.nodes, sheet: req.sheet, missing: req.missing, budget: req.budget, overall: req.overall, done: !!req.done });
           return { run: run.id, ...r, metrics: lib.summary(run).metrics, ...(r.errors ? { recordWith: recordTool } : {}) };
         });
       },
@@ -600,6 +613,8 @@ function createAiService(io) {
   };
   const storyCheckOps = deckCheckOps(storyChecks, 'story check', 'get_story_checks', 'record_story_check');
   const slideCheckOps = deckCheckOps(slideChecks, 'slide check', 'get_slide_checks', 'record_slide_check');
+  const tagCheckOps = deckCheckOps(tagChecks, 'tag check', 'get_tag_checks', 'record_tag_check');
+  const planCheckOps = deckCheckOps(planChecks, 'plan check', 'get_plan_checks', 'record_plan_check');
 
   // ---- generation strategies (app/strategy.cjs) -------------------------------------
   // The files: `<cdir>/strategy/<name>.json` over the chain (a nearer .mdp's file of the
@@ -654,7 +669,7 @@ function createAiService(io) {
     const live = {};
     const blocks = splitBlocks(String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
     try {
-      // the deck's story (@story / @beat) with the graphs it routes through
+      // the deck's story (@story / @step) with the graphs it routes through
       const model = story.parseDeckStory(String(text || ''));
       const kgs = [];
       for (const w of (model.knowledge ? model.knowledge.paths : [])) {
@@ -664,7 +679,7 @@ function createAiService(io) {
         kgs.push(m && m.ok ? { written: w, path: p, ok: true, model: m } : { written: w, path: p, ok: false, error: 'unreadable' });
       }
       live.kg = kgs.filter((k) => k.ok).map((k) => ({ path: k.path, written: k.written, model: k.model }));
-      if (model.sheet || model.beats.length || model.branches.length) {
+      if (model.sheet || model.marks.length || model.branches.length || model.tagDirs.length) {
         const a = story.analyzeStory(model, kgs, review.slideFacts(model.blocks.map((b) => b.text)));
         live.story = { errors: a.summary.errors, warnings: a.summary.warnings };
       }
@@ -701,7 +716,7 @@ function createAiService(io) {
       else if (h) parts[kind] = { id: h.check.id, metrics: h.check.metrics, personas: {}, targets: [], located: [] };
     }
     // the story check / the slide check: the one this run made, else (named in `use`) the newest
-    for (const [key, kind, lib] of [['storyCheck', 'story', storyChecks], ['slideCheck', 'slides', slideChecks]]) {
+    for (const [key, kind, lib] of [['tagCheck', 'tags', tagChecks], ['storyCheck', 'story', storyChecks], ['planCheck', 'plan', planChecks], ['slideCheck', 'slides', slideChecks]]) {
       if (!uses.includes(key)) continue;
       const h = strategy.lastCheckOf(run, kind);
       let full = h ? lib.findRun(ai, h.check.id) : null;
@@ -893,21 +908,19 @@ function createAiService(io) {
           const m = { graphs: picked.length, findings: 0, open: 0, major: 0, minor: 0, nit: 0 };
           for (const x of picked) { const mm = knowledgeChecks.metrics(x.r); for (const k of ['findings', 'open', 'major', 'minor', 'nit']) m[k] += mm[k]; }
           check = { id: picked.map((x) => x.r.id).join(',') || 'none', kind: 'knowledge', status: open.length ? 'running' : 'done', metrics: m };
-        } else if (run.status === 'running' && t && (t.check === 'story' || t.check === 'slides')) {
-          const lib = t.check === 'story' ? storyChecks : slideChecks;
-          const what = t.check === 'story' ? 'story check' : 'slide check';
-          const tool = t.check === 'story' ? 'story' : 'slide';
+        } else if (run.status === 'running' && t && DECK_CHECKS[t.check]) {
+          const { lib, what, tool } = DECK_CHECKS[t.check];
           let c = null;
           if (req.check) {
             c = lib.findRun(ai, String(req.check));
             if (!c) throw Object.assign(new Error(`No ${what} "${req.check}" on this deck.`), { status: 404 });
           } else {
             c = lib.runsOf(ai).find((r) => Date.parse(r.at) >= since) || null;
-            if (!c) throw new Error(`Step "${step.id}" is the ${what}: none was started since the step began — start_${tool}_check {path: "${deck}"${run.job ? `, job: "${run.job}"` : ''}}, record every beat (record_${tool}_check … done: true), then finish the step with check: <its run id>.`);
+            if (!c) throw new Error(`Step "${step.id}" is the ${what}: none was started since the step began — start_${tool}_check {path: "${deck}"${run.job ? `, job: "${run.job}"` : ''}}, record every ${tool === 'tag' ? 'tagged node' : 'step of the route'} (record_${tool}_check … done: true), then finish the strategy's step with check: <its run id>.`);
           }
           if (c.status !== 'done' && !req.force) {
-            const left = c.beats.filter((b) => !b.skipped && !c.records[b.id]).map((b) => b.id);
-            throw new Error(`The ${what} ${c.id} is not finished${left.length ? `: beat(s) ${left.join(', ')} still to record` : ''} (record_${tool}_check … done: true). Pass force: true to go on with what is recorded.`);
+            const left = (c.steps || c.nodes || []).filter((b) => !b.skipped && !c.records[b.key]).map((b) => b.n);
+            throw new Error(`The ${what} ${c.id} is not finished${left.length ? `: ${c.nodes ? 'node' : 'step'}(s) ${story.numsText(left)} still to record` : ''} (record_${tool}_check … done: true). Pass force: true to go on with what is recorded.`);
           }
           check = { id: c.id, kind: t.check, status: c.status, metrics: lib.summary(c).metrics };
         } else if (run.status === 'running' && t && t.check) {
@@ -1053,7 +1066,7 @@ function createAiService(io) {
     },
   };
 
-  const AREAS = { personas: personaOps, paradigms: paradigmOps, plan: planOps, checks: checkOps, storyChecks: storyCheckOps, slideChecks: slideCheckOps, strategy: strategyOps, jobs: jobOps };
+  const AREAS = { personas: personaOps, paradigms: paradigmOps, plan: planOps, checks: checkOps, storyChecks: storyCheckOps, slideChecks: slideCheckOps, tagChecks: tagCheckOps, planChecks: planCheckOps, strategy: strategyOps, jobs: jobOps };
   async function compute(req) {
     const r = req || {};
     const area = AREAS[r.area];

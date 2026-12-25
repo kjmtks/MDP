@@ -8,7 +8,7 @@ import {
   type ReviewStatus, type SlideChange, type SlideFact,
 } from './reviewModel';
 import { t, translate, useLang } from '../../i18n';
-import type { PresenterBeat, StorySummaryResult } from '../aiSupport/story/storyTypes';
+import type { PresenterStep, StorySummaryResult } from '../aiSupport/story/storyTypes';
 
 /** Bridge relay → the open deck's review was written by an MCP tool. */
 export const REVIEW_CHANGED_EVENT = 'mdp-review-changed';
@@ -41,9 +41,9 @@ export interface DeckReview {
   facts: SlideFact[];
   /** Every item located on the deck as it is now (the panel filters). */
   items: LocatedItem[];
-  /** The deck's story (its @beat marks, app/storyService.cjs `summary`): the beats the
+  /** The deck's story (its @step marks, app/storyService.cjs `summary`): the steps the
    *  presenter shows and the check the AI review box reads. null = not read yet / none. */
-  story: { beats: PresenterBeat[]; check: StoryCheck } | null;
+  story: { steps: PresenterStep[]; check: StoryCheck } | null;
   /** The folder's audience and slide skills — what an AI review reads (the panel's
    *  "AI review" box checks them). */
   audience: { name: string; primary?: boolean; configDir: string }[];
@@ -73,7 +73,7 @@ const NO_DIRS: string[] = [];
 const NO_PERSONAS: DeckReview['audience'] = [];
 
 /** The review of the previewed deck: its findings (kept in the deck's records — read and
- *  written as `<deck>.review.json`), snapshots and story (the deck's @beat marks) — read
+ *  written as `<deck>.review.json`), snapshots and story (the deck's @step marks) — read
  *  again when an MCP tool writes them (REVIEW_CHANGED_EVENT), when the window gets the
  *  focus back, and after every change made here (a read-modify-write, so an AI's findings
  *  written meanwhile are kept). The story also a moment after the slides change, from the
@@ -109,7 +109,7 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
       if (pathRef.current !== deck || my !== storySeq.current) return;
       knownKg.current = { ...(full ? {} : knownKg.current), ...(r.kgTexts || {}) };
       if (full) legacyRef.current = !!r.check.legacyFlow;
-      else r.check.legacyFlow = legacyRef.current && !r.check.beats;
+      else r.check.legacyFlow = legacyRef.current && !r.check.steps;
       setStory({ deck, sum: r });
     } catch {
       if (pathRef.current === deck && my === storySeq.current) setStory({ deck, sum: null });
@@ -248,7 +248,7 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
 
   const items = useMemo(() => (file ? listItems(file, facts, 'all') : []), [file, facts]);
   const storyNow = story && story.deck === deckPath && story.sum ? story.sum : null;
-  const storyOut = useMemo(() => (storyNow ? { beats: storyNow.beats, check: storyNow.check } : null), [storyNow]);
+  const storyOut = useMemo(() => (storyNow ? { steps: storyNow.steps, check: storyNow.check } : null), [storyNow]);
 
   const audience = current ? current.audience : NO_PERSONAS;
   const skills = current ? current.skills : NO_DIRS;

@@ -1,5 +1,5 @@
 // The story's file side (2026-12-20): a deck's story lives IN the deck (`@story:` /
-// `@beat:` / `@branch:`, app/story.cjs) and points into knowledge graphs, `.kg.json`
+// `@step:` / `@branch:`, app/story.cjs) and points into knowledge graphs, `.kg.json`
 // files anywhere in the workspace (app/knowledge.cjs). This service reads the graphs a
 // deck names, gives the view (the map, the route, the analysis), computes a deck edit
 // (the caller applies it — the editor as one undo step, or the MCP bridge's
@@ -19,6 +19,8 @@ const kgLib = require('./knowledge.cjs');
 const review = require('./review.cjs');
 const storyChecks = require('./storyChecks.cjs');
 const slideChecks = require('./slideChecks.cjs');
+const tagChecks = require('./tagChecks.cjs');
+const planChecks = require('./planChecks.cjs');
 const knowledgeChecks = require('./knowledgeChecks.cjs');
 const personaChecks = require('./personaChecks.cjs');
 const strategy = require('./strategy.cjs');
@@ -64,6 +66,22 @@ const lf = (s) => String(s == null ? '' : s).replace(/^\uFEFF/, '').replace(/\r\
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = () => { const d = new Date(); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; };
 const flat = (rel) => String(rel).replace(/[\\/]/g, '__');
+
+// the decks before a deck (earlierOf): at most the nearest EARLIER_MAX are read; a folder's
+// listing and a deck's text are kept a while (a deck behind an SSH link is read over the
+// network) — a text by its size and time where the listing gives them, else EARLIER_TTL
+const EARLIER_MAX = 40;
+const EARLIER_TTL = 60 * 1000;
+const earlierLists = new Map();
+const earlierDecksCache = new Map();
+const keep = (map, k, v, max = 400) => {
+  map.delete(k);
+  map.set(k, v);
+  while (map.size > max) map.delete(map.keys().next().value);
+};
+const DECK_FILE_RE = /\.slide\.md$/i;
+// 第2回 before 第10回, 02 before 10: numbers read as numbers
+const nameOrder = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
 
 const cleanRel = (p, what) => {
   const rel = String(p || '').replace(/\\/g, '/').replace(/^\.\/+/, '');
@@ -247,7 +265,7 @@ function createStoryService(io) {
 
   /** The retired flow file beside the deck, when the deck has no story yet. */
   async function legacyFlowOf(deckPath, model) {
-    if (model.sheet || model.beats.length || model.branches.length) return null;
+    if (model.sheet || model.marks.length || model.branches.length) return null;
     const flowPath = review.flowPathFor(deckPath);
     const f = await readFmt(flowPath);
     if (!f || !f.text.trim()) return null;
@@ -265,8 +283,93 @@ function createStoryService(io) {
     }
     : { written: k.written, path: k.path, ok: false, error: k.error, ...(k.readOnly ? { readOnly: k.readOnly } : {}), ...(k.web ? { web: k.web } : {}) });
 
+  // ---- the decks before this one (2026-12-25, the author: whether a persona knows a node
+  // depends on what the lectures BEFORE this slide taught): the decks of the same folder that
+  // come before this one in the folder's order (numbers read as numbers) and name one of its
+  // graphs — what each did with each node. Read for the tags' findings and the checks.
+
+  /** A folder's entries, kept EARLIER_TTL (a deck behind an SSH link is listed over the network). */
+  async function listOf(dir) {
+    let lkey = null;
+    try { lkey = key(dir); } catch { lkey = null; }
+    const hit = lkey && earlierLists.get(lkey);
+    if (hit && Date.now() - hit.at < EARLIER_TTL) return hit.entries;
+    const entries = await io.list(dir);
+    if (lkey) keep(earlierLists, lkey, { at: Date.now(), entries: Array.isArray(entries) ? entries : [] });
+    return Array.isArray(entries) ? entries : [];
+  }
+
+  /** What one earlier deck did with the nodes: {title, graphs: [paths], nodes: {key: [how]}},
+   *  its refs resolved through `idx` (this deck's graphs: an old id is found by its new one). */
+  async function earlierDeckOf(path, entry, idx) {
+    let dkey = null;
+    try { dkey = key(path); } catch { dkey = null; }
+    const sig = entry && (entry.size != null || entry.mtime != null) ? `${entry.size}:${entry.mtime}` : '';
+    const hit = dkey && earlierDecksCache.get(dkey);
+    let parsed = hit && ((sig && hit.sig === sig) || (!sig && Date.now() - hit.at < EARLIER_TTL)) ? hit.parsed : null;
+    if (!parsed) {
+      const f = await readFmt(path);
+      if (!f) return null;
+      parsed = { text: f.text, title: titleOf(f.text) };
+      if (dkey) keep(earlierDecksCache, dkey, { sig, at: Date.now(), parsed });
+    }
+    const m = story.parseDeckStory(parsed.text);
+    const graphs = (m.knowledge ? m.knowledge.paths : []).map((w) => story.resolveKgPath(path, w)).filter(Boolean);
+    story.resolveAliases(m, idx);
+    const nodes = {};
+    const put = (e, how) => {
+      if (!e || !e.ref) return;
+      const k = `#${e.ref}`;
+      if (!nodes[k]) nodes[k] = [];
+      if (!nodes[k].includes(how)) nodes[k].push(how);
+    };
+    if (!m.noRoute) for (const s of m.steps) { put(s.entry, 'step'); for (const p of s.sidePaths) p.path.forEach((e) => put(e, 'side')); }
+    for (const k of m.tags.kinds) if (k.builtin) k.entries.forEach((e) => put(e, k.builtin));
+    for (const x of m.branches) x.knowledge.forEach((e) => put(e, 'branch'));
+    return { title: parsed.title, graphs, nodes };
+  }
+
+  /** `context.earlier` for storyView / analyzeStory — null when it cannot be told (no listing
+   *  here, the folder unreadable, the deck names no graph). */
+  async function earlierOf(deckPath, kgs) {
+    if (!io.list) return null;
+    const mine = new Set((kgs || []).filter((k) => k && k.ok && k.path).map((k) => k.path));
+    if (!mine.size) return null;
+    const cut = deckPath.lastIndexOf('/');
+    const dir = cut >= 0 ? deckPath.slice(0, cut) : '';
+    const name = deckPath.slice(cut + 1);
+    let entries;
+    try { entries = await listOf(dir); } catch { return null; }
+    const before = entries.filter((e) => e && !e.isDir && DECK_FILE_RE.test(e.name) && e.name !== name && nameOrder.compare(e.name, name) < 0)
+      .sort((a, b) => nameOrder.compare(a.name, b.name));
+    const out = { decks: [], nodes: {} };
+    if (!before.length) return { ...out, note: 'No deck comes before this one in its folder.' };
+    const taken = before.slice(-EARLIER_MAX);
+    const idx = story.kgIndex(kgs);
+    let other = 0;
+    let unread = 0;
+    for (const e of taken) {
+      const p = dir ? `${dir}/${e.name}` : e.name;
+      let d = null;
+      try { d = await earlierDeckOf(p, e, idx); } catch { d = null; }
+      if (!d) { unread++; continue; }
+      if (!d.graphs.some((g) => mine.has(g))) { other++; continue; }
+      const i = out.decks.length;
+      out.decks.push({ path: p, title: d.title || e.name.replace(DECK_FILE_RE, '') });
+      for (const [k, how] of Object.entries(d.nodes)) {
+        if (!out.nodes[k]) out.nodes[k] = [];
+        out.nodes[k].push({ deck: i, how });
+      }
+    }
+    const notes = [];
+    if (before.length > taken.length) notes.push(`only the ${taken.length} nearest of the ${before.length} decks before this one were read`);
+    if (other) notes.push(`${other} deck${other > 1 ? 's' : ''} before this one name${other > 1 ? '' : 's'} none of its knowledge graphs: what ${other > 1 ? 'they' : 'it'} covered is not known here`);
+    if (unread) notes.push(`${unread} deck${unread > 1 ? 's' : ''} before this one could not be read`);
+    return notes.length ? { ...out, note: `${notes.join('; ')}.`.replace(/^./, (c) => c.toUpperCase()) } : out;
+  }
+
   /** The deck's story: the map (graph nodes and the deck's own entries, the route, the
-   *  side paths), beats, branches, each slide's beat, the analysis — and the graphs read
+   *  side paths), steps, branches, each slide's step, the analysis — and the graphs read
    *  (`kgTexts`: the texts read now, for the caller to pass back as `known`). */
   async function view(deckPath0, opts = {}) {
     const deckPath = deckRel(deckPath0);
@@ -279,10 +382,11 @@ function createStoryService(io) {
     const stored = ai.story && ai.story.positions && typeof ai.story.positions === 'object' ? ai.story.positions : {};
     const positions = opts.positions && typeof opts.positions === 'object' ? opts.positions : stored;
     const legacy = opts.legacy === false ? null : await legacyFlowOf(deckPath, model);
+    const earlier = opts.earlier === false ? null : await earlierOf(deckPath, kgs);
     const out = {
       deck: deckPath,
       deckTitle: titleOf(text),
-      view: story.storyView(text, kgs, positions),
+      view: story.storyView(text, kgs, positions, earlier ? { earlier } : {}),
       knowledge: kgs.map(kgSummary),
       kgTexts: fresh,
       positions,
@@ -301,6 +405,10 @@ function createStoryService(io) {
     }
     const lastStory = storyChecks.runsOf(ai)[0] || null;
     const lastSlides = slideChecks.runsOf(ai)[0] || null;
+    const lastTags = tagChecks.runsOf(ai)[0] || null;
+    const lastPlan = planChecks.runsOf(ai)[0] || null;
+    const tgc = lastTags ? tagChecks.view(lastTags, text) : null;
+    const plc = lastPlan ? planChecks.view(lastPlan, text) : null;
     const pc = personaChecks.checksOf(ai);
     const stc = lastStory ? storyChecks.view(lastStory, text) : null;
     const sc = lastSlides ? slideChecks.view(lastSlides, text) : null;
@@ -309,12 +417,14 @@ function createStoryService(io) {
     const runs = strategy.runsOf(ai);
     out.storyCheck = stc;
     out.slideCheck = sc;
-    // per slide (as it is now) who falls short in the newest audience check — the strip and a beat show it
+    out.tagCheck = tgc;
+    out.planCheck = plc;
+    // per slide (as it is now) who falls short in the newest audience check — the strip and a step show it
     out.audienceShort = aud ? aud.metrics.perSlide.filter((x) => x.short.length).map((x) => {
       const l = aud.located.find((y) => y.slide === x.slide);
       return l && l.now ? { slide: l.now, short: x.short, ...(l.changed ? { changed: true } : {}) } : null;
     }).filter(Boolean) : [];
-    out.flow = flowStatus({ view: out, knowledgeChecks: out.knowledgeChecks, storyCheck: stc, slideCheck: sc, audience: aud, presenter: pres, strategy: runs[0] ? strategy.runSummary(runs[0]) : null });
+    out.flow = flowStatus({ view: out, knowledgeChecks: out.knowledgeChecks, tagCheck: tgc, storyCheck: stc, planCheck: plc, slideCheck: sc, audience: aud, presenter: pres, strategy: runs[0] ? strategy.runSummary(runs[0]) : null });
     out.kgChanges = await seenChanges(deckPath, model, kgs, fresh, ai);
     return out;
   }
@@ -398,7 +508,7 @@ function createStoryService(io) {
   }
 
   /** What the review's readiness check and the presenter need, without the map: the
-   *  beats with their slides and question / insight / link, and the analysis's counts. */
+   *  steps with their slides and nodes, and the analysis's counts. */
   async function summary(deckPath0, opts = {}) {
     const deckPath = deckRel(deckPath0);
     const text = await deckTextOf(deckPath, opts.deckText);
@@ -409,8 +519,8 @@ function createStoryService(io) {
     const legacy = opts.legacy === false ? null : await legacyFlowOf(deckPath, model);
     return {
       deck: deckPath,
-      beats: story.presenterBeats(text),
-      check: { beats: a.summary.beats, errors: a.summary.errors, warnings: a.summary.warnings, inNoBeat: a.summary.slidesInNoBeat, legacyFlow: !!legacy },
+      steps: story.presenterSteps(text, kgs),
+      check: { steps: a.summary.steps, errors: a.summary.errors, warnings: a.summary.warnings, inNoStep: a.summary.slidesInNoStep, ...(a.summary.oldBeats ? { oldBeats: a.summary.oldBeats } : {}), legacyFlow: !!legacy, ...(a.summary.tagged ? { tagged: a.summary.tagged } : {}), ...(a.summary.noRoute ? { noRoute: true } : {}) },
       kgTexts: fresh,
     };
   }
@@ -437,7 +547,8 @@ function createStoryService(io) {
     if (opts.view !== false) {
       const model = story.parseDeckStory(r.text);
       const { kgs, fresh } = await readGraphs(deckPath, model.knowledge ? model.knowledge.paths : [], opts.known || {});
-      out.view = story.storyView(r.text, kgs, opts.positions && typeof opts.positions === 'object' ? opts.positions : await positionsOf(deckPath));
+      const earlier = opts.earlier === false ? null : await earlierOf(deckPath, kgs);
+      out.view = story.storyView(r.text, kgs, opts.positions && typeof opts.positions === 'object' ? opts.positions : await positionsOf(deckPath), earlier ? { earlier } : {});
       out.knowledge = kgs.map(kgSummary);
       out.kgTexts = fresh;
     }
@@ -453,7 +564,7 @@ function createStoryService(io) {
     if (!f) return { deck: deckPath, flow: flowPath, retired: false, note: 'No flow file.' };
     const disk = await readFmt(deckPath);
     const m = disk ? story.parseDeckStory(disk.text) : null;
-    if (!m || !(m.sheet || m.beats.length || m.branches.length)) {
+    if (!m || !(m.sheet || m.marks.length || m.branches.length)) {
       throw new Error(`The deck "${deckPath}" on disk has no story yet — save it with its story first; "${flowPath}" is kept.`);
     }
     if (!io.remove) throw new Error('story: this caller cannot remove files.');
@@ -837,7 +948,7 @@ function createStoryService(io) {
   }
 
   return {
-    view, summary, apply, retireFlow, setPositions, positionsOf, readAi, kgView, kgApply, kgWrite, readGraphs, compute, kgSeenConfirm,
+    view, summary, apply, retireFlow, setPositions, positionsOf, readAi, kgView, kgApply, kgWrite, readGraphs, compute, kgSeenConfirm, earlierOf,
     kgCheckStart, kgCheckRecord, kgCheckDecide, kgCheckApply, kgCheckRemove, kgChecks, graphView, kgEdit, kgCheckEdit,
   };
 }

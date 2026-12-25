@@ -69,9 +69,9 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
       const v = valueOf(c.metrics as Record<string, unknown>, metricOf[c.kind]);
       if (v == null) continue;
       const m = c.metrics;
-      // the story and slide checks count beats, the persona checks slide × persona
+      // the story and slide checks count steps (an older run: beats), the persona checks slide × persona
       const met = c.kind === 'story' ? m.sound ?? 0 : m.met ?? 0;
-      const cells = c.kind === 'story' || c.kind === 'slides' ? m.beats ?? 0 : m.cells ?? 0;
+      const cells = c.kind === 'story' || c.kind === 'slides' ? m.steps ?? m.beats ?? 0 : m.cells ?? 0;
       by[c.kind].set(c.round, { round: c.round, value: v, met, cells, mastery: m.mastery ?? null }); // the last of a round
     }
     const list = (k: Series) => [...by[k].values()].sort((a, b) => a.round - b.round);
@@ -208,8 +208,8 @@ const RunTrend: React.FC<{ run: RunView; meta: StrategyMeta | null }> = ({ run, 
         {hv && hover != null && (
           <div className="mdp-strat-tip" style={{ left: Math.min(x(hover) + 10, width - 220), top: 4 }} role="status">
             <div className="mdp-strat-tip-head">{t('Round {n}', { n: hover })}</div>
-            {hv.s && <div><svg width="10" height="10" aria-hidden><path d={TRI(5, 5.5)} className="mdp-strat-mk-s" /></svg> {tRich('Story check <0>{value}</0> · {met} of {cells} beats hold', { 0: <b /> }, { value: fmtMetric('share', hv.s.value), met: hv.s.met, cells: hv.s.cells })}</div>}
-            {hv.l && <div><svg width="10" height="10" aria-hidden><path d={DIA(5, 5)} className="mdp-strat-mk-l" /></svg> {tRich('Slide check <0>{value}</0> · {met} of {cells} beats carried', { 0: <b /> }, { value: fmtMetric('share', hv.l.value), met: hv.l.met, cells: hv.l.cells })}</div>}
+            {hv.s && <div><svg width="10" height="10" aria-hidden><path d={TRI(5, 5.5)} className="mdp-strat-mk-s" /></svg> {tRich('Story check <0>{value}</0> · {met} of {cells} steps hold', { 0: <b /> }, { value: fmtMetric('share', hv.s.value), met: hv.s.met, cells: hv.s.cells })}</div>}
+            {hv.l && <div><svg width="10" height="10" aria-hidden><path d={DIA(5, 5)} className="mdp-strat-mk-l" /></svg> {tRich('Slide check <0>{value}</0> · {met} of {cells} steps carried', { 0: <b /> }, { value: fmtMetric('share', hv.l.value), met: hv.l.met, cells: hv.l.cells })}</div>}
             {hv.a && <div><svg width="10" height="10" aria-hidden><circle cx="5" cy="5" r="4" className="mdp-strat-mk-a" /></svg> {tRich('Audience <0>{value}</0> · {met} of {cells} above target', { 0: <b /> }, { value: fmtMetric('share', hv.a.value), met: hv.a.met, cells: hv.a.cells })}</div>}
             {hv.p && <div><svg width="10" height="10" aria-hidden><rect x="1" y="1" width="8" height="8" className="mdp-strat-mk-p" /></svg> {hv.p.mastery != null
               ? tRich('Presenter <0>{value}</0> · comfortable {met} of {cells} · mastery {mastery}', { 0: <b /> }, { value: fmtMetric('share', hv.p.value), met: hv.p.met, cells: hv.p.cells, mastery: hv.p.mastery })

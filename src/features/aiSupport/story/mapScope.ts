@@ -1,18 +1,19 @@
 // Which nodes of the story's map are drawn. The story's own nodes always (what the route
 // and its side paths touch, the story sheet's goals and what it assumes, the deck's own
-// words, an #id no graph has); of the graphs' other nodes: those one link from the route
-// ('near'), those down to a level (a number — the author: levels are the trunk roads and
+// words, an #id no graph has, every node the deck tags); of the graphs' other nodes: those one
+// link from the route ('near'), those one link from a tagged node ('tagged' — the scope of the
+// tag stage), those down to a level (a number — the author: levels are the trunk roads and
 // the private roads, finer detail further down), or all of them ('all'). An OPENED node
 // that is drawn draws every node it is linked to, and again for an opened one among them
 // (≡ the portal's views: app/kgFormat.cjs visible). Kept apart from StoryMap.tsx, a lazy
 // chunk, so that the panel can count without loading it.
 import type { StoryView } from './storyTypes';
 
-export type MapScope = 'near' | 'all' | number;
+export type MapScope = 'near' | 'tagged' | 'all' | number;
 
-/** A stored scope ('near' | 'all' | 'level:N'). */
+/** A stored scope ('near' | 'tagged' | 'all' | 'level:N'). */
 export function parseScope(s: string | null): MapScope | null {
-  if (s === 'near' || s === 'all') return s;
+  if (s === 'near' || s === 'tagged' || s === 'all') return s;
   const m = /^level:(\d+)$/.exec(s || '');
   return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
@@ -43,14 +44,16 @@ function neighbours(view: StoryView): Map<string, Set<string>> {
   return adj;
 }
 
+const isTagged = (n: StoryView['map']['nodes'][number]) => !!(n.deckTags && n.deckTags.length);
+
 export function shownKeys(view: StoryView, scope: MapScope, opened: readonly string[] = []): Set<string> {
-  if (scope === 'all' || (scope === 'near' && !view.beats.length)) return new Set(view.map.nodes.map((n) => n.key));
+  if (scope === 'all' || (scope === 'near' && !view.steps.length) || (scope === 'tagged' && !view.map.nodes.some(isTagged))) return new Set(view.map.nodes.map((n) => n.key));
   const keys = new Set<string>();
-  for (const n of view.map.nodes) if (n.visits.length || n.sideOf.length || n.assumed || n.goal || n.local || n.missing) keys.add(n.key);
+  for (const n of view.map.nodes) if (n.visits.length || n.sideOf.length || n.assumed || n.goal || n.local || n.missing || isTagged(n)) keys.add(n.key);
   const adj = neighbours(view);
-  if (scope === 'near') {
+  if (scope === 'near' || scope === 'tagged') {
     for (const n of view.map.nodes) {
-      if (!n.visits.length) continue;
+      if (scope === 'near' ? !n.visits.length : !isTagged(n)) continue;
       for (const y of adj.get(n.key) || []) keys.add(y);
     }
   } else {

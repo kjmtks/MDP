@@ -154,7 +154,7 @@ const StepNode: React.FC<NodeProps<FlowNode>> = ({ data, selected }) => {
       {(s.type === 'audienceCheck' || s.type === 'presenterCheck') && (s.personas?.length || s.onlyChanged) ? (
         <div className="mdp-strat-uses">{s.personas?.length ? s.personas.join(', ') : t('planned personas')}{s.onlyChanged ? ` · ${t('changed slides')}` : ''}</div>
       ) : null}
-      {(s.type === 'storyCheck' || s.type === 'slideCheck') && s.onlyChanged ? <div className="mdp-strat-uses">{t('changed beats')}</div> : null}
+      {(s.type === 'storyCheck' || s.type === 'slideCheck') && s.onlyChanged ? <div className="mdp-strat-uses">{t('changed steps')}</div> : null}
       {!done && !branch && <Handle type="source" position={Position.Bottom} id="next" className="mdp-strat-h src" isConnectable={data.editable} title={t('Drag: where this step goes on to')} />}
       {branch && <Handle type="source" position={Position.Bottom} id="then" className="mdp-strat-h src yes" isConnectable={data.editable} style={{ left: '30%' }} title={t('Drag: where it goes when the condition holds')} />}
       {branch && <Handle type="source" position={Position.Bottom} id="else" className="mdp-strat-h src no" isConnectable={data.editable} style={{ left: '70%' }} title={t('Drag: where it goes otherwise')} />}

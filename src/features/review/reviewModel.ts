@@ -404,7 +404,7 @@ export function stepOfSlides(flow: Flow, facts: SlideFact[]): number[] {
 export type ReadinessFix = 'loop' | 'loop + you' | 'you' | 'optional';
 export interface ReadinessCheck { item: string; ok: boolean; fix?: ReadinessFix; note: string }
 /** The deck's story as the readiness check reads it (storyCompute `summary`'s `check`). */
-export interface StoryCheck { beats: number; errors: number; warnings: number; inNoBeat: number; legacyFlow: boolean }
+export interface StoryCheck { steps: number; errors: number; warnings: number; inNoStep: number; oldBeats?: number; legacyFlow: boolean; tagged?: number; noRoute?: boolean }
 export interface ReadinessInput {
   personas?: { name: string; primary?: boolean; configDir: string }[];
   skills?: string[];
@@ -423,14 +423,21 @@ export function readinessChecks({ personas = [], skills = [], story = null, last
     skills.length
       ? { item: 'skills', ok: true, note: skills.join(', ') }
       : { item: 'skills', ok: false, fix: 'optional', note: 'No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.' },
-    // the deck's story (@story / @beat in the deck — app/story.cjs)
-    !story || !story.beats
+    // the deck's story (@story / @step in the deck — app/story.cjs)
+    // a deck without a route (@plan 道筋なし) has its story in its tags alone
+    !story || (!story.steps && !(story.noRoute && story.tagged))
       ? (story && story.legacyFlow
         ? { item: 'story', ok: false, fix: 'loop', note: 'The story is still in the old flow file: the loop moves it into the deck first (patch_story importFlow).' }
         : { item: 'story', ok: false, fix: 'loop', note: 'No story in the deck: the loop has the reviser write one from the deck first (patch_story).' })
-      : story.errors || story.inNoBeat
-        ? { item: 'story', ok: false, fix: 'loop', note: `${story.beats} beat(s): ${[story.errors ? `${story.errors} error(s)` : '', story.inNoBeat ? `${story.inNoBeat} slide(s) in no beat` : ''].filter(Boolean).join('; ')}` }
-        : { item: 'story', ok: true, note: story.warnings ? `${story.beats} beat(s), ${story.warnings} warning(s)` : `${story.beats} beat(s), clean` },
+      : story.oldBeats
+        ? { item: 'story', ok: false, fix: 'loop', note: `The story is in the old form (${story.oldBeats} @beat mark(s)): the loop converts it first (patch_story convertBeats).` }
+        : story.noRoute && !story.steps
+          ? (story.errors
+            ? { item: 'story', ok: false, fix: 'loop', note: `No route, ${story.tagged} tagged node(s): ${story.errors} error(s)` }
+            : { item: 'story', ok: true, note: story.warnings ? `No route, ${story.tagged} tagged node(s), ${story.warnings} warning(s)` : `No route, ${story.tagged} tagged node(s), clean` })
+          : story.errors || story.inNoStep
+            ? { item: 'story', ok: false, fix: 'loop', note: `${story.steps} step(s): ${[story.errors ? `${story.errors} error(s)` : '', story.inNoStep ? `${story.inNoStep} slide(s) on no step` : ''].filter(Boolean).join('; ')}` }
+            : { item: 'story', ok: true, note: story.warnings ? `${story.steps} step(s), ${story.warnings} warning(s)` : `${story.steps} step(s), clean` },
     lastSnapshot
       ? { item: 'snapshot', ok: true, note: `last: "${lastSnapshot.label}" (${lastSnapshot.at})` }
       : { item: 'snapshot', ok: false, fix: 'loop', note: 'None yet: the loop takes one before it starts.' },

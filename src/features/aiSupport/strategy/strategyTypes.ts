@@ -80,8 +80,9 @@ export interface StrategyMeta {
 // ---- runs ---------------------------------------------------------------------------
 export interface CheckSnapshot {
   cells?: number; planned?: number; met?: number; metShare?: number; weightedMet?: number; meanShortfall?: number; mean?: number; mastery?: number | null; lowMastery?: number[]; prepMinutes?: number;
-  /** the story check and the slide check count beats */
-  beats?: number; recorded?: number; partly?: number; unmet?: number; short?: number;
+  /** the story check and the slide check count steps (a run recorded before the route was made
+   *  of steps counted beats) */
+  steps?: number; beats?: number; recorded?: number; partly?: number; unmet?: number; short?: number;
   sound?: number; weak?: number; broken?: number; soundShare?: number;
   /** the knowledge check counts findings */
   graphs?: number; findings?: number; open?: number; major?: number;
@@ -181,12 +182,12 @@ export function fmtMetric(unit: string | undefined, v: number | null | undefined
  *  'meta', in English): marked here for the dictionary, shown through t().
  *  KEEP IN STEP with TYPES and METRICS in app/strategy.cjs. */
 export const META_WORDS = [
-  N_('Knowledge graph'), N_('Build up the knowledge graphs the deck routes through: the nodes it needs (content, sources) and the prerequisite links.'),
+  N_('Knowledge graph'), N_('Build up the knowledge graphs the deck routes through: the nodes it needs (content, sources, a level) and the relations between them, named in words.'),
   N_('Knowledge check'), N_('An AI checks the knowledge graphs themselves: wrong content, missing knowledge, links, granularity, sources.'),
   N_('Story'), N_('Build or revise the deck\'s story (its route through the knowledge graphs), reflecting the checks\' results.'),
-  N_('Story check'), N_('An AI walks the story as its audience, without the slides: does each beat hold (its question, knowledge, insight, link), are the goals reached.'),
+  N_('Story check'), N_('An AI walks the story as its audience, without the slides: does each step of the route hold (does it follow from the step before, is what it needs visited or known), are the goals reached.'),
   N_('Make the slides'), N_('Make or revise the slides so that they follow the story.'),
-  N_('Slide check'), N_('Do the slides carry the story: for each beat, the knowledge, question, device, insight and link it names.'),
+  N_('Slide check'), N_('Do the slides carry the story: for each step, its node, why it comes after the step before, and what the story sheet says about that point.'),
   N_('Audience check'), N_('Each audience persona the deck is for predicts how it takes each slide.'),
   N_('Presenter check'), N_('The presenter persona: can they give each slide comfortably, and what must they learn first.'),
   N_('Review round'), N_('One round of the reviewer and the reviser (the review findings on the slides).'),
@@ -204,12 +205,12 @@ export const META_WORDS = [
   N_('Presenter: slides below ready (mastery < 60)'),
   N_('Knowledge check: open findings'),
   N_('Knowledge check: open major findings'),
-  N_('Story check: beats that hold'),
-  N_('Story check: beats that are weak or broken'),
-  N_('Story check: beats where the chain breaks'),
-  N_('Slide check: beats whose slides carry them'),
-  N_('Slide check: beats not fully carried (partly or unmet)'),
-  N_('Slide check: beats not carried (no slides yet, or slides that do something else)'),
+  N_('Story check: steps that hold'),
+  N_('Story check: steps that are weak or broken'),
+  N_('Story check: steps where the chain breaks'),
+  N_('Slide check: steps whose slides carry them'),
+  N_('Slide check: steps not fully carried (partly or unmet)'),
+  N_('Slide check: steps not carried (no slides yet, or slides that do something else)'),
   N_('Story: errors in its analysis'),
   N_('Story: warnings in its analysis'),
   N_('Review: open findings'),

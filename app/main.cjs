@@ -1404,7 +1404,7 @@ ipcMain.handle('glossaryEdit', async (event, args) => {
   return { path: a.path, updated: r.updated, added: r.added, removed: r.removed, missing: r.missing, created: r.created, glossary: { ...glossaryLib.parseGlossary(r.text, parts.name), path: a.path, configDir: parts.cdir } };
 });
 
-// The story of a deck (app/storyService.cjs): `@story:` / `@beat:` / `@branch:` in the
+// The story of a deck (app/storyService.cjs): `@story:` / `@step:` / `@branch:` in the
 // deck, routed through knowledge graphs (`.kg.json` anywhere in the workspace). The view,
 // a deck edit computed for the editor (one undo step), a graph's edits, the map's layout
 // in the deck's records, a retired flow file moved into the deck. The renderer never
@@ -1422,6 +1422,8 @@ const storyService = storyServiceLib.createStoryService({
   webUrl: (rel) => mdplink.webUrlOf(vresolve(rel)),
   checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vresolve(r)),
   gitCommit: (rel) => mdplink.gitCommitOf(vresolve(rel)),
+  // the decks before a deck in its folder (what the lectures before it covered: the tags' findings)
+  list: (rel) => mdplink.vfsList(vresolve(rel)),
 });
 ipcMain.handle('storyCompute', async (event, req) => {
   if (!currentBaseDir) throw new Error('No workspace is open.');

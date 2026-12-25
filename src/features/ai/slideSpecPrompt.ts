@@ -266,32 +266,52 @@ block on a single slide OVERRIDES the global one for that slide; an EMPTY block
 - The deck's STORY (invisible; the Story panel draws it; get_story / patch_story write
   it for you, analyze_story checks it). It is a ROUTE through KNOWLEDGE GRAPHS — JSON
   Graph files (\`*.kg.json\`) anywhere in the workspace, shared by decks (get_knowledge /
-  patch_knowledge edit them; a relation is free text, one starting with 前提 /
-  prerequisite / requires / depends on = the source must come first). On the META page:
-  \`<!-- @knowledge ../知識/統計.kg.json -->\` (the graphs; relative to the deck's folder,
-  \`/x\` = from the workspace root; several with commas) and the story sheet
-  \`<!-- @story: … -->\` (free Markdown; its \`- ゴール: #id, …\` = the nodes the audience
-  should leave with, \`- 前提: #var（前回の授業で扱った）\` = what they already know — no
-  slide needed for it). On a SLIDE, a BEAT of the route — it runs from this slide to the
-  slide before the next @beat / @branch:
+  patch_knowledge edit them; a relation is free words — the story check reads them). On
+  the META page: \`<!-- @knowledge ../知識/統計.kg.json -->\` (the graphs; relative to the
+  deck's folder, \`/x\` = from the workspace root; several with commas) and the story sheet
+  \`<!-- @story: … -->\` (free Markdown — the scene, the audience's questions, what should
+  land, the conclusion). The TAGS, also on the meta page, say what this deck does with each
+  node:
   \`\`\`
-  <!-- @beat: 2 群の母平均の差を検定する {test}
-  - 知識: #mean-diff, #t-test
-  - 問い: 2 つの工場の電池の寿命は違うと言えるか
-  - 腹落ち: 差を標準誤差で割れば，前回の t 分布で判断できる
-  - つなぎ: 同じ電池を 2 回測ったら？
+  <!-- @tag ゴール: #ttest -->
+  <!-- @tag 含める: #se, #t-dist, #df -->
+  <!-- @tag おさらい: #sd -->
+  <!-- @tag 既知: #mean（前回の授業）, #var -->
+  <!-- @tag 発展（時間があれば触れる）: #welch -->
+  \`\`\`
+  ゴール = where the talk arrives, 含める = taught here, おさらい = known already and
+  recalled briefly, 既知 = assumed known (no slide needed for it; 前提 is the same); a kind
+  of the deck's own carries its meaning in brackets; English: goal, include, review, known.
+  A node may have several tags; a note in brackets after a node says how. What the
+  audience knows depends on the lectures before (get_story → \`earlier\`). The sheet's old
+  \`- ゴール:\` / \`- 前提:\` lines are read as tags. The PLAN: \`<!-- @plan 60 分 -->\` on the
+  meta page = the deck's budget (\`道筋なし\` there = the deck has no route: its slides follow
+  the tags alone).
+  On a SLIDE, a STEP of the route: ONE node, from this slide to the slide before the next
+  step's:
+  \`\`\`
+  <!-- @step: #se -->
+  <!-- @plan 丁寧，3 枚，8 分
+  - 演習: 標準誤差を手で計算する（2 分）
+  -->
+  <!-- @step: #clt
+  - 枝: #non-normal（質疑で聞かれたら）
   -->
   \`\`\`
-  Fields (each optional; English labels too — knowledge, question, device, insight,
-  link, time, kind, side): 知識 (the graph nodes it takes up, \`#id\` from a graph or
-  plain words for a local item, comma-separated, in order), 問い (the audience's
-  question here), 仕掛け (the device), 腹落ち (what should land), つなぎ (the question
-  it leaves for the next beat), 時間, 種類 (free text), 枝 \`#a → #b（label）\` (a side
-  path drawn dashed: kept in mind, no slide of its own). \`{id}\` after the title = a
-  stable id (else b1, b2… by place). The route never forks: beats follow one another
-  in slide order. Slides OFF the route (an aside, backup slides): \`<!-- @branch:
-  補足: 対応のある場合 {x1}\` + \`- から: test\` (the beat it leaves from) + \`- 用途: 質問が出たら\`
-  + \`-->\`. Write \`-->\` inside a value as \`--&gt;\`.
+  A step's \`@plan\` (right after its @step) = how carefully its node is explained (軽く /
+  ふつう / 丁寧), how many slides it takes in all (0 = it shares a slide), its minutes and
+  what is added (演習, 補足, 小テスト, 予想 … — free words, minutes in brackets); without
+  one, the care its node's tags suggest (ゴール → 丁寧, 含める → ふつう, おさらい / 既知
+  → 軽く). The node: \`#id\` from a graph, \`#id（note）\`, or plain words for this deck's own (drawn
+  in a dotted box). Steps are numbered by the slides' order (several on one slide in the
+  order written); a node visited twice has two numbers. A step has no fields — the
+  audience's question, what should land and the link to the next belong to the sheet and
+  the script; its only lines are side paths \`- 枝: #a → #b（label）\` from its node (drawn
+  dashed: kept in mind, no slide of its own). The route never forks. Slides OFF the route
+  (an aside, backup slides): \`<!-- @branch: 補足: 対応のある場合 {x1}\` + \`- から: #test\`
+  (the step it leaves from: its number or its node) + \`- 用途: 質問が出たら\` + \`-->\`.
+  Write \`-->\` inside a value as \`--&gt;\`. MDP ≤ 1.6 wrote \`<!-- @beat: title\` with
+  several nodes and fields: still read, rewritten as steps by patch_story convertBeats.
 
 ## In-slide builds (step-by-step reveals)
 

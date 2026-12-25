@@ -8,6 +8,12 @@ import { notify, reportError } from '../../../components/error/errorReporter';
 import { PersonaAvatar } from './PersonaAvatar';
 import { useAiChangeVersion } from './usePersonas';
 import type { PlanChange, PlanSetResult, PlanTarget, PlanView } from './personaTypes';
+import { useStory } from '../story/useStory';
+import { BudgetField, PlanVerdict, StepPlanEditor } from '../story/StepPlanEditor';
+import { PLAN_VERDICT_MARK, PLAN_VERDICT_NAMES, TAG_MARK, tagText } from '../story/storyText';
+import { planJobs } from '../story/storyJobs';
+import { requestAiJob } from '../jobs/aiJobRequest';
+import type { StoryBranch, StoryStep } from '../story/storyTypes';
 import './personas.css';
 import { t, tRich, useLang } from '../../../i18n';
 
@@ -59,7 +65,13 @@ function rowsOf(v: PlanView): Row[] {
  *  `@presenter-persona`, `@paradigm` — on the meta page = the deck's default, on a
  *  slide = that slide's own); app/deckPlan.cjs reads and writes them, so a cell
  *  changed here is one undoable edit in the editor. Faded = inherited, bold = written
- *  on that page. */
+ *  on that page.
+ *  The route's STEPS head their pages (2026-12-25, the author: スライド計画 — 補足や演習などの
+ *  追加，1つのノードをどのくらいの丁寧さで解説するか，何枚使うかの設計): each step's plan — how
+ *  carefully its node is explained (●○○), its slides (0 = it shares a slide), its minutes, what
+ *  is added — written as <!-- @plan … --> by patch_story setPlan (app/story.cjs, through the
+ *  Story panel's useStory); the deck's time is its meta page's @plan. Slides off the route are
+ *  the branches'. */
 export const SlidePlanSection: React.FC = () => {
   useLang();
   const p = usePreview();
@@ -70,7 +82,10 @@ export const SlidePlanSection: React.FC = () => {
   const version = useAiChangeVersion(PERSONA_OR_PARADIGM);
   const [state, setState] = useState<{ key: string; view: PlanView | null; error: string | null }>({ key: '', view: null, error: null });
   const [pop, setPop] = useState<{ el: HTMLElement; row: Row; col: Col } | null>(null);
+  const [stepPop, setStepPop] = useState<{ el: HTMLElement; key: string } | null>(null);
   const slides = p.slides;
+  // the route's steps and their plans (the same reading as the Story panel's)
+  const story = useStory(ai, slides);
   const key = deck ? `${deck}\n${chainKey}` : '';
   // read again when the deck is parsed again (its text changed), or a persona / paradigm
   useEffect(() => {
@@ -93,11 +108,52 @@ export const SlidePlanSection: React.FC = () => {
 
   const editable = ai?.deckText() != null;
   const rows = rowsOf(view);
+  const sv = story.res && story.res.deck === deck ? story.res.view : null;
+  const pc = story.res && story.res.deck === deck ? story.res.planCheck || null : null;
+  const routed = !!sv && sv.steps.length > 0 && !sv.noRoute;
+  const stepsAt = new Map<number, StoryStep[]>();
+  const branchesAt = new Map<number, StoryBranch[]>();
+  if (routed && sv) {
+    for (const s of sv.steps) stepsAt.set(s.slide, [...(stepsAt.get(s.slide) || []), s]);
+    for (const x of sv.branches) branchesAt.set(x.slide, [...(branchesAt.get(x.slide) || []), x]);
+  }
+  type Item = { type: 'page'; row: Row } | { type: 'step'; s: StoryStep } | { type: 'branch'; x: StoryBranch };
+  const items: Item[] = [];
+  for (const row of rows) {
+    if (row.slide > 0) {
+      for (const x of branchesAt.get(row.slide) || []) items.push({ type: 'branch', x });
+      for (const s of stepsAt.get(row.slide) || []) items.push({ type: 'step', s });
+    }
+    items.push({ type: 'page', row });
+  }
+  const planned = routed && sv ? sv.steps.filter((s) => s.plan?.slides != null) : [];
+  const plannedSlides = planned.reduce((a, s) => a + (s.plan?.slides || 0), 0);
+  const nowSlides = planned.reduce((a, s) => a + (s.slideCount ?? s.slides.length), 0);
+  const toRealize = planned.filter((s) => (s.plan?.slides as number) > (s.slideCount ?? s.slides.length)).length;
+  const budget = sv?.plan?.budget ?? null;
+  const minutes = sv?.plan?.minutes || 0;
+  const nowOf = new Map((pc?.located || []).filter((l) => l.now).map((l) => [l.now as string, l.key]));
+  const planShort = pc ? pc.located.filter((l) => l.now && pc.records[l.key] && pc.records[l.key].verdict !== 'fits').length + (pc.budget && pc.budget.verdict !== 'fits' ? 1 : 0) : 0;
+  const planNotCovered = pc ? pc.changedSteps.length + pc.unchecked.length : 0;
+  const current = (p.currentSlideIndex ?? -1) + 1;
+  const curStep = routed && sv ? sv.steps.find((s) => s.slides.includes(current))?.key || null : null;
+  const deckName = deck.split('/').pop() || deck;
+  const askPlan = (kind: 'plan' | 'planFix' | 'planCheck' | 'planCheckChanged') => {
+    if (!sv) return;
+    requestAiJob({ ...planJobs(deckName, planShort)[kind], deck, lang: sv.lang });
+  };
+  const realize = async () => {
+    const r = await story.apply([{ op: 'realizePlan' }], t('prepare the slides of the plan'));
+    const z = r?.report?.realized;
+    if (!r || !z) return;
+    const added = z.added.reduce((a, x) => a + x.added, 0);
+    notify(added ? t('{n} empty slide(s) added for the plan.', { n: added }) : t('Every step has the slides its plan asks for.'));
+    if (z.skipped.length) reportError(t('Not prepared: step(s) {steps} share a slide with the next step — give each a slide of its own first.', { steps: z.skipped.map((x) => x.n).join(', ') }), { severity: 'warning' });
+  };
   const known = new Set(view.personas.audience.map((x) => x.name.toLowerCase()));
   // the folder's audience personas, then names the deck uses that the folder lacks
   const extra = [...new Set(rows.flatMap((r) => r.audience.map((a) => a.name)).filter((n) => !known.has(n.toLowerCase())))];
   const cols = [...view.personas.audience.map((x) => ({ name: x.name, persona: x })), ...extra.map((name) => ({ name, persona: null }))];
-  const current = (p.currentSlideIndex ?? -1) + 1;
   const ja = /[぀-ヿ一-鿿]/.test(view.slides.map((s) => s.heading).join(''));
 
   const apply = async (row: Row, change: PlanChange) => {
@@ -143,6 +199,42 @@ export const SlidePlanSection: React.FC = () => {
           <button type="button" className="mdp-ai-link" onClick={() => ai?.openFile(deck)}>{t('Open')}</button>
         </div>
       )}
+      {sv && (
+        <div className="mdp-plan-stepbar" data-part="plan-bar">
+          {sv.noRoute
+            ? <span className="mdp-ai-hint" data-part="plan-no-route">{t('This deck goes without a route (tags only): there is no plan per step — its slides are checked node by node against the tags.')}</span>
+            : !sv.steps.length
+              ? <span className="mdp-ai-hint" data-part="plan-no-steps">{tRich('No route yet: the plan is made per step of the route. <0>Draw it in the Story panel</0>.', { 0: <button type="button" className="mdp-ai-link" onClick={() => showAiPanel('story')} /> })}</span>
+              : (
+                <span data-part="plan-total">
+                  {planned.length
+                    ? t('Planned {planned} slides, now {now}', { planned: plannedSlides, now: nowSlides })
+                    : t('No step has a plan yet')}
+                  {planned.length > 0 && planned.length < sv.steps.length && <span className="mdp-ai-muted"> · {t('{planned} of {steps} steps planned', { planned: planned.length, steps: sv.steps.length })}</span>}
+                  {minutes > 0 && <> · {budget != null ? t('{minutes} of {budget} min', { minutes: Math.round(minutes * 10) / 10, budget }) : t('{n} min', { n: Math.round(minutes * 10) / 10 })}</>}
+                  {sv.plan?.over && <span className="mdp-story-over"> ⚠ {t('over the time')}</span>}
+                  {pc && pc.status === 'done' && <span className="mdp-ai-muted" data-part="plan-check-sum" title={pc.overall?.line || ''}> · {t('Plan check: {fits} of {steps} fit', { fits: pc.metrics.fits, steps: pc.metrics.steps })}{planNotCovered ? ` · ✎ ${t('{n} not covered', { n: planNotCovered })}` : ''}</span>}
+                  {pc && pc.status === 'running' && <span className="mdp-ai-muted"> · {t('Plan check: recording…')}</span>}
+                </span>
+              )}
+          <div style={{ flex: 1 }} />
+          {!sv.noRoute && (
+            <span className="mdp-ai-row" style={{ gap: 4 }}>
+              <span className="mdp-ai-muted">{t('Time for the deck')}</span>
+              <BudgetField value={budget} disabled={story.busy || !editable} onCommit={(v) => void story.apply([{ op: 'setDeckPlan', minutes: v }], t('time for the deck'))} />
+              <span className="mdp-ai-muted">{t('min')}</span>
+            </span>
+          )}
+          {routed && toRealize > 0 && <button type="button" className="mdp-ai-link" disabled={story.busy || !editable} onClick={() => void realize()} data-act="plan-realize">{toRealize === 1 ? t('Prepare the slides the plan asks for (1 step)') : t('Prepare the slides the plan asks for ({n} steps)', { n: toRealize })}</button>}
+          {routed && (
+            <span className="mdp-ai-row" style={{ gap: 8 }}>
+              <button type="button" className="mdp-ai-link" onClick={() => askPlan('plan')} data-act="plan-ai"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Plan the slides with AI…')}</button>
+              {planned.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => askPlan(pc && planNotCovered ? 'planCheckChanged' : 'planCheck')} data-act="plan-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{pc && planNotCovered ? t('Check the changed steps of the plan again…') : pc ? t('Check the plan again…') : t('Check the plan with AI…')}</button>}
+              {planShort > 0 && <button type="button" className="mdp-ai-link" onClick={() => askPlan('planFix')} data-act="plan-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{planShort === 1 ? t('Change the plan where it does not fit with AI (1)…') : t('Change the plan where it does not fit with AI ({n})…', { n: planShort })}</button>}
+            </span>
+          )}
+        </div>
+      )}
       {!view.personas.audience.length && !view.personas.presenter.length && (
         <div className="mdp-ai-pad mdp-ai-hint">
           {tRich('This folder has no personas yet. <0>Make them in Personas</0>.', { 0: <button type="button" className="mdp-ai-link" onClick={() => showAiPanel('personas')} /> })}
@@ -167,8 +259,44 @@ export const SlidePlanSection: React.FC = () => {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr key={row.slide} className={`mdp-plan-row${row.slide === 0 ? ' deck' : ''}${row.slide === current ? ' current' : ''}${row.hidden ? ' hidden' : ''}`} data-slide={row.slide}>
+            {items.map((it) => {
+              const span = 1 + Math.max(cols.length, 1) + 2;
+              if (it.type === 'branch') {
+                const x = it.x;
+                return (
+                  <tr key={`b-${x.id}`} className="mdp-plan-branchrow" data-branch={x.id}>
+                    <td colSpan={span} className="mdp-plan-page branch" onClick={() => p.gotoSlide?.(x.slide - 1)}>
+                      ⑂ {x.title || t('(untitled)')} <span className="mdp-ai-hint">{t('off the route')}{x.purpose ? ` — ${x.purpose}` : ''}</span>
+                    </td>
+                  </tr>
+                );
+              }
+              if (it.type === 'step') {
+                const s = it.s;
+                const was = nowOf.get(s.key);
+                const rec = was && pc ? pc.records[was] || null : null;
+                const tags = s.deckTags || [];
+                return (
+                  <tr key={`s-${s.key}`} className={`mdp-plan-steprow${s.key === curStep ? ' current' : ''}${s.skeleton ? ' skel' : ''}`} data-step={s.key}>
+                    <td className="mdp-plan-page step" onClick={() => p.gotoSlide?.(s.slide - 1)}
+                      title={[`${s.n}. ${s.entry.label || s.entry.raw}`, ...tags.map(tagText)].join('\n')}>
+                      <span className="mdp-story-badge">{s.n}</span>
+                      <span className="nm">{s.entry.label || s.entry.raw}</span>
+                      {tags.length > 0 && <span className="tg" aria-hidden>{tags.map((x) => (x.builtin ? TAG_MARK[x.builtin] : '#')).join('')}</span>}
+                    </td>
+                    <td colSpan={span - 1} className="mdp-plan-stepcell">
+                      <div className="mdp-plan-stepline">
+                        <StepPlanEditor step={s} lang={sv?.lang || 'ja'} busy={story.busy || !editable} apply={story.apply} compact />
+                        {rec && <span className={`mdp-plan-verdict v-${rec.verdict}`} data-verdict={rec.verdict} title={`${t(PLAN_VERDICT_NAMES[rec.verdict])}${rec.line ? ` — ${rec.line}` : ''}`}>{PLAN_VERDICT_MARK[rec.verdict]}</span>}
+                        <button type="button" className="mdp-ai-link" onClick={(e) => setStepPop({ el: e.currentTarget, key: s.key })} data-act="step-plan-more">{t('More…')}</button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }
+              const row = it.row;
+              return (
+              <tr key={row.slide} className={`mdp-plan-row${row.slide === 0 ? ' deck' : ''}${row.slide === current ? ' current' : ''}${row.hidden ? ' hidden' : ''}${routed && row.slide > 0 ? ' under' : ''}`} data-slide={row.slide}>
                 <td className="mdp-plan-page" title={row.label} onClick={() => row.slide && p.gotoSlide?.(row.slide - 1)}>
                   {row.slide === 0
                     ? <span>{tRich('Deck default <0>(meta page)</0>', { 0: <span className="mdp-ai-hint" /> })}</span>
@@ -191,7 +319,8 @@ export const SlidePlanSection: React.FC = () => {
                   </button>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -206,6 +335,20 @@ export const SlidePlanSection: React.FC = () => {
           ))}
         </div>
       )}
+      <Popover open={!!stepPop} anchorEl={stepPop?.el} onClose={() => setStepPop(null)} transitionDuration={0}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} slotProps={{ paper: { sx: { ...popPaper.sx, minWidth: 320, maxWidth: 420 } } }}>
+        {stepPop && sv && (() => {
+          const s = sv.steps.find((x) => x.key === stepPop.key);
+          if (!s) return <div className="mdp-ai-muted">{t('The step is gone.')}</div>;
+          return (
+            <div className="mdp-plan-steppop" data-part="step-plan-pop" data-step={s.key}>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}><span className="mdp-story-badge">{s.n}</span> {s.entry.label || s.entry.raw}</div>
+              <StepPlanEditor step={s} lang={sv.lang} busy={story.busy || !editable} apply={story.apply} />
+              <PlanVerdict check={pc} step={s} busy={story.busy || !editable} apply={story.apply} />
+            </div>
+          );
+        })()}
+      </Popover>
       <Popover open={!!pop} anchorEl={pop?.el} onClose={() => setPop(null)} transitionDuration={0}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} slotProps={{ paper: popPaper }}>
         {pop && (

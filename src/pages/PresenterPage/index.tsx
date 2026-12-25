@@ -17,8 +17,9 @@ import { mdpBus } from '../../features/bus/mdpBus';
 import { sendFocus, useBusFocus } from '../../features/focus/focusBus';
 import { cleanCue, cueInForce } from '../../features/focus/focusState';
 import { lineCues, presentMarkers, pressEnd, pressesLeft, pressStart, slideScript } from '../../features/autoplay/autoplay';
-import type { PresenterBeat } from '../../features/aiSupport/story/storyTypes';
+import type { PresenterStep } from '../../features/aiSupport/story/storyTypes';
 import { RichText } from '../../features/review/RichText';
+import { planText } from '../../features/aiSupport/story/storyText';
 import { registerParsedModule, clearAllModules } from '../../features/modules/moduleManager';
 import { registerParsedEffect, clearAllEffects } from '../../features/effects/effectManager';
 import type { ModuleData } from '../../utils/moduleParser';
@@ -38,7 +39,7 @@ import { Button, TextField } from '@mui/material';
 
 import '../../App.css';
 import './PresenterPage.css';
-import { t, useLang } from '../../i18n';
+import { t, tc, useLang } from '../../i18n';
 
 // The script pane's text already read (CSS.highlights).
 const READ_HIGHLIGHT = 'mdp-script-read';
@@ -52,8 +53,8 @@ interface SyncData {
   step?: number;
   // How far → has gone through the current slide's script (presentMarkers).
   cuePos?: number;
-  // The deck's story: its beats, for the slide's beat (the key keeps its old name).
-  flow?: PresenterBeat[] | null;
+  // The deck's story: its numbered steps, for the slide's step (the key keeps its old name).
+  flow?: PresenterStep[] | null;
   slideSize: { width: number; height: number };
   themeCssUrl?: string;
   // Workspace-font CSS (@font-face + folder font variables) from the main window.
@@ -197,14 +198,18 @@ export default function PresenterPage() {
   const [breath, setBreath] = useState(() => { try { return localStorage.getItem(BREATH_KEY) !== '0'; } catch { return true; } });
   const toggleBreath = () => setBreath((v) => { try { localStorage.setItem(BREATH_KEY, v ? '0' : '1'); } catch { /* ignore */ } return !v; });
   const scriptInner = useMemo(() => ({ __html: (breath && currentSlide?.scriptBreathHtml) || currentSlide?.scriptHtml || '' }), [breath, currentSlide?.scriptHtml, currentSlide?.scriptBreathHtml]);
-  // The deck's story: the beat of the slide on screen (a beat runs from the slide its
-  // @beat is on to the slide before the next beat). Slide numbers are 1-based.
-  const [beats, setBeats] = useState<PresenterBeat[] | null>(null);
-  const beat = useMemo(() => {
-    if (!beats?.length) return null;
+  // The deck's story: the steps of the route the slide on screen is in (a step runs from the
+  // slide its @step is on to the slide before the next step's; several may share a slide) and
+  // the step after them. Slide numbers are 1-based.
+  const [routeSteps, setRouteSteps] = useState<PresenterStep[] | null>(null);
+  const onRoute = useMemo(() => {
+    if (!routeSteps?.length) return null;
     const n = currentIndex + 1;
-    return beats.find((b) => b.from <= n && n <= b.to) || null;
-  }, [beats, currentIndex]);
+    const here = routeSteps.filter((s) => s.from <= n && n <= s.to);
+    if (!here.length) return null;
+    const next = routeSteps.find((s) => s.n === here[here.length - 1].n + 1) || null;
+    return { here, next };
+  }, [routeSteps, currentIndex]);
   // What the focus chips have pointed at on this slide (shown here as on the
   // slideshow), and which chips are on — a chip clicked again takes its cue away.
   const shownFocus = useBusFocus(currentIndex);
@@ -314,7 +319,7 @@ export default function PresenterPage() {
         if (typeof data.index === 'number') setCurrentIndex(data.index);
         if (typeof data.step === 'number') setStep(data.step);
         setCuePos(typeof data.cuePos === 'number' ? data.cuePos : 0);
-        setBeats(Array.isArray(data.flow) ? data.flow.filter((b) => b && typeof b.from === 'number') : null);
+        setRouteSteps(Array.isArray(data.flow) ? data.flow.filter((s) => s && typeof s.from === 'number' && typeof s.n === 'number') : null);
         if (data.slideSize) setSlideSize(data.slideSize);
         if ('basePath' in data) setBasePath(data.basePath);
         if (data.allDrawings) syncDrawings(data.allDrawings);
@@ -802,18 +807,26 @@ export default function PresenterPage() {
                         Script markers ([[step]], [[emit…]]) render as inline CHIPS:
                         clicking one fires the same event the narrated auto-play
                         would fire at that point (step-advance / mdpBus emit). */}
-                    {/* The beat of the deck's story this slide is in (its @beat): what
-                        it is about, the audience's question, what should land, the
-                        link to the next beat. */}
-                    {beat && (
+                    {/* The steps of the deck's story this slide is in (its @step marks):
+                        the knowledge node, its one line, and the step after them. */}
+                    {onRoute && (
                       <div className="presenter-flow-step" style={{ margin: '0 0 10px', padding: '6px 10px', borderRadius: 6, background: '#262b33', borderLeft: '3px solid #f08c4a', fontSize: '0.85rem', lineHeight: 1.5 }}>
-                        <div style={{ color: '#fdba8c', fontWeight: 700 }}>
-                          {beat.kind && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1e1e1e', background: '#fdba8c', borderRadius: 8, padding: '0 6px', marginRight: 6, verticalAlign: 'middle' }}>{beat.kind}</span>}
-                          {beat.n}. <RichText text={beat.title} />
-                        </div>
-                        {beat.question && <div><span style={{ color: '#a8a29e' }}>{t('Question:')}</span> <RichText text={beat.question} /></div>}
-                        {beat.insight && <div><span style={{ color: '#a8a29e' }}>{t('Takeaway:')}</span> <RichText text={beat.insight} /></div>}
-                        {beat.link && <div><span style={{ color: '#a8a29e' }}>{t('Leads to:')}</span> <RichText text={beat.link} /></div>}
+                        {onRoute.here.map((s) => (
+                          <div key={s.key} data-step={s.key}>
+                            <div style={{ color: '#fdba8c', fontWeight: 700 }}>
+                              {s.n}. <RichText text={s.label} />{s.note ? <span style={{ fontWeight: 400, color: '#d6d3d1' }}>（<RichText text={s.note} />）</span> : null}
+                            </div>
+                            {s.summary && <div style={{ color: '#d6d3d1' }}><RichText text={s.summary} /></div>}
+                            {(s.tags?.length || s.plan) ? (
+                              <div style={{ color: '#a8a29e', fontSize: '0.8rem' }} data-part="step-plan">
+                                {s.tags?.length ? <span style={{ color: '#c4b5fd' }}>🏷 {s.tags.join(tc('list separator', ', '))}</span> : null}
+                                {s.tags?.length && s.plan ? ' · ' : null}
+                                {s.plan ? <span>{planText(s.plan)}</span> : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        ))}
+                        {onRoute.next && <div><span style={{ color: '#a8a29e' }}>{t('Next on the route:')}</span> {onRoute.next.n}. <RichText text={onRoute.next.label} /></div>}
                       </div>
                     )}
                     <div style={{ flexShrink: 0, marginBottom: 12 }}>

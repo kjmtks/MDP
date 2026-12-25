@@ -1,9 +1,8 @@
 // The MCP tools of a deck's story (app/story.cjs) and of knowledge graphs
 // (app/knowledge.cjs), through the same service as the app (app/storyService.cjs):
 //   get_story — the deck's story: the graphs it routes through, the sheet (goals, what
-//               is assumed known), the beats (their slides, the knowledge each visits,
-//               the audience's question, what lands, the link), side paths, branches,
-//               the slides in no beat, the analysis
+//               is assumed known, the author's notes), the steps (numbered, one node each,
+//               their slides), side paths, branches, the slides on no step, the analysis
 //   patch_story — edit it by operations (written into the deck: the editor's unsaved
 //               text when the deck is open, else the file)
 //   analyze_story — only the analysis — the same findings the person sees
@@ -12,16 +11,20 @@
 //               records, and on request retired flow files) into their decks
 //   confirm_knowledge_changes — what get_story lists as changed in a graph read through a
 //               git link since the deck last saw it, taken as seen (app/kgSeen.cjs)
-//   the three checks of the author's flow — each of ① the graph, ② the story, ③ the slides
-//   is made, then checked:
+//   the checks of the author's flow — each of the graph, the tags, the route, the plan and
+//   the slides is made, then checked:
 //   start_knowledge_check / record_knowledge_check / get_knowledge_checks — is the graph right
 //               and whole? (app/knowledgeChecks.cjs; the runs IN the graph file)
+//   start_tag_check / record_tag_check / get_tag_checks — are the tags right for the audience
+//               (and the lectures before)? (app/tagChecks.cjs; the deck's records, `checks.tags`)
 //   start_story_check / record_story_check / get_story_checks — does the route hold for its
 //               audience? (app/storyChecks.cjs; the deck's records, `checks.story`)
+//   start_plan_check / record_plan_check / get_plan_checks — does the slide plan fit the
+//               audience and the time? (app/planChecks.cjs; the deck's records, `checks.plan`)
 //   start_slide_check / record_slide_check / get_slide_checks — do the slides carry the
 //               story? (app/slideChecks.cjs; the deck's records, `checks.slides`)
-// get_story also says where the deck stands on the author's four steps (app/storyFlow.cjs:
-// knowledge graph → route → slides → trial and error) and what to do next.
+// get_story also says where the deck stands on the author's flow (app/storyFlow.cjs:
+// knowledge graph → tags → route → plan → slides → trial and error) and what to do next.
 // The bridge passes its helpers in (file access through .mdplink, the renderer relay,
 // the editor's text of an open deck), so this file has no state of its own.
 
@@ -39,16 +42,18 @@ const METHODS = new Set([
   'start_knowledge_check', 'record_knowledge_check', 'get_knowledge_checks',
   'start_story_check', 'record_story_check', 'get_story_checks',
   'start_slide_check', 'record_slide_check', 'get_slide_checks',
+  'start_tag_check', 'record_tag_check', 'get_tag_checks',
+  'start_plan_check', 'record_plan_check', 'get_plan_checks',
 ]);
 
-// The author's four steps (2026-12-20), as get_story says them.
-const FLOW_NOTE = 'The way a deck is made (the author\'s four steps), each of the first three made and then CHECKED by an AI: ① build up the KNOWLEDGE GRAPH (get_knowledge / patch_knowledge) and check it (start_knowledge_check: is it right and whole?) → ② draw this deck\'s ROUTE on it: the story sheet and the beats, side paths for what to keep in mind off the route (patch_story; a beat without slides gets an empty slide), and check the story itself, without the slides (start_story_check: does each beat hold for the audience?) → ③ make the SLIDES beat by beat (patch_story setBeatSlides), and check that they carry the story (start_slide_check) → ④ TRIAL AND ERROR with the personas (start_persona_check) and the strategies (start_strategy). `flow` says where this deck stands and what comes next.';
+// The author's flow (2026-12-20; the tags and the plan 2026-12-25), as get_story says it.
+const FLOW_NOTE = 'The way a deck is made (the author\'s flow), each stage made and then CHECKED by an AI: the KNOWLEDGE GRAPH (get_knowledge / patch_knowledge; start_knowledge_check: is it right and whole?) → the TAGS: what this deck does with each node — ゴール (where it arrives), 含める (taught here), おさらい (known, recalled briefly), 既知 (assumed known) — (patch_story tag; start_tag_check: is each tag right for this audience, given what the lectures before covered — `earlier`?) → the ROUTE: the story sheet and the STEPS — one node each, in the order the talk visits them —, side paths for what to keep in mind off the route (patch_story addStep; start_story_check: does each step hold for the audience, without the slides?) → the SLIDE PLAN: per step how carefully, how many slides, minutes, what is added (patch_story setPlan; start_plan_check: does it fit the audience and the budget?) → the SLIDES step by step, as planned (patch_story setStepSlides; start_slide_check: do they carry the story?) → TRIAL AND ERROR with the personas (start_persona_check) and the strategies (start_strategy). A deck may go without a route (setDeckPlan {route: false}: tags only — its slides are checked against the tags). `flow` says where this deck stands and what comes next.';
 
-const FORMAT_NOTE = 'A deck\'s STORY is written IN the deck (MDP 1.6; the old `<deck>.flow.md` is retired — get_story says when a deck still has one, and patch_story {ops: [{op: "importFlow"}]} moves it in). On the meta page (slide 0): `<!-- @knowledge path.kg.json[, other.kg.json] -->` = the KNOWLEDGE GRAPHS the deck routes through (relative to the deck\'s folder; `/x` = from the workspace root), and `<!-- @story: … -->` = the story sheet (free Markdown — the scene, the conclusion said first, the deeper point… — with `- ゴール: #id, …` the goals and `- 前提: #id（前回の授業で扱った）, …` what the audience already knows: kept in mind, needs no slide). On a slide: `<!-- @beat: title {id}` + field lines + `-->` = a BEAT of the ROUTE (the one path the talk takes through the knowledge, never branching), from that slide to the slide before the next beat or branch. Its fields: `- 知識: #id, #id（note）, words of this deck` (what it visits, in order — `#id` = a graph node, plain words = something of this deck only), `- 問い:` (the audience\'s question at that point), `- 仕掛け:`, `- 腹落ち:` (what they come to hold), `- つなぎ:` (the question it leaves for the next beat), `- 時間:`, `- 種類:` (free words), and `- 枝: #a → #b（label）` = a dashed SIDE PATH off the route, one per line, its label free words (what it is for — 質疑で聞かれたら, 余談…). `<!-- @branch: title {id}` with `- から: <beat id>`, `- 用途: …`, `- 知識: …` marks slides OFF the route (backup, appendix). English labels work too (knowledge, question, device, insight, link, time, kind, branch; goal, assumes; from, purpose). Write a `-->` inside a value as `--&gt;`. Beats have no numbers to keep: they are counted in order.';
+const FORMAT_NOTE = 'A deck\'s STORY is written IN the deck (the old `<deck>.flow.md` is retired — get_story says when a deck still has one, and patch_story {ops: [{op: "importFlow"}]} moves it in). On the meta page (slide 0): `<!-- @knowledge path.kg.json[, other.kg.json] -->` = the KNOWLEDGE GRAPHS the deck routes through (relative to the deck\'s folder; `/x` = from the workspace root), and `<!-- @story: … -->` = the story sheet (free Markdown — the scene, the audience\'s questions along the way, what should land, the conclusion said first, the deeper point…). The TAGS, also on the meta page, say what this deck does with each node: `<!-- @tag ゴール: #id -->` (where the talk arrives), `<!-- @tag 含める: #a, #b -->` (taught here), `<!-- @tag おさらい: #id -->` (known already, recalled briefly), `<!-- @tag 既知: #id（前回の授業） -->` (assumed known: kept in mind, needs no slide; 前提 is the same), and kinds of the deck\'s own with their meaning in brackets (`<!-- @tag 発展（時間があれば触れる）: #x -->`); English: goal, include, review, known. A node may carry several tags (ゴール and 含める go together); a note in brackets after a node says how (`#var（前回の授業）`). The sheet\'s `- ゴール:` / `- 前提:` lines of before are read as tags, and the first tag operation moves them into @tag lines. What is known to the audience depends on the lectures before: get_story → `earlier` says what the decks before this one in its folder did with each node. The PLAN: `<!-- @plan 60 分 -->` on the meta page = the deck\'s budget (`道筋なし` / `no route` there = this deck has no route: its slides follow the tags alone); on a step\'s slide, right after its @step, `<!-- @plan 丁寧，3 枚，8 分` with `- 演習: 標準誤差を手で計算する（2 分）` lines and `-->` = the step\'s plan: how carefully its node is explained (軽く / ふつう / 丁寧; light / normal / careful), how many slides it takes in all (0 = it shares a slide), its minutes, what is added (演習, 補足, 小テスト, 予想 … — free words, minutes in brackets). A step without a plan takes the depth its tags suggest (ゴール → 丁寧, 含める → ふつう, おさらい / 既知 → 軽く). On a slide: `<!-- @step: #id -->` = a STEP of the ROUTE (the one path the talk takes through the knowledge, never branching): ONE node — `#id` (a graph node), `#id（note）`, or plain words (a point of this deck only, drawn in a dotted box) —, from that slide to the slide before the next step or branch. Steps are numbered in the deck\'s order (several on one slide: in the order written; nothing to keep up); a node visited twice has two numbers (the key of its second step is "#id~2"). A step carries no fields: the audience\'s question, the insight, the time … go into the story sheet and the script. Its only lines: `- 枝: #a → #b（label）` = a dashed SIDE PATH off the route from its node, one per line, its label free words (what it is for — 質疑で聞かれたら, 余談…). `<!-- @branch: title {id}` with `- から: #id` (the step it goes off from: its node, or its number), `- 用途: …`, `- 知識: …` marks slides OFF the route (backup, appendix). English labels work too (branch; goal, assumes; from, purpose, knowledge). Write a `-->` inside a value as `--&gt;`. The form of MDP ≤ 1.6 (`<!-- @beat: title` with `- 知識:` naming several nodes and the fields 問い / 仕掛け / 腹落ち / つなぎ / 時間) is still read, as steps; convert it with patch_story {op: "convertBeats"} (each beat → one @step per node where it was, its fields into the story sheet).';
 
 const KG_NOTE = 'A KNOWLEDGE GRAPH is one `.kg.json` file — anywhere in the workspace (a clone of a git repository too: an ordinary folder here, committed and pushed with the person\'s git tool), or in a git repository read through a git link (`<name>.mdpgitrepos`: read only, always its branch\'s newest commit) — what a field knows, shared by every deck that routes through it (the more it holds, the faster decks are made from it). Its format is KJPortal\'s (JSON Graph Format, written in one canonical layout that diffs well — MDP and the portal write the same bytes): {"graph": {"label", "type": "mdp-knowledge", "directed": true, "metadata": {"version": 2, "lang", "description", …, "views": {name: {"settings": {"level", "open"}, "positions": {id: [x, y]}}}}, "nodes": {"<id>": {"label", "metadata": {"kind", "level", "group", "summary", "origin", "tags", "style", "sources", "aliases", "content": [lines], "urls": [pages]}}}, "edges": [{"source", "target", "relation", "metadata": {"line", "head", "origin", "tags", "note"}}]}}. Ids: letters, digits, `_ . -` (never digits only). `kind` and `relation` are free words — name a relation as the graph already does (`relations` lists its names with their usual arrow); what a relation means is what its words say: MDP reads no meaning into any (前提 too — the story check, an AI, reads them). `level`: 1 = the main roads, larger = more detail (the map shows the levels chosen and opens a node to its details). `line` (solid, dashed, dotted, thick) and `head` (end, both, none) are the arrow\'s look only. `origin`: 既存 (known in the field: give its sources) or 独自 (the lab\'s own). `aliases`: ids a node had before — a deck naming one still finds it and is told to rename it. `content` = Markdown + TeX \\( \\): the material slides are made from; `sources` = where it comes from; `urls` = its pages (a Wiki page, a document, a file of a repository), one an element: an https:// URL, `wiki:<page>` or `repo:<namespace>/<name>/<path>` (pages of the service the graph is kept on — KJPortal\'s), or `[name](any of them)` — another form is refused. `group` = the node whose frame it is drawn in; `style` = its look ({color, shape, border}, only what differs from the default). Edit it with patch_knowledge (never write_file: the layout, the relations and views of a renamed id and unknown fields are kept).';
 
-const OPS_NOTE = 'ops (in order, all or nothing): {op:"addBeat", title, id?, kind?, knowledge?:[entries], fields?:{label: value}, sidePaths?:[{path:[entries], label?} or "#a → #b（label）"], slide?:N | after?:beatId|null} (slide = on that slide; else on a NEW slide after that beat\'s slides — after:null = before the first beat; neither = a new slide at the end) · {op:"setBeat", id, title?, kind?, knowledge?, fields?:{label: value, or null to remove}, sidePaths?, newId?} · {op:"removeBeat", id} (a slide it leaves blank goes too) · {op:"setBeatSlide", id, slide} · {op:"setBeatSlides", beat, slides:[markdown, …]} (the beat\'s slides written anew, one Markdown text per slide without `---` and without story marks; the beat\'s mark stays on the first — how slides are made beat by beat) · {op:"moveBeat", id, after: beatId|null} (its slides move with it) · {op:"visit", beat, entry, index?} · {op:"unvisit", beat, key} (key = "#id" or "local:words") · {op:"addSidePath", beat, path:[entries], label?} · {op:"removeSidePath", beat, index} · {op:"addBranch", title, id?, from?, purpose?, knowledge?, slide? | after?} · {op:"setBranch", id, title?, from?, purpose?, knowledge?, fields?} · {op:"removeBranch", id} · {op:"setSheet", text} · {op:"setSheetField", field:"goal"|"assumed", entries} · {op:"setKnowledgeFiles", paths} · {op:"renameRef", from, to} (a graph id renamed: every #from in the deck) · {op:"promote", name, to} (the deck\'s own words → #to, once the graph has it) · {op:"importFlow", replace?} (the retired flow file → beats; a step without slides gets a new slide) · {op:"clearStory"}. An entry = "#id", "#id（note）" or plain words; fields take the labels above or their roles (question, insight, link, device, time). A side path = {path:[entries], label?} or its text "#a → #b（label）"; every other value is text (an object there is refused). Titles and fields: one line, Markdown + TeX \\( \\).';
+const OPS_NOTE = 'ops (in order, all or nothing): {op:"addStep", entry, sidePaths?:[{path:[entries], label?} or "#a → #b（label）"], after?: step|null, sameSlide?, slide?: N} (after = on a NEW slide after that step\'s slides — after:null = before the first step; sameSlide:true = on that step\'s slide, right after it; slide = on that slide, after the marks there; none of them = a new slide at the end) · {op:"setStep", step, entry?, sidePaths?} · {op:"removeStep", step} (a slide it leaves blank goes too) · {op:"moveStep", step, after: step|null} (alone on its first slide: its slides move with it; sharing a slide: only its mark moves) · {op:"setStepSlide", step, slide} · {op:"setStepSlides", step, slides:[markdown, …]} (the step\'s slides written anew, one Markdown text per slide without `---` and without story marks; the mark stays on the first — how slides are made step by step) · {op:"addSidePath", step, path:[entries], label?} · {op:"removeSidePath", step, index} · {op:"addBranch", title, id?, from?: step, purpose?, knowledge?, slide? | after?: step} · {op:"setBranch", id, title?, from?, purpose?, knowledge?, fields?} · {op:"removeBranch", id} · {op:"setSheet", text} · {op:"setSheetField", field:"goal"|"assumed", entries} (= the tags ゴール / 既知) · {op:"tag", kind, node | entries, note?, replace?, meaning?} (kind = ゴール, 含める, おさらい, 既知 — goal, include, review, known — or a word of the deck\'s own; replace: true = out of the built-in kinds this one excludes: 含める / おさらい / 既知 exclude one another, ゴール goes with 含める only; a node moved so keeps its note unless one is given) · {op:"untag", node, kind?} (no kind = every tag of the node) · {op:"setTags", kind, entries} (the kind\'s nodes written anew) · {op:"defineTag", kind, meaning?, rename?} (a kind of the deck\'s own) · {op:"removeTagKind", kind} · {op:"routeToTags"} (every graph node the route visits that no tag names → 含める; the deck\'s own words left out) · {op:"setPlan", step, depth?, slides?, minutes?, note?, extras?: ["演習: …（2 分）" | {label, text, minutes}]} (a step\'s plan, written right after its @step; null clears a field, extras: [] takes them away) · {op:"setDeckPlan", minutes?, slides?, note?, route?} (the meta page\'s plan; route: false = 道筋なし) · {op:"realizePlan", steps?} (empty slides added after each step\'s slides up to what its plan says — never one taken away) · {op:"setKnowledgeFiles", paths} · {op:"renameRef", from, to} (a graph id renamed: every #from in the deck) · {op:"promote", name, to} (the deck\'s own words → #to, once the graph has it) · {op:"convertBeats"} (the old @beat form → steps; the beats\' fields into the sheet) · {op:"importFlow", replace?} (the retired flow file → steps; a step without slides gets a new slide; the tags and plans stay) · {op:"clearStory"} (the tags and plans go too). A step is named by its number (as the deck is now), its key ("#id", "#id~2" = the second visit, "local:words") or its node ("#id" = its first visit). An entry = "#id", "#id（note）" or plain words — or {ref | name, note?}. A side path = {path:[entries], label?} or its text "#a → #b（label）"; every other value is text (an object there is refused). One line each; Markdown + TeX \\( \\).';
 
 const KG_OPS_NOTE = 'ops (in order, all or nothing — KJPortal\'s kg_edit operations): {op:"addNode", label, id?, kind?, level?, summary?, content? (text or lines), sources? (text, one per line, or a list), urls? (the same; each an https:// URL, wiki:page, repo:namespace/name/path or [name](any of them) — another form refuses the op), origin?, tags?, group?, style?, links?: [{from | to, relation, line?, head?}], x?, y?} (id from the label when not given; links = relations to existing nodes) · {op:"setNode", id, label?, kind?, level?, summary?, content?, sources?, urls?, origin?, tags?, group?, style?, aliases?} ("" or null clears a field) · {op:"renameId", id, newId} (its relations and views follow; the old id is kept in aliases — decks still find it, and get_story tells them to rename: patch_story renameRef) · {op:"removeNode", id} (its relations go) · {op:"addLink", source, target, relation, line?, head?, origin?, tags?, note?} · {op:"setLink", source, target, relation? (which one, when there are several), newRelation?, newSource?, newTarget?, line?, head?, origin?, tags?, note?} · {op:"removeLink", source, target, relation?} (no relation = every one) · {op:"moveNodes", positions: {id: [x, y] | null}} (in the view the map uses) · {op:"setView", name?, settings?: {level, open}, positions?} · {op:"setGraph", label?, description?, lang?}. addEdge / setEdge / removeEdge = the *Link ones. Every value is text (or a list of texts where said; an object is refused). A relation without a name, or one whose name looks like a variant of one the graph has, comes back as a warning.';
 
@@ -67,6 +72,8 @@ function createStoryTools(h) {
     webUrl: async (rel) => mdplink.webUrlOf(vres(baseDir, rel)),
     checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vres(baseDir, r)),
     gitCommit: async (rel) => mdplink.gitCommitOf(vres(baseDir, rel)),
+    // the decks before a deck in its folder (what the lectures before it covered)
+    list: async (rel) => mdplink.vfsList(vres(baseDir, rel)),
     // the editor's text when the deck is open (its unsaved edits count)
     deckText: async (deckPath) => {
       const cur = await currentDeckText(baseDir, deckPath);
@@ -90,23 +97,59 @@ function createStoryTools(h) {
   const entryOut = (e) => (e.ref ? `#${e.ref}${e.note ? `（${e.note}）` : ''}${e.known ? ` = ${e.label}` : ' (in no graph)'}` : `${e.name}${e.note ? `（${e.note}）` : ''} (this deck only)`);
   const slidesOut = (x, v) => x.slides.map((s) => { const f = v.slides[s - 1]; return `slide ${s}${f && f.page ? ` (p.${f.page})` : f && f.cover ? ' (cover)' : f && f.hidden ? ' (hidden)' : ''}`; });
 
+  // a step's plan as one line: "丁寧, 3 slides, 8 min; 演習: … (2 min)"
+  const planText = (p) => (p ? [
+    [p.depth, p.slides != null ? `${p.slides} slide${p.slides === 1 ? '' : 's'}` : '', p.minutes != null ? `${p.minutes} min` : '', p.note || ''].filter(Boolean).join(', '),
+    ...(p.extras || []).map((x) => `${x.label ? `${x.label}: ` : ''}${x.text}${x.minutes ? ` (${x.minutes} min)` : ''}`),
+  ].filter(Boolean).join('; ') : '');
+  // the tags: one line per kind
+  const tagsOut = (v) => (v.tags && v.tags.kinds.length ? v.tags.kinds.map((k) => ({
+    kind: k.name, ...(k.builtin ? { builtin: k.builtin } : {}), ...(k.meaning ? { meaning: k.meaning } : {}),
+    nodes: k.entries.map(entryOut),
+  })) : null);
+  // what the decks before this one did with the nodes this story touches
+  function earlierOut(v) {
+    if (!v.earlier) return null;
+    const decks = v.earlier.decks || [];
+    const nodes = v.map.nodes.filter((n) => n.earlier && n.earlier.length && (n.visits.length || (n.deckTags && n.deckTags.length) || n.sideOf.length))
+      .map((n) => `${n.key}${n.label ? ` = ${n.label}` : ''}: ${n.earlier.map((h) => `${(decks[h.deck] || {}).title || (decks[h.deck] || {}).path || h.deck} (${h.how.join(', ')})`).join('; ')}`);
+    return {
+      decks: decks.map((d, i) => `${i + 1}. ${d.title || d.path} — ${d.path}`),
+      ...(nodes.length ? { nodes } : {}),
+      ...(v.earlier.note ? { note: v.earlier.note } : {}),
+      about: 'The decks of this folder that come before this one (the lectures before) and name one of its graphs, and what each did with the nodes this story touches: step (on its route), side (kept in mind), branch (an appendix), goal / include (taught) / review (recalled) / known (assumed known). What is known to this audience depends on them.',
+    };
+  }
+
   // What an AI needs of the view. `compact` drops the fields (analyze_story, patch_story).
   function forAi(r, compact) {
     const v = r.view;
+    const tags = tagsOut(v);
+    const earlier = compact ? null : earlierOut(v);
+    const plan = v.plan || {};
     return {
       path: r.deck,
       knowledge: r.knowledge.map((k) => (k.ok ? { file: k.written, path: k.path, label: k.label, nodes: k.nodes, edges: k.edges, ...(k.problems && k.problems.length ? { problems: k.problems } : {}) } : { file: k.written, path: k.path, error: k.error })),
-      ...(v.sheet ? { sheet: { ...(compact ? {} : { text: v.sheet.text }), goals: v.sheet.goals.map(entryOut), assumed: v.sheet.assumed.map(entryOut) } } : {}),
-      beats: v.beats.map((b) => ({
-        n: b.n, id: b.id, title: b.title, ...(b.kind ? { kind: b.kind } : {}),
-        slides: slidesOut(b, v),
-        knowledge: b.knowledge.map(entryOut),
-        ...(compact ? {} : { fields: Object.fromEntries(b.fields.map((f) => [f.label, f.value])) }),
-        ...(b.sidePaths.length ? { sidePaths: b.sidePaths.map((p) => `${p.path.map((e) => (e.ref ? `#${e.ref}` : e.name)).join(' → ')}${p.label ? `（${p.label}）` : ''}`) } : {}),
-        ...(b.skeleton ? { skeleton: 'its slides have nothing but the beat yet' } : {}),
+      ...(tags ? { tags } : {}),
+      ...((v.goals || []).length ? { goals: v.goals.map(entryOut) } : {}),
+      ...((v.assumed || []).length ? { assumed: v.assumed.map(entryOut) } : {}),
+      ...(v.sheet && !compact ? { sheet: { text: v.sheet.text } } : {}),
+      ...(v.noRoute ? { noRoute: 'The deck\'s plan says it has no route (道筋なし): its slides follow the tags; there is no step to plan.' } : {}),
+      ...(plan.budget != null || plan.steps ? { plan: { ...(plan.budget != null ? { budget: `${plan.budget} min` } : {}), ...(plan.deck && plan.deck.note ? { note: plan.deck.note } : {}), planned: `${plan.steps || 0} of ${v.steps.length} steps`, slides: plan.slides || 0, minutes: plan.minutes || 0, ...(plan.over ? { over: true } : {}) } } : {}),
+      ...(earlier ? { earlier } : {}),
+      steps: v.steps.map((s) => ({
+        n: s.n, key: s.key, node: entryOut(s.entry),
+        slides: slidesOut(s, v),
+        ...(s.deckTags && s.deckTags.length ? { tags: s.deckTags.map((t) => t.name + (t.note ? `（${t.note}）` : '')) } : {}),
+        ...(s.plan ? { plan: planText(s.plan) } : s.suggestedDepth ? { plan: `none (its tags suggest ${s.suggestedDepth})` } : {}),
+        ...(s.sidePaths.length ? { sidePaths: s.sidePaths.map((p) => `${p.path.map((e) => (e.ref ? `#${e.ref}` : e.name)).join(' → ')}${p.label ? `（${p.label}）` : ''}`) } : {}),
+        ...(s.skeleton ? { skeleton: 'its slides have nothing but the step yet' } : {}),
+        ...(!compact && s.extra && s.extra.length ? { unread: s.extra.map((f) => `${f.label}: ${f.value}`) } : {}),
+        ...(s.beat ? { oldBeat: `${s.beat.n}. ${s.beat.title}` } : {}),
       })),
-      ...(v.branches.length ? { branches: v.branches.map((x) => ({ id: x.id, title: x.title, slides: slidesOut(x, v), ...(x.from ? { from: x.from } : {}), ...(x.purpose ? { purpose: x.purpose } : {}), knowledge: x.knowledge.map(entryOut) })) } : {}),
-      slidesInNoBeat: v.slides.filter((s) => !s.hidden && !s.cover && !s.beat && !s.branch).map((s) => ({ slide: s.slide, ...(s.page ? { page: s.page } : {}), heading: s.heading })),
+      ...(v.oldBeats ? { oldForm: `${v.oldBeats} @beat mark(s) — the story's old form, read here as steps. Convert it: patch_story {ops: [{op: "convertBeats"}]} (each beat → one @step per node where it was; its fields — question, insight … — go into the story sheet). The step operations wait for it.` } : {}),
+      ...(v.branches.length ? { branches: v.branches.map((x) => ({ id: x.id, title: x.title, slides: slidesOut(x, v), ...(x.from ? { from: x.from } : {}), ...(x.fromStep ? { fromStep: x.fromStep } : {}), ...(x.purpose ? { purpose: x.purpose } : {}), knowledge: x.knowledge.map(entryOut) })) } : {}),
+      slidesOnNoStep: v.slides.filter((s) => !s.hidden && !s.cover && !s.step && !s.branch).map((s) => ({ slide: s.slide, ...(s.page ? { page: s.page } : {}), heading: s.heading })),
       ...(compact ? {} : relationsOut(v)),
       analysis: v.analysis,
     };
@@ -116,7 +159,7 @@ function createStoryTools(h) {
   // the sheet's goals and what it assumes), with their names and directions: MDP reads no
   // meaning into them (the author, 2026-12-23) — the story check, an AI, does.
   function relationsOut(v) {
-    const touched = new Map(v.map.nodes.filter((n) => n.ref && !n.missing && (n.visits.length || n.sideOf.length || n.assumed || n.goal)).map((n) => [n.key, n]));
+    const touched = new Map(v.map.nodes.filter((n) => n.ref && !n.missing && (n.visits.length || n.sideOf.length || n.assumed || n.goal || (n.deckTags && n.deckTags.length))).map((n) => [n.key, n]));
     const out = [];
     for (const e of v.map.edges) {
       if (e.type !== 'kg' || !touched.has(e.source) || !touched.has(e.target)) continue;
@@ -136,7 +179,7 @@ function createStoryTools(h) {
         ...(g.web ? { web: g.web } : {}),
         changes: g.changes.map(kgSeen.changeLine),
       })),
-      note: 'These knowledge graphs are read through a git link (read only here; changed in their repository) and have a newer commit than this deck last saw. Listed: the nodes this story names that changed since — removed, a new id, renamed, a new summary or text, another level, relations added or taken away. Look at each beat that visits one (get_knowledge for the node now; its slides) and mend the deck where the change matters (patch_story renameRef for a new id). The person sees the same list at the head of the Story panel and takes it as seen with 「確認した」; once you have dealt with them, confirm_knowledge_changes {path} does the same.',
+      note: 'These knowledge graphs are read through a git link (read only here; changed in their repository) and have a newer commit than this deck last saw. Listed: the nodes this story names that changed since — removed, a new id, renamed, a new summary or text, another level, relations added or taken away. Look at each step that visits one (get_knowledge for the node now; its slides) and mend the deck where the change matters (patch_story renameRef for a new id). The person sees the same list at the head of the Story panel and takes it as seen with 「確認した」; once you have dealt with them, confirm_knowledge_changes {path} does the same.',
     };
   }
 
@@ -153,22 +196,39 @@ function createStoryTools(h) {
     });
     const st = r.storyCheck;
     const sc = r.slideCheck;
-    // the beats a check found short, by id (as the deck is now)
-    const shortOf = (v, good) => v.beats.filter((b) => v.records[b.id] && v.records[b.id].verdict !== good).map((b) => b.id);
+    const tg = r.tagCheck;
+    const pl = r.planCheck;
+    // the steps a check found short: their number as the deck is now and their key
+    const shortOf = (v, good) => v.steps.filter((t) => v.records[t.key] && v.records[t.key].verdict !== good).map((t) => {
+      const l = (v.located || []).find((x) => x.key === t.key);
+      return l && l.now ? `${l.n} ${t.key}` : `${t.key} (no longer on the route)`;
+    });
     return {
       ...(kc.length ? { knowledge: kc } : {}),
+      tags: tg ? {
+        id: tg.id, at: tg.at, status: tg.status, right: `${tg.metrics.right} of ${tg.metrics.nodes} tags`, doubtful: tg.metrics.doubtful, wrong: tg.metrics.wrong,
+        ...(tg.metrics.rightShare != null ? { rightShare: tg.metrics.rightShare } : {}),
+        shortNodes: tg.nodes.filter((t) => tg.records[t.key] && tg.records[t.key].verdict !== 'right').map((t) => `${t.key}${tg.records[t.key].kind ? ` → ${tg.records[t.key].kind}` : ''}`),
+        ...((tg.missingNow || []).length ? { missing: tg.missingNow } : {}),
+        ...(tg.changedNodes.length || tg.unchecked.length ? { notCovered: { changedNodes: tg.changedNodes, unchecked: tg.unchecked } } : {}),
+      } : 'none yet (start_tag_check)',
+      plan: pl ? {
+        id: pl.id, at: pl.at, status: pl.status, fits: `${pl.metrics.fits} of ${pl.metrics.steps} steps`, more: pl.metrics.more, less: pl.metrics.less, rethink: pl.metrics.rethink,
+        ...(pl.metrics.fitShare != null ? { fitShare: pl.metrics.fitShare } : {}), ...(pl.metrics.budget ? { budget: pl.metrics.budget } : {}), shortSteps: shortOf(pl, 'fits'),
+        ...(pl.changedSteps.length || pl.unchecked.length ? { notCovered: { changedSteps: pl.changedSteps, unchecked: pl.unchecked } } : {}),
+      } : 'none yet (start_plan_check)',
       story: st ? {
-        id: st.id, at: st.at, status: st.status, holds: `${st.metrics.sound} of ${st.metrics.beats} beats`, weak: st.metrics.weak, broken: st.metrics.broken,
-        ...(st.metrics.soundShare != null ? { soundShare: st.metrics.soundShare } : {}), shortBeats: shortOf(st, 'sound'),
+        id: st.id, at: st.at, status: st.status, holds: `${st.metrics.sound} of ${st.metrics.steps} steps`, weak: st.metrics.weak, broken: st.metrics.broken,
+        ...(st.metrics.soundShare != null ? { soundShare: st.metrics.soundShare } : {}), shortSteps: shortOf(st, 'sound'),
         ...(st.metrics.sheet ? { sheet: st.metrics.sheet } : {}),
-        ...(st.changedBeats.length || st.unchecked.length || st.sheetChanged ? { notCovered: { changedBeats: st.changedBeats, unchecked: st.unchecked, ...(st.sheetChanged ? { sheetChanged: true } : {}) } } : {}),
+        ...(st.changedSteps.length || st.unchecked.length || st.sheetChanged ? { notCovered: { changedSteps: st.changedSteps, unchecked: st.unchecked, ...(st.sheetChanged ? { sheetChanged: true } : {}) } } : {}),
       } : 'none yet (start_story_check)',
       slides: sc ? {
-        id: sc.id, at: sc.at, status: sc.status, carried: `${sc.metrics.met} of ${sc.metrics.beats} beats`, partly: sc.metrics.partly, unmet: sc.metrics.unmet,
-        ...(sc.metrics.metShare != null ? { metShare: sc.metrics.metShare } : {}), shortBeats: shortOf(sc, 'met'),
-        ...(sc.changedBeats.length || sc.unchecked.length ? { notCovered: { changedBeats: sc.changedBeats, unchecked: sc.unchecked } } : {}),
+        id: sc.id, at: sc.at, status: sc.status, ...(sc.units === 'nodes' ? { units: 'tagged nodes (a deck without a route)' } : {}), carried: `${sc.metrics.met} of ${sc.metrics.steps} ${sc.units === 'nodes' ? 'nodes' : 'steps'}`, partly: sc.metrics.partly, unmet: sc.metrics.unmet,
+        ...(sc.metrics.metShare != null ? { metShare: sc.metrics.metShare } : {}), shortSteps: shortOf(sc, 'met'),
+        ...(sc.changedSteps.length || sc.unchecked.length ? { notCovered: { changedSteps: sc.changedSteps, unchecked: sc.unchecked } } : {}),
       } : 'none yet (start_slide_check)',
-      note: 'get_knowledge_checks / get_story_checks / get_slide_checks have every finding and verdict.',
+      note: 'get_knowledge_checks / get_tag_checks / get_story_checks / get_plan_checks / get_slide_checks have every finding and verdict.',
     };
   }
   // who ran a check: the job's runner when it is one of this workspace's jobs
@@ -183,7 +243,7 @@ function createStoryTools(h) {
     if (target && kgLib.KG_RE.test(target)) return { deck: p.deck ? requireDeckPath(p.deck) : null, graphs: [{ path: target }], goals: [] };
     const deckPath = target ? requireDeckPath(target) : await activeDeckPath(baseDir);
     const r = await svc.view(deckPath, { legacy: false });
-    const goals = r.view.sheet ? r.view.sheet.goals.filter((e) => e.ref).map((e) => ({ ref: e.ref, kg: e.kg })) : [];
+    const goals = (r.view.goals || []).filter((e) => e.ref).map((e) => ({ ref: e.ref, kg: e.kg }));
     return { deck: deckPath, graphs: r.knowledge.map((k) => ({ path: k.path, written: k.written, ok: k.ok, error: k.error })), goals };
   }
 
@@ -209,15 +269,15 @@ function createStoryTools(h) {
         const deckPath = await deckPathOf(p, baseDir);
         const r = await svc.view(deckPath);
         const v = r.view;
-        const empty = !v.sheet && !v.beats.length && !v.branches.length;
+        const empty = !v.sheet && !v.steps.length && !v.branches.length;
         const out = forAi(r, false);
         if (r.legacyFlow) {
           out.legacyFlow = {
             path: r.legacyFlow.path, steps: r.legacyFlow.steps,
-            note: `This deck's story is still in its old flow file (MDP 1.6 keeps the story IN the deck). Move it in with patch_story {"path": ${JSON.stringify(deckPath)}, "ops": [{"op": "importFlow"}]}: every step becomes a @beat on its first slide (a step without slides gets a new, empty slide), steps off the main line become @branch, the text around the steps becomes the @story sheet; the flow file is then moved into .mdp/mcp-backups.`,
+            note: `This deck's story is still in its old flow file (MDP keeps the story IN the deck). Move it in with patch_story {"path": ${JSON.stringify(deckPath)}, "ops": [{"op": "importFlow"}]}: each step of the flow becomes @step marks on its first slide — one per node its 知識 names, else its title's words — and its other fields go into the story sheet (a step without slides gets a new, empty slide); steps off the main line become @branch, the text around the steps becomes the @story sheet; the flow file is then moved into .mdp/mcp-backups.`,
           };
         }
-        if (empty && !r.legacyFlow) out.note = `No story yet. ${FORMAT_NOTE} Build it with patch_story — first {op:"setKnowledgeFiles"} (a graph the folder already has: list_files {glob: "**/*.kg.json"}; or make one with patch_knowledge {create: true}), the sheet with its goals, then {op:"addBeat"} per beat. The folder's skills and paradigms say what a good story is.`;
+        if (empty && !r.legacyFlow && !(v.tags && v.tags.kinds.length)) out.note = `No story yet. ${FORMAT_NOTE} Build it with patch_story — first {op:"setKnowledgeFiles"} (a graph the folder already has: list_files {glob: "**/*.kg.json"}; or make one with patch_knowledge {create: true}), then the tags ({op:"tag"}: the goals, what is taught, recalled, assumed known), then {op:"addStep"} per node, in the order the talk visits them, and the plan ({op:"setPlan"}). The folder's skills and paradigms say what a good story is.`;
         else out.note = `${FORMAT_NOTE} Edit with patch_story; the graphs with patch_knowledge (get_knowledge reads one). The analysis is the list the person sees in the Story panel.`;
         out.flow = { ...r.flow, note: FLOW_NOTE };
         out.checks = checksOut(r);
@@ -237,9 +297,10 @@ function createStoryTools(h) {
         const r = await svc.view(deckPath, { legacy: false });
         const a = forAi(r, true);
         return {
-          path: deckPath, summary: r.view.analysis.summary, findings: r.view.analysis.findings, slidesInNoBeat: a.slidesInNoBeat,
-          route: r.view.beats.map((b) => `${b.n}. ${b.title}${b.explicitId ? ` {${b.id}}` : ''} — ${b.knowledge.map((e) => (e.ref ? `#${e.ref}` : e.name)).join(', ') || '(visits nothing)'}`),
-          note: 'Findings: error = broken (an id no graph has, a graph that cannot be read, an error in a graph\'s file); warn = the audience will feel it (a goal never reached, beats in a row with no question, a slide in no beat, an id renamed in its graph); info = worth a look. What a node needs before it is not checked here — a relation means what its words say: the story check (start_story_check) reads the relations get_story lists. No score: judge with the folder\'s skills.',
+          path: deckPath, summary: r.view.analysis.summary, findings: r.view.analysis.findings, slidesOnNoStep: a.slidesOnNoStep,
+          route: r.view.steps.map((s) => `${s.n}. ${s.entry.ref ? `#${s.entry.ref}` : s.entry.name}${s.entry.ref && s.entry.known ? ` = ${s.entry.label}` : ''}`),
+          ...(a.oldForm ? { oldForm: a.oldForm } : {}),
+          note: 'Findings: error = broken (an id no graph has, a graph that cannot be read, an error in a graph\'s file); warn = the audience will feel it (a goal never reached, a node tagged 含める / おさらい that no step visits, tags that exclude one another, slides before the first step, an id renamed in its graph, the old @beat form, a mark naming several nodes, a plan that belongs to no step, more minutes planned than the budget); info = worth a look (a node twice in a row, a step over many slides, a step without slides, lines on a step that nothing reads, a 既知 node a step visits, a 既知 node no deck before covered, a node taught here that a deck before taught, a step with other slides than planned). What a node needs before it is not checked here — a relation means what its words say: the story check (start_story_check) reads the relations get_story lists. No score: judge with the folder\'s skills.',
         };
       }
 
@@ -255,9 +316,12 @@ function createStoryTools(h) {
         const { r, res, cur } = await writeStory(baseDir, deckPath, ops);
         const a = forAi({ ...r, deck: deckPath }, true);
         const out = {
-          path: deckPath, changed: r.changed, ...(r.created.length ? { created: r.created } : {}), ...(r.report ? { imported: r.report } : {}), ...(r.written ? { written: r.written } : {}),
+          path: deckPath, changed: r.changed, ...(r.created.length ? { created: r.created } : {}),
+          // what routeToTags / realizePlan did; what a flow or the old beats moved in brought
+          ...(r.report ? (r.report.routeToTags || r.report.realized ? { report: r.report } : { imported: r.report }) : {}), ...(r.written ? { written: r.written } : {}),
           ...(res || {}),
-          beats: a.beats, summary: r.view.analysis.summary,
+          ...(a.tags ? { tags: a.tags } : {}), ...(a.plan ? { plan: a.plan } : {}),
+          steps: a.steps, ...(a.oldForm ? { oldForm: a.oldForm } : {}), summary: r.view.analysis.summary,
           findings: r.view.analysis.findings.filter((f) => f.level !== 'info'),
         };
         // a flow moved in: the file goes to the backups once the deck on disk holds the story
@@ -392,7 +456,7 @@ function createStoryTools(h) {
           if (dry) { flowOut.push({ flow: fp, deck: deckRel, action: 'would be moved into the deck' }); continue; }
           try {
             const view = await svc.view(deckRel, { legacy: false });
-            if (view.view.sheet || view.view.beats.length || view.view.branches.length) { flowOut.push({ flow: fp, deck: deckRel, action: 'kept: the deck already has a story' }); continue; }
+            if (view.view.sheet || view.view.steps.length || view.view.branches.length) { flowOut.push({ flow: fp, deck: deckRel, action: 'kept: the deck already has a story' }); continue; }
             const { r, cur } = await writeStory(baseDir, deckRel, [{ op: 'importFlow', flowText }]);
             if (cur.open) flowOut.push({ flow: fp, deck: deckRel, action: 'moved into the open deck (unsaved): save_deck, then patch_story {retireFlow: true}', ...(r.report ? { imported: r.report } : {}) });
             else {
@@ -500,15 +564,19 @@ function createStoryTools(h) {
         const cur = await currentDeckText(baseDir, deckPath);
         if (cur.missing) throw new Error(`No deck at ${deckPath}.`);
         const r = await aiFor(baseDir).compute({
-          area: story2 ? 'storyChecks' : 'slideChecks', op: 'start', deck: deckPath, text: cur.text, beats: p.beats, onlyChanged: !!p.onlyChanged,
+          area: story2 ? 'storyChecks' : 'slideChecks', op: 'start', deck: deckPath, text: cur.text, steps: p.steps != null ? p.steps : p.beats, nodes: p.nodes, onlyChanged: !!p.onlyChanged,
           job: p.job ? String(p.job) : null, by: byOf(baseDir, p.job), lang: p.lang || undefined,
         });
-        const toRead = r.beats.filter((b) => !b.skeleton && !b.carried && !b.skipped).length;
+        // a deck without a route: the slide check reads it per tagged node (`nodes`)
+        const perNode = !story2 && !r.steps && Array.isArray(r.nodes);
+        const toRead = (perNode ? r.nodes : r.steps || []).filter((b) => !b.skeleton && !b.carried && !b.skipped).length;
         return {
-          path: deckPath, ...r,
+          path: deckPath, ...r, ...(perNode ? { units: 'nodes' } : {}),
           note: story2
-            ? `Walk the route in order (${toRead} beat${toRead === 1 ? '' : 's'} to judge${r.sheet && /judge/.test(r.sheet) ? ', and the sheet' : ''}), record with record_story_check {path, run: "${r.run.id}", beats: [...], sheet} every few beats, end with overall (line, retelling) and done: true. get_story_checks {path, run} gives the numbers.`
-            : `Read the beats in order (${toRead} to read), record with record_slide_check {path, run: "${r.run.id}", beats: [...]} every few beats, end with overall and done: true. get_slide_checks {path, run} gives the numbers.`,
+            ? `Walk the route in order (${toRead} step${toRead === 1 ? '' : 's'} to judge${r.sheet && /^judge/.test(r.sheet) ? ', and the sheet' : ''}), record with record_story_check {path, run: "${r.run.id}", steps: [...], sheet} every few steps, end with overall (line, retelling) and done: true. get_story_checks {path, run} gives the numbers.`
+            : perNode
+              ? `The deck has no route: read it per TAGGED NODE (${toRead} to read) — does the whole deck treat each node as it is tagged? Record with record_slide_check {path, run: "${r.run.id}", nodes: [{node, verdict, line, slides: [the slides where it is treated], …}]} every few nodes, end with overall and done: true. get_slide_checks {path, run} gives the numbers.`
+              : `Read the steps in order (${toRead} to read), record with record_slide_check {path, run: "${r.run.id}", steps: [...]} every few steps, end with overall and done: true. get_slide_checks {path, run} gives the numbers.`,
         };
       }
       case 'record_story_check':
@@ -516,10 +584,10 @@ function createStoryTools(h) {
         const story2 = method === 'record_story_check';
         const deckPath = await deckPathOf(p, baseDir);
         if (!p.run) throw new Error(`Give the check's \`run\` id (${story2 ? 'start_story_check' : 'start_slide_check'} returned it).`);
-        const r = await aiFor(baseDir).compute({ area: story2 ? 'storyChecks' : 'slideChecks', op: 'record', deck: deckPath, run: p.run, beats: p.beats, sheet: p.sheet, overall: p.overall, done: !!p.done });
+        const r = await aiFor(baseDir).compute({ area: story2 ? 'storyChecks' : 'slideChecks', op: 'record', deck: deckPath, run: p.run, steps: p.steps != null ? p.steps : p.beats, nodes: p.nodes, sheet: p.sheet, overall: p.overall, done: !!p.done });
         return {
           path: deckPath, ...r,
-          ...(r.errors ? { note: 'Some entries were not recorded (errors): fix them and record those again.' } : (r.missing && r.missing.length) || r.sheetLeft ? (r.runStatus !== 'done' ? { note: `Still to record: ${[...(r.missing || []).map((x) => `beat ${x}`), ...(r.sheetLeft ? ['the sheet'] : [])].join(', ')}; end with overall and done: true.` } : {}) : {}),
+          ...(r.errors ? { note: 'Some entries were not recorded (errors): fix them and record those again.' } : (r.missing && r.missing.length) || r.sheetLeft ? (r.runStatus !== 'done' ? { note: `Still to record: ${[...(r.missing || []).map((x) => `step ${x}`), ...(r.sheetLeft ? ['the sheet'] : [])].join(', ')}; end with overall and done: true.` } : {}) : {}),
         };
       }
       case 'get_story_checks':
@@ -532,7 +600,7 @@ function createStoryTools(h) {
         const svc2 = aiFor(baseDir);
         if (p.run) {
           const v = await svc2.compute({ area, op: 'get', deck: deckPath, text, run: p.run });
-          return { path: deckPath, ...v, ...(v.stale ? { staleNote: story2 ? 'The story changed after this check: the beats in changedBeats were judged in an older form.' : 'The deck changed after this check: the beats in changedBeats were read in an older form.' } : {}) };
+          return { path: deckPath, ...v, ...(v.stale ? { staleNote: story2 ? 'The story changed after this check: the steps in changedSteps were judged in an older form.' : 'The deck changed after this check: the steps in changedSteps were read in an older form.' } : {}) };
         }
         const l = await svc2.compute({ area, op: 'list', deck: deckPath, text });
         const v = l.latest;
@@ -540,13 +608,13 @@ function createStoryTools(h) {
         return {
           path: deckPath, runs: l.runs,
           latest: v ? {
-            id: v.id, at: v.at, status: v.status, metrics: { ...v.metrics, perBeat: undefined },
+            id: v.id, at: v.at, status: v.status, metrics: { ...v.metrics, perStep: undefined },
             ...(story2 && v.sheet ? { sheet: v.sheet } : {}),
-            short: v.beats.filter((b) => v.records[b.id] && v.records[b.id].verdict !== good).map((b) => {
-              const rec = v.records[b.id];
-              const loc = v.located.find((x) => x.id === b.id) || {};
+            short: v.steps.filter((t) => v.records[t.key] && v.records[t.key].verdict !== good).map((t) => {
+              const rec = v.records[t.key];
+              const loc = v.located.find((x) => x.key === t.key) || {};
               return {
-                beat: b.id, n: loc.n || b.n, title: b.title,
+                step: loc.n || t.n, key: t.key, node: t.entry,
                 ...(loc.now ? (story2 ? {} : { slides: loc.from === loc.to ? [loc.from] : [loc.from, loc.to] }) : { gone: true }),
                 verdict: rec.verdict, line: rec.line,
                 ...(rec.issues ? { issues: rec.issues } : {}), ...(rec.missing ? { missing: rec.missing } : {}), ...(rec.drift ? { drift: rec.drift } : {}),
@@ -555,13 +623,93 @@ function createStoryTools(h) {
             }),
             ...(v.overall ? { overall: v.overall.line, ...(v.overall.retelling ? { retelling: v.overall.retelling } : {}) } : {}),
             ...(v.stale ? { stale: true } : {}),
-            ...(v.changedBeats.length ? { changedBeats: v.changedBeats } : {}),
+            ...(v.changedSteps.length ? { changedSteps: v.changedSteps } : {}),
             ...(v.unchecked.length ? { unchecked: v.unchecked } : {}),
           } : null,
           ...(l.problem ? { problem: l.problem } : {}),
           note: story2
-            ? 'A story check walks the route as its audience, without the slides: per beat sound (it holds) / weak (the audience will stumble) / broken (the chain breaks), with its issues and a suggestion; the sheet too (goals reached, what is assumed). A new check: start_story_check (onlyChanged: true judges only the beats changed since).'
-            : 'A slide check reads each beat\'s slides against what the beat says (the knowledge it visits, the question, the device, the insight, the link): met = carried, partly, unmet (a beat without slides is unmet). A new check: start_slide_check (onlyChanged: true reads only the beats changed since).',
+            ? 'A story check walks the route as its audience, without the slides: per step sound (it holds) / weak (the audience will stumble) / broken (the chain breaks), with its issues and a suggestion; the sheet too (goals reached, what is assumed, the questions that lead on). A new check: start_story_check (onlyChanged: true judges only the steps changed since).'
+            : 'A slide check reads each step\'s slides against its node, the step before it and what the sheet says about that point: met = carried, partly, unmet (a step without slides is unmet). A new check: start_slide_check (onlyChanged: true reads only the steps changed since).',
+        };
+      }
+      // ---- are the tags right? (app/tagChecks.cjs) and does the plan fit? (app/planChecks.cjs)
+      case 'start_tag_check':
+      case 'start_plan_check': {
+        const tags = method === 'start_tag_check';
+        const deckPath = await deckPathOf(p, baseDir);
+        const cur = await currentDeckText(baseDir, deckPath);
+        if (cur.missing) throw new Error(`No deck at ${deckPath}.`);
+        const r = await aiFor(baseDir).compute({
+          area: tags ? 'tagChecks' : 'planChecks', op: 'start', deck: deckPath, text: cur.text, steps: p.steps, nodes: p.nodes, onlyChanged: !!p.onlyChanged,
+          job: p.job ? String(p.job) : null, by: byOf(baseDir, p.job), lang: p.lang || undefined,
+        });
+        const units = tags ? r.nodes : r.steps;
+        const toRead = units.filter((b) => !b.carried && !b.skipped).length;
+        return {
+          path: deckPath, ...r,
+          note: tags
+            ? `Judge the tags (${toRead} node${toRead === 1 ? '' : 's'} to judge${/^look/.test(r.missing || '') ? ', and what is missing' : ''}), record with record_tag_check {path, run: "${r.run.id}", nodes: [...], missing: [...]} every few nodes, end with overall and done: true. get_tag_checks {path, run} gives the numbers.`
+            : `Judge the plan (${toRead} step${toRead === 1 ? '' : 's'} to judge${/^judge/.test(r.budget || '') ? ', and the budget' : ''}), record with record_plan_check {path, run: "${r.run.id}", steps: [...], budget} every few steps, end with overall and done: true. get_plan_checks {path, run} gives the numbers.`,
+        };
+      }
+      case 'record_tag_check':
+      case 'record_plan_check': {
+        const tags = method === 'record_tag_check';
+        const deckPath = await deckPathOf(p, baseDir);
+        if (!p.run) throw new Error(`Give the check's \`run\` id (${tags ? 'start_tag_check' : 'start_plan_check'} returned it).`);
+        const r = await aiFor(baseDir).compute({ area: tags ? 'tagChecks' : 'planChecks', op: 'record', deck: deckPath, run: p.run, steps: p.steps, nodes: p.nodes, missing: p.missing, budget: p.budget, overall: p.overall, done: !!p.done });
+        const left = tags ? (r.left || []) : (r.missing || []).map((x) => `step ${x}`);
+        return {
+          path: deckPath, ...r,
+          ...(r.errors ? { note: 'Some entries were not recorded (errors): fix them and record those again.' } : (left.length || r.budgetLeft) && r.runStatus !== 'done' ? { note: `Still to record: ${[...left, ...(r.budgetLeft ? ['the budget'] : [])].join(', ')}; end with overall and done: true.` } : {}),
+        };
+      }
+      case 'get_tag_checks':
+      case 'get_plan_checks': {
+        const tags = method === 'get_tag_checks';
+        const area = tags ? 'tagChecks' : 'planChecks';
+        const deckPath = await deckPathOf(p, baseDir);
+        const cur = await currentDeckText(baseDir, deckPath);
+        const text = cur.missing ? '' : cur.text;
+        const svc2 = aiFor(baseDir);
+        if (p.run) {
+          const v = await svc2.compute({ area, op: 'get', deck: deckPath, text, run: p.run });
+          return { path: deckPath, ...v, ...(v.stale ? { staleNote: tags ? 'The tags changed after this check: the nodes in changedNodes were judged with other tags.' : 'The plan changed after this check: the steps in changedSteps were judged with another plan.' } : {}) };
+        }
+        const l = await svc2.compute({ area, op: 'list', deck: deckPath, text });
+        const v = l.latest;
+        let latest = null;
+        if (v && tags) {
+          latest = {
+            id: v.id, at: v.at, status: v.status, metrics: { ...v.metrics, perNode: undefined },
+            short: v.nodes.filter((t) => v.records[t.key] && v.records[t.key].verdict !== 'right').map((t) => {
+              const rec = v.records[t.key];
+              const loc = v.located.find((x) => x.key === t.key) || {};
+              return { node: t.key, tags: t.tags, ...(loc.now ? {} : { untagged: true }), verdict: rec.verdict, line: rec.line, ...(rec.kind ? { kind: rec.kind } : {}), ...(rec.issues ? { issues: rec.issues } : {}), ...(rec.suggestion ? { suggestion: rec.suggestion } : {}) };
+            }),
+            ...((v.missing || []).length ? { missing: v.missing.map((m) => ({ node: m.entry, ...(m.kind ? { kind: m.kind } : {}), ...(m.why ? { why: m.why } : {}), ...(v.missingNow && !v.missingNow.includes(m.key) ? { taggedSince: true } : {}) })) } : {}),
+            ...(v.overall ? { overall: v.overall.line, ...(v.overall.summary ? { summary: v.overall.summary } : {}) } : {}),
+            ...(v.stale ? { stale: true } : {}), ...(v.changedNodes.length ? { changedNodes: v.changedNodes } : {}), ...(v.unchecked.length ? { unchecked: v.unchecked } : {}),
+          };
+        } else if (v) {
+          latest = {
+            id: v.id, at: v.at, status: v.status, metrics: { ...v.metrics, perStep: undefined },
+            ...(v.budget ? { budget: v.budget } : {}),
+            short: v.steps.filter((t) => v.records[t.key] && v.records[t.key].verdict !== 'fits').map((t) => {
+              const rec = v.records[t.key];
+              const loc = v.located.find((x) => x.key === t.key) || {};
+              return { step: loc.n || t.n, key: t.key, node: t.entry, ...(loc.now ? {} : { gone: true }), ...(t.plan ? { plan: planText(t.plan) } : {}), verdict: rec.verdict, line: rec.line, ...(rec.issues ? { issues: rec.issues } : {}), ...(rec.proposal ? { proposal: rec.proposal } : {}), ...(rec.suggestion ? { suggestion: rec.suggestion } : {}) };
+            }),
+            ...(v.overall ? { overall: v.overall.line, ...(v.overall.minutes ? { minutes: v.overall.minutes } : {}) } : {}),
+            ...(v.stale ? { stale: true } : {}), ...(v.changedSteps.length ? { changedSteps: v.changedSteps } : {}), ...(v.unchecked.length ? { unchecked: v.unchecked } : {}),
+          };
+        }
+        return {
+          path: deckPath, runs: l.runs, latest,
+          ...(l.problem ? { problem: l.problem } : {}),
+          note: tags
+            ? 'A tag check reads the tags against the audience, the graphs and the decks before this one: per tagged node right / doubtful / wrong (with the kind it should have), and the nodes the goals need that no tag names (missing). A new check: start_tag_check (onlyChanged: true judges only the nodes whose tags changed since).'
+            : 'A plan check judges each step\'s plan (care, slides, minutes, extras) against the audience, the paradigms and the budget: fits / more / less / rethink, with a proposal — a plan patch_story setPlan writes as it is. A new check: start_plan_check (onlyChanged: true judges only the steps whose plan changed since).',
         };
       }
       default:
@@ -573,7 +721,7 @@ function createStoryTools(h) {
   // no story and no check).
   async function storyCheckReview(baseDir, deckPath, text) {
     const r = await serviceFor(baseDir).view(deckPath, { deckText: text, legacy: false });
-    if (!r.storyCheck && !r.slideCheck && !(r.knowledgeChecks || []).some((k) => k.check)) return null;
+    if (!r.storyCheck && !r.slideCheck && !r.tagCheck && !r.planCheck && !(r.knowledgeChecks || []).some((k) => k.check)) return null;
     const c = checksOut(r);
     delete c.note;
     return c;

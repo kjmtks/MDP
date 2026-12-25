@@ -207,7 +207,7 @@ const BUILTIN_DIRECTIVES = new Set([
   'audience', 'presenter-persona', 'paradigm', 'paradigms',
   // the deck's story (app/story.cjs) and its records block (app/deckRecords.cjs — a read
   // never shows it; listed for a deck read raw)
-  'knowledge', 'story', 'beat', 'branch', 'mdp-records',
+  'knowledge', 'story', 'step', 'beat', 'branch', 'tag', 'plan', 'mdp-records',
 ]);
 // Builtin directives that OPEN a `<!-- @end -->`-closed block (for balance checks).
 // `image` is the in-file image DEFINITION (`<!-- @image alias -->…data…<!-- @end -->`).
@@ -292,8 +292,8 @@ export function validateDeckText(text: string, themes: ThemeOption[], library?: 
         if (bi > 0) warnings.push(`${where}: "<!-- @${name} … -->" only works on the meta page — ignored here.`);
         continue;
       }
-      if (name === 'beat' || name === 'branch') {
-        // a beat / branch of the story starts at the slide it is on
+      if (name === 'step' || name === 'beat' || name === 'branch') {
+        // a step / branch of the story starts at the slide it is on (@beat: the old form of a step)
         if (bi === 0) warnings.push(`${where}: "<!-- @${name}: … -->" marks the slide it is on — the meta page is no slide, so it is ignored.`);
         continue;
       }

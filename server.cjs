@@ -949,6 +949,8 @@ app.post('/api/story', async (req, res) => {
       webUrl: async (rel) => mdplink.webUrlOf(vres(req, rel)),
       checksPlace: (rel) => mdplink.kgChecksPlace(rel, (r) => vres(req, r)),
       gitCommit: async (rel) => mdplink.gitCommitOf(vres(req, rel)),
+      // the decks before a deck in its folder (what the lectures before it covered)
+      list: async (rel) => mdplink.vfsList(vres(req, rel)),
     });
     res.json(await svc.compute(req.body || {}));
   } catch (e) { res.status(e.status || 400).json({ error: e.message }); }

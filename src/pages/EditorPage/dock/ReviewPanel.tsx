@@ -98,17 +98,22 @@ function readinessNote(lang: Lang, c: ReadinessCheck, inp: ReadinessInput): stri
     case 'skills':
       return c.ok ? c.note : t('No slide skill or slide paradigm in this folder\'s chain: the reviewer judges by the generic spec only.');
     case 'story': {
-      if (!s || !s.beats) {
+      if (!s || (!s.steps && !(s.noRoute && s.tagged))) {
         return s && s.legacyFlow
           ? t('The story is still in the old flow file: the loop moves it into the deck first (patch_story importFlow).')
           : t('No story in the deck: the loop has the reviser write one from the deck first (patch_story).');
       }
-      if (c.ok) return s.warnings ? t('{n} beat(s), {w} warning(s)', { n: s.beats, w: s.warnings }) : t('{n} beat(s), clean', { n: s.beats });
+      if (s.oldBeats) return t('The story is in the old form ({n} @beat mark(s)): the loop converts it to steps first (patch_story convertBeats).', { n: s.oldBeats });
+      if (s.noRoute && !s.steps) {
+        if (!c.ok) return t('No route, {n} tagged node(s): {e} error(s)', { n: s.tagged || 0, e: s.errors });
+        return s.warnings ? t('No route, {n} tagged node(s), {w} warning(s)', { n: s.tagged || 0, w: s.warnings }) : t('No route, {n} tagged node(s), clean', { n: s.tagged || 0 });
+      }
+      if (c.ok) return s.warnings ? t('{n} step(s), {w} warning(s)', { n: s.steps, w: s.warnings }) : t('{n} step(s), clean', { n: s.steps });
       const problems = [
         s.errors ? t('{n} error(s)', { n: s.errors }) : '',
-        s.inNoBeat ? t('{n} slide(s) in no beat', { n: s.inNoBeat }) : '',
+        s.inNoStep ? t('{n} slide(s) on no step', { n: s.inNoStep }) : '',
       ].filter(Boolean);
-      return t('{n} beat(s): {problems}', { n: s.beats, problems: problems.join(tc('list separator', '; ')) });
+      return t('{n} step(s): {problems}', { n: s.steps, problems: problems.join(tc('list separator', '; ')) });
     }
     case 'snapshot':
       return inp.lastSnapshot ? t('last: "{label}" ({at})', { label: inp.lastSnapshot.label, at: inp.lastSnapshot.at }) : t('None yet: the loop takes one before it starts.');

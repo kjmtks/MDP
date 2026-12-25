@@ -50,19 +50,23 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const sv = story.res?.view;
   const sErr = sv ? sv.analysis.findings.filter((f) => f.level === 'error').length : 0;
   const sWarn = sv ? sv.analysis.findings.filter((f) => f.level === 'warn').length : 0;
-  const nBeats = sv?.beats.length ?? 0;
+  const nSteps = sv?.steps.length ?? 0;
   const ss = sv?.analysis.summary;
+  const tagged = sv?.tags?.nodes || 0;
   const storyLine = !story.res
     ? (story.error ? t('could not be read') : t('reading…'))
     : story.res.legacyFlow
       ? t('still in the old flow file — move it into the deck')
-      : !nBeats
-        ? t('no story yet — design it, or let an AI build it')
-        : [
-          nBeats === 1 ? t('{n} beat', { n: nBeats }) : t('{n} beats', { n: nBeats }),
+      : sv?.oldBeats
+        ? t('in the old form ({n} beats) — convert it to steps', { n: sv.oldBeats })
+        : !nSteps && !tagged
+          ? t('no story yet — design it, or let an AI build it')
+          : [
+          nSteps ? (nSteps === 1 ? t('{n} step', { n: nSteps }) : t('{n} steps', { n: nSteps })) : sv?.noRoute ? t('no route: tags only') : t('no route yet'),
+          tagged ? t('{n} node(s) tagged', { n: tagged }) : '',
           sErr ? `✗ ${sErr}` : '',
           sWarn ? `⚠ ${sWarn}` : sErr ? '' : '✓',
-          ss && ss.kgNodes ? t('knowledge on the route: {visited} of {all}', { visited: ss.visited, all: ss.kgNodes }) : '',
+          nSteps && ss && ss.kgNodes ? t('knowledge on the route: {visited} of {all}', { visited: ss.visited, all: ss.kgNodes }) : '',
         ].filter(Boolean).join(' · ');
   const counts = r ? countItems(r.file) : null;
   const waiting = r ? r.items.filter((x) => x.status === 'open' && x.decision !== 'later').length : 0;
@@ -87,9 +91,17 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       nPres === 1 ? t('{n} presenter', { n: nPres }) : t('{n} presenters', { n: nPres }),
       personas.legacy.length ? t('{n} in the old folder', { n: personas.legacy.length }) : '',
     ].filter(Boolean).join(' · ');
-  const planLine = ai?.deckPath
-    ? t('who each page is for, its presenter and its paradigms')
-    : t('preview a deck to plan its pages');
+  const pl = sv?.plan;
+  const planLine = !ai?.deckPath
+    ? t('preview a deck to plan its pages')
+    : nSteps && !sv?.noRoute && pl && pl.steps
+      ? [
+        t('{planned} of {steps} steps planned', { planned: pl.steps, steps: nSteps }),
+        pl.slides ? (pl.slides === 1 ? t('1 slide') : t('{n} slides', { n: pl.slides })) : '',
+        pl.minutes ? (pl.budget != null ? t('{minutes} of {budget} min', { minutes: Math.round(pl.minutes * 10) / 10, budget: pl.budget }) : t('{n} min', { n: Math.round(pl.minutes * 10) / 10 })) : '',
+        pl.over ? `⚠ ${t('over the time')}` : '',
+      ].filter(Boolean).join(' · ')
+      : t('who each page is for, its presenter and its paradigms');
   const pct = (x?: number) => (x == null ? '—' : `${Math.round(x * 100)}%`);
   const ca = checks?.latest.audience;
   const cp = checks?.latest.presenter;

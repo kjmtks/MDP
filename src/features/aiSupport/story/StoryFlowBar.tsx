@@ -1,44 +1,74 @@
 import React, { useState } from 'react';
 import { ListSubheader, Menu } from '@mui/material';
-import type { FlowState, StoryFlow } from './storyTypes';
+import type { FlowPhase, FlowState, StoryFlow } from './storyTypes';
 import { storyMenuPaper } from './storyStyles';
 import { PHASES, PHASE_NAMES, storyActionItems } from './storyActions';
 import type { PhaseKey, StoryActions } from './storyActions';
 import { N_, t, useLang } from '../../../i18n';
 
-// The four steps' bar (the steps themselves: storyActions.tsx and app/storyFlow.cjs).
+// The bar of the stages of making a deck (the stages themselves: storyActions.tsx and
+// app/storyFlow.cjs). The route's own steps are something else: the numbered @step marks.
 
-const MARK: Record<FlowState, string> = { done: '✓', doing: '●', warn: '⚠', todo: '○' };
-const STATE_WORD: Record<FlowState, string> = { done: N_('done'), doing: N_('begun'), warn: N_('to look at'), todo: N_('not yet') };
+const MARK: Record<FlowState, string> = { done: '✓', doing: '●', warn: '⚠', todo: '○', skipped: '–' };
+const STATE_WORD: Record<FlowState, string> = { done: N_('done'), doing: N_('begun'), warn: N_('to look at'), todo: N_('not yet'), skipped: N_('left out') };
 const NEXT_HINT: Record<string, string> = {
   knowledge: N_('Next: build up the knowledge graph — the nodes this deck needs, their content and sources, and how they hang together.'),
   'knowledge.check': N_('Next: check the knowledge graph — is its content right, does it hold what the goals need, are its links right?'),
   'knowledge.fix': N_('Next: fix what the knowledge check found (its major findings first), then check again.'),
-  route: N_('Next: draw the route on the graph — the story sheet, and a beat for each stretch of the talk.'),
-  'route.check': N_('Next: check the story itself — does each beat hold for the audience, before any slide is read?'),
-  'route.fix': N_('Next: mend the beats the story check found weak or broken, then check them again.'),
-  'slides.make': N_('Next: make the slides beat by beat.'),
+  route: N_('Next: draw the route on the graph — the story sheet, and a numbered step for each knowledge node the talk visits, in order.'),
+  'route.convert': N_('Next: convert the story\'s old beats to steps — one knowledge node each, numbered in the deck\'s order.'),
+  'route.check': N_('Next: check the story itself — does each step hold for the audience, before any slide is read?'),
+  'route.fix': N_('Next: mend the route where the story check found steps weak or broken, then check them again.'),
+  tags: N_('Next: tag the knowledge nodes — where the talk arrives (goal), what it teaches (include), what it only recalls (review) and what it assumes known (known).'),
+  'tags.fromRoute': N_('Next: tag the nodes — the route visits graph nodes but no tag says what the deck does with them. Make tags from the route, then adjust them.'),
+  'tags.check': N_('Next: check the tags — is each right for the audience and the lectures before, and do the goals need a node no tag names?'),
+  'tags.fix': N_('Next: fix the tags the tag check found wrong or missing, then check them again.'),
+  plan: N_('Next: plan the slides — for each step, how carefully its node is explained, how many slides it takes and what is added (an exercise, a supplement…).'),
+  'plan.check': N_('Next: check the plan — does each step\'s care and number of slides fit the audience, and the whole the time?'),
+  'plan.fix': N_('Next: change the plan where the plan check found it does not fit, then check it again.'),
+  'slides.make': N_('Next: make the slides step by step.'),
+  'slides.makeNodes': N_('Next: make the slides — this deck has no route: each node treated as it is tagged.'),
   'slides.check': N_('Next: check whether the slides carry the story.'),
-  'slides.fix': N_('Next: fix the beats the slide check found short, then check them again.'),
+  'slides.fix': N_('Next: fix the steps the slide check found short, then check them again.'),
   iterate: N_('Next: try the deck on the personas and iterate — persona checks, a strategy, the review.'),
 };
 /** The action offered beside "Next: …" — the first of these the step has (else its first). */
 const NEXT_ACTIONS: Record<string, string[]> = {
   'knowledge.check': ['kg-check'],
   'knowledge.fix': ['kg-fix'],
+  tags: ['tag-tool', 'tags-ai'],
+  'tags.fromRoute': ['route-to-tags'],
+  'tags.check': ['tag-check-changed', 'tag-check'],
+  'tags.fix': ['tags-fix'],
+  'route.convert': ['route-convert'],
   'route.check': ['story-check-changed', 'story-check'],
   'route.fix': ['route-fix'],
+  plan: ['plan-open', 'plan-ai'],
+  'plan.check': ['plan-check-changed', 'plan-check'],
+  'plan.fix': ['plan-fix'],
   'slides.make': ['gen-ai'],
+  'slides.makeNodes': ['gen-ai'],
   'slides.check': ['check-changed', 'check-ai'],
   'slides.fix': ['fix-ai'],
 };
 const STRATEGY_STATUS: Record<string, string> = { done: N_('finished'), stopped: N_('stopped'), failed: N_('failed') };
 const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : `${Math.round(v * 100)}%`);
 
-/** A step's state in a few words. */
+/** A stage's entry of the flow, by its key. */
+function phaseOf<K extends FlowPhase['key']>(flow: StoryFlow, k: K): Extract<FlowPhase, { key: K }> | null {
+  return (flow.phases.find((p) => p.key === k) as Extract<FlowPhase, { key: K }> | undefined) || null;
+}
+const KIND_MARK: Record<string, string> = { goal: '◎', include: '○', review: '↺', known: '✓' };
+
+/** A stage's state in a few words. */
 function phaseStatus(flow: StoryFlow, k: PhaseKey): string {
-  const [kn, ro, sl, it] = flow.phases;
-  if (k === 'knowledge') {
+  const kn = phaseOf(flow, 'knowledge');
+  const tg = phaseOf(flow, 'tags');
+  const ro = phaseOf(flow, 'route');
+  const pl = phaseOf(flow, 'plan');
+  const sl = phaseOf(flow, 'slides');
+  const it = phaseOf(flow, 'iterate');
+  if (k === 'knowledge' && kn) {
     if (!kn.graphs && !kn.unreadable) return t('no graph yet');
     const c = kn.check;
     const checked = !kn.nodes ? '' : !c || !c.checked ? (c && c.running ? t('checking…') : t('not checked'))
@@ -50,21 +80,53 @@ function phaseStatus(flow: StoryFlow, k: PhaseKey): string {
       checked ? `${checked}${c && c.checked && c.fresh < c.graphs ? ' ✎' : ''}` : '',
     ].filter(Boolean).join(' · ');
   }
-  if (k === 'route') {
-    if (!ro.beats) return ro.sheet ? t('sheet only') : t('not drawn yet');
+  if (k === 'tags' && tg) {
+    if (!tg.tagged) return t('no tags yet');
+    const c = tg.check;
+    const counts = Object.entries(tg.counts || {}).filter(([, n]) => n > 0).map(([kind, n]) => `${KIND_MARK[kind] || '#'}${n}`).join(' ');
+    const checked = !c ? t('not checked') : c.status !== 'done' ? t('checking…')
+      : `✓ ${c.right} ? ${c.doubtful} ✗ ${c.wrong}${c.missing ? ` + ${c.missing}` : ''}${c.changed || c.unchecked ? ' ✎' : ''}`;
+    return [tg.tagged === 1 ? t('1 node tagged') : t('{n} nodes tagged', { n: tg.tagged }), counts, tg.problems ? `⚠ ${tg.problems}` : '', checked].filter(Boolean).join(' · ');
+  }
+  if (k === 'plan' && pl) {
+    if (pl.state === 'skipped') return t('no route: no plan');
+    if (!pl.steps) return '—';
+    const c = pl.check;
+    const time = pl.budget != null ? t('{minutes} of {budget} min', { minutes: pl.minutes, budget: pl.budget }) : pl.minutes ? t('{n} min', { n: pl.minutes }) : '';
+    const checked = !c ? (pl.planned ? t('not checked') : '') : c.status !== 'done' ? t('checking…')
+      : `✓ ${c.fits} ↑ ${c.more} ↓ ${c.less} ✗ ${c.rethink}${c.changed || c.unchecked ? ' ✎' : ''}`;
+    return [
+      pl.planned ? t('{planned} of {steps} steps planned', { planned: pl.planned, steps: pl.steps }) : t('not planned yet'),
+      pl.slides ? (pl.slides === 1 ? t('1 slide') : t('{n} slides', { n: pl.slides })) : '',
+      time ? `${time}${pl.over ? ' ⚠' : ''}` : '',
+      checked,
+    ].filter(Boolean).join(' · ');
+  }
+  if (k === 'route' && ro) {
+    if (ro.state === 'skipped') return t('no route: tags only');
+    if (!ro.steps) return ro.sheet ? t('sheet only') : t('not drawn yet');
+    if (ro.oldBeats) return t('old form: {n} beats', { n: ro.oldBeats });
     const c = ro.check;
     const checked = !c ? t('not checked') : c.status !== 'done' ? t('checking…')
       : `✓ ${c.sound} △ ${c.weak} ✗ ${c.broken}${c.changed || c.unchecked ? ' ✎' : ''}`;
-    return [ro.beats === 1 ? t('1 beat') : t('{n} beats', { n: ro.beats }), ro.errors ? `✗ ${ro.errors}` : '', ro.goals ? t('goals {reached}/{all}', { reached: ro.goalsReached, all: ro.goals }) : '', checked].filter(Boolean).join(' · ');
+    return [ro.steps === 1 ? t('1 step') : t('{n} steps', { n: ro.steps }), ro.errors ? `✗ ${ro.errors}` : '', ro.goals ? t('goals {reached}/{all}', { reached: ro.goalsReached, all: ro.goals }) : '', checked].filter(Boolean).join(' · ');
   }
-  if (k === 'slides') {
-    if (!sl.beats) return '—';
-    if (sl.skeletons) return sl.beats === 1 ? t('{made} of 1 beat made', { made: sl.beats - sl.skeletons }) : t('{made} of {all} beats made', { made: sl.beats - sl.skeletons, all: sl.beats });
+  if (k === 'slides' && sl) {
+    if (sl.units === 'nodes') {
+      const c = sl.check;
+      const made = sl.contentSlides ? (sl.contentSlides === 1 ? t('1 slide') : t('{n} slides', { n: sl.contentSlides })) : t('no slide yet');
+      const checked = !sl.contentSlides ? '' : !c || c.units !== 'nodes' ? t('not checked') : c.status !== 'done' ? t('checking…')
+        : `✓ ${c.met} △ ${c.partly} ✗ ${c.unmet}${c.changed || c.unchecked ? ' ✎' : ''}`;
+      return [made, t('by the tagged nodes'), checked].filter(Boolean).join(' · ');
+    }
+    if (!sl.steps) return '—';
+    if (sl.skeletons) return sl.steps === 1 ? t('{made} of 1 step made', { made: sl.steps - sl.skeletons }) : t('{made} of {all} steps made', { made: sl.steps - sl.skeletons, all: sl.steps });
     const c = sl.check;
     if (!c) return t('not checked');
     if (c.status !== 'done') return t('checking…');
     return `✓ ${c.met} △ ${c.partly} ✗ ${c.unmet}${c.changed || c.unchecked ? ' ✎' : ''}`;
   }
+  if (!it) return '';
   const bits = [
     it.audience ? t('audience {value}', { value: pct(it.audience.weightedMet ?? it.audience.metShare) }) : '',
     it.presenter ? t('presenter {value}', { value: pct(it.presenter.metShare) }) : '',
@@ -73,8 +135,8 @@ function phaseStatus(flow: StoryFlow, k: PhaseKey): string {
   return bits.length ? bits.join(' · ') : t('not yet');
 }
 
-/** The four steps across the top of the Story panel: where the deck stands, what is next —
- *  a step clicked opens what can be done there. */
+/** The stages across the top of the Story panel: where the deck stands, what is next —
+ *  a stage clicked opens what can be done there. */
 export const StoryFlowBar: React.FC<{ flow: StoryFlow; actions: StoryActions; onAction(key: string): void; narrow: boolean }> = ({ flow, actions, onAction, narrow }) => {
   useLang();
   const [menu, setMenu] = useState<{ el: HTMLElement; phase: PhaseKey } | null>(null);
@@ -85,7 +147,7 @@ export const StoryFlowBar: React.FC<{ flow: StoryFlow; actions: StoryActions; on
     <div className="mdp-story-steps" role="group" aria-label={t('How the deck is made')} data-part="steps" data-next={flow.nextKey}>
       <div className="row">
         {PHASES.map((k, i) => {
-          const ph = flow.phases[i];
+          const ph = flow.phases.find((p) => p.key === k) || { state: 'todo' as FlowState };
           const status = phaseStatus(flow, k);
           return (
             <button key={k} type="button" className={`mdp-story-step ${ph.state}${k === next ? ' next' : ''}`} data-phase={k} data-state={ph.state}
@@ -114,7 +176,7 @@ export const StoryFlowBar: React.FC<{ flow: StoryFlow; actions: StoryActions; on
   );
 };
 
-/** The toolbar's ✦ menu: every step's AI jobs under the step's name. */
+/** The toolbar's ✦ menu: every phase's AI jobs under the phase's name. */
 export const StoryAiMenu: React.FC<{ actions: StoryActions; onAction(key: string): void; anchorEl: HTMLElement | null; onClose(): void }> = ({ actions, onAction, anchorEl, onClose }) => {
   useLang();
   return (

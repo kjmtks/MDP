@@ -22,15 +22,17 @@ function parseEdgeKey(k) {
   return { source: k.slice(0, gt), target: k.slice(gt + 1, colon), relation: k.slice(colon + 1) };
 }
 
-/** Every graph id the story names: the sheet's goals and what it assumes, each beat's knowledge
- *  and side paths, each branch's knowledge (as written: an old id too). */
+/** Every graph id the story names: the sheet's goals and what it assumes, the tags (@tag), each
+ *  step's node and side paths (an old @beat's knowledge is read as its steps), each branch's
+ *  knowledge (as written: an old id too). */
 function refsOfStory(model) {
   const out = new Set();
   const add = (e) => { if (e && e.ref) out.add(e.ref); };
   if (model.sheet) { (model.sheet.goals || []).forEach(add); (model.sheet.assumed || []).forEach(add); }
-  for (const b of model.beats || []) {
-    (b.knowledge || []).forEach(add);
-    for (const p of b.sidePaths || []) (p.path || []).forEach(add);
+  for (const d of model.tagDirs || []) for (const g of d.groups) g.entries.forEach(add);
+  for (const st of model.steps || []) {
+    add(st.entry);
+    for (const p of st.sidePaths || []) (p.path || []).forEach(add);
   }
   for (const x of model.branches || []) (x.knowledge || []).forEach(add);
   return out;

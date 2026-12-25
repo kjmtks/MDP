@@ -8,7 +8,7 @@ import { loadedModules } from '../../modules/moduleManager';
 import { loadedEffects } from '../../effects/effectManager';
 import type { RasterizeResult } from '../capture/captureTypes';
 import type { RehearsalRun } from '../../rehearsal/rehearsalStore';
-import type { PresenterBeat } from '../../aiSupport/story/storyTypes';
+import type { PresenterStep } from '../../aiSupport/story/storyTypes';
 import { forDevice, grantRemoteFiles, remoteAssetPaths, remoteSlide, type RemoteDeck, type RemoteView } from '../liveRemote';
 import type { LayoutReport } from '../layoutCheck';
 
@@ -59,8 +59,8 @@ export const usePresentationSync = (
   cuePos = 0,
   // A chip clicked in the presenter's script: → goes on right after it.
   onCueAt?: (slide: number, chip: number) => void,
-  // The deck's story (its beats): the presenter shows the beat of the slide.
-  storyBeats: PresenterBeat[] | null = null,
+  // The deck's story (its numbered steps): the presenter shows the step of the slide.
+  storySteps: PresenterStep[] | null = null,
 ) => {
   const [channelId] = useState<string>(() => {
     const query = window.location.hash.split('?')[1] || window.location.search;
@@ -94,10 +94,10 @@ export const usePresentationSync = (
       type: 'SYNC_STATE',
       // `basePath` travels too: a mirror needs it to resolve a slide's drawio/SVG
       // and image paths (SlideView builds those from `raw` + basePath).
-      payload: { slides, index: currentSlideIndex, step: step ?? 0, cuePos, slideSize, globalContext, baseUrl, basePath, themeCssUrl, fontCss, lastUpdated, allDrawings: drawings, isOverview: isSlideOverview, modules: Object.values(loadedModules), effects: Object.values(loadedEffects), lastRehearsal: lastRehearsal ?? null, flow: storyBeats },
+      payload: { slides, index: currentSlideIndex, step: step ?? 0, cuePos, slideSize, globalContext, baseUrl, basePath, themeCssUrl, fontCss, lastUpdated, allDrawings: drawings, isOverview: isSlideOverview, modules: Object.values(loadedModules), effects: Object.values(loadedEffects), lastRehearsal: lastRehearsal ?? null, flow: storySteps },
       channelId,
     }, 'local');
-  }, [slides, currentSlideIndex, step, cuePos, slideSize, globalContext, baseUrl, basePath, themeCssUrl, fontCss, lastUpdated, drawings, channelId, isSlideOverview, lastRehearsal, storyBeats]);
+  }, [slides, currentSlideIndex, step, cuePos, slideSize, globalContext, baseUrl, basePath, themeCssUrl, fontCss, lastUpdated, drawings, channelId, isSlideOverview, lastRehearsal, storySteps]);
 
   const nextVisibleIndex = useCallback((from: number) => {
     let n = from + 1;

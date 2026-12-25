@@ -222,7 +222,7 @@ export const StrategyInspector: React.FC<Props> = ({ def, meta, sel, problems, r
       {(t === 'storyCheck' || t === 'slideCheck') && (
         <FormControlLabel disabled={readOnly}
           control={<Checkbox size="small" checked={!!step.onlyChanged} onChange={(e) => set('onlyChanged', e.target.checked || undefined, 'only changed')} sx={{ p: 0.4, color: 'var(--app-text-muted)' }} />}
-          label={t === 'storyCheck' ? translate('Only the beats changed since the last story check') : translate('Only the beats whose slides changed since the last slide check')} sx={{ m: 0, mt: 0.5, '& .MuiFormControlLabel-label': { fontSize: 12.5, color: 'var(--app-text-secondary)' } }} />
+          label={t === 'storyCheck' ? translate('Only the steps changed since the last story check') : translate('Only the steps whose slides changed since the last slide check')} sx={{ m: 0, mt: 0.5, '& .MuiFormControlLabel-label': { fontSize: 12.5, color: 'var(--app-text-secondary)' } }} />
       )}
 
       {(t === 'audienceCheck' || t === 'presenterCheck') && (

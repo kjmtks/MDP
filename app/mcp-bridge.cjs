@@ -713,7 +713,7 @@ const BUILTIN_DIRECTIVES = new Set([
   'audience', 'presenter-persona', 'paradigm', 'paradigms',
   // the deck's story (app/story.cjs) and its records block (app/deckRecords.cjs — a read
   // never shows it; listed for a deck read raw)
-  'knowledge', 'story', 'beat', 'branch', 'mdp-records',
+  'knowledge', 'story', 'step', 'beat', 'branch', 'tag', 'plan', 'mdp-records',
 ]);
 
 // Lazy up to the closing `-->` (not `[^>]`, which truncates values containing '>').
@@ -1281,7 +1281,7 @@ async function verifyDeck(baseDir, deckPath) {
     // the persona checks (audience, presenter) and the knowledge / story / slide checks
     ...(checked || storyChecked ? { checks: { ...(checked || {}), ...(storyChecked || {}) } } : {}),
     ...(reviewed || {}),
-    note: `validate = syntax/unknown modules/params/structure (errors block rendering); lint = design advisories (use judgment); measure = overflow/empty issues only (all clear when \`issues\` is empty); ${focus ? 'focus = each focus cue\'s targets on the slide as it is when the cue acts (error = nothing drawn; warn = drawn somewhere unintended or not visible then) — the cues\' text-level notes are in validate; ' : ''}${glossary ? 'glossary = the folder\'s glossaries as this deck reads them (needless rubies, unread rows, conflicting readings); ' : ''}skills = the checklists of this folder\'s slide skills — review the deck against them. ${reviewed && reviewed.review ? 'review = the findings beside the deck (get_review lists them: the person\'s own comments first); ' : ''}${reviewed && reviewed.story ? 'story = the deck\'s story: beats, errors, warnings, slides in no beat (get_story / analyze_story for the findings); ' : ''}severity: warn = likely issue, info = style nudge.`,
+    note: `validate = syntax/unknown modules/params/structure (errors block rendering); lint = design advisories (use judgment); measure = overflow/empty issues only (all clear when \`issues\` is empty); ${focus ? 'focus = each focus cue\'s targets on the slide as it is when the cue acts (error = nothing drawn; warn = drawn somewhere unintended or not visible then) — the cues\' text-level notes are in validate; ' : ''}${glossary ? 'glossary = the folder\'s glossaries as this deck reads them (needless rubies, unread rows, conflicting readings); ' : ''}skills = the checklists of this folder\'s slide skills — review the deck against them. ${reviewed && reviewed.review ? 'review = the findings beside the deck (get_review lists them: the person\'s own comments first); ' : ''}${reviewed && reviewed.story ? 'story = the deck\'s story: steps, errors, warnings, slides on no step (get_story / analyze_story for the findings); ' : ''}severity: warn = likely issue, info = style nudge.`,
   };
 }
 

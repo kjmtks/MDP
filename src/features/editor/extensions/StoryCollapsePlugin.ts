@@ -4,17 +4,20 @@ import { changeCannotAffectMarkers } from './decoChangeMap';
 import { t, tc } from '../../../i18n';
 
 // Collapses the deck's story marks (app/story.cjs) into a pill, like the @note / @script
-// pills: a slide's `<!-- @beat: title {id} … -->` shows "◆ title", a `<!-- @branch: … -->`
-// "⑂ title", the meta page's `<!-- @story: … -->` sheet "📖 Story sheet". Click to expand
-// (the caret enters the comment); it stays expanded while the caret is inside.
+// pills: a slide's `<!-- @step: #id -->` shows "◆ #id" (a step of the route: one node), an
+// old-form `<!-- @beat: title {id} … -->` "◇ title", a `<!-- @branch: … -->` "⑂ title", the
+// meta page's `<!-- @story: … -->` sheet "📖 Story sheet", its `<!-- @tag ゴール: #id -->` lines
+// "🏷 ゴール: #id" (the deck's tags) and a `<!-- @plan 丁寧，3 枚 -->` "📋 丁寧，3 枚" (a step's
+// plan, or on the meta page the deck's time). Click to expand (the caret enters the comment);
+// it stays expanded while the caret is inside.
 // The marks' places are kept between scans, so a caret move only picks again which one is
 // open — no whole-document scan (the note / script pills scan the document on every move).
 
-type Kind = 'beat' | 'branch' | 'story';
+type Kind = 'step' | 'beat' | 'branch' | 'story' | 'tag' | 'plan';
 interface Span { from: number; to: number; kind: Kind; title: string }
 
-const ICON: Record<Kind, string> = { beat: '◆', branch: '⑂', story: '📖' };
-const COLOR: Record<Kind, string> = { beat: '#e8590c', branch: '#868e96', story: '#e8590c' };
+const ICON: Record<Kind, string> = { step: '◆', beat: '◇', branch: '⑂', story: '📖', tag: '🏷', plan: '📋' };
+const COLOR: Record<Kind, string> = { step: '#e8590c', beat: '#e8590c', branch: '#868e96', story: '#e8590c', tag: '#7e57c2', plan: '#e8590c' };
 
 class StoryWidget extends WidgetType {
   readonly kind: Kind;
@@ -34,7 +37,8 @@ class StoryWidget extends WidgetType {
   toDOM(view: EditorView) {
     const span = document.createElement('span');
     span.className = `cm-story-collapse cm-story-${this.kind}`;
-    const name = this.kind === 'story' ? t('Story sheet') : (this.title || (this.kind === 'beat' ? t('Beat') : tc('story', 'Branch')));
+    const name = this.kind === 'story' ? t('Story sheet')
+      : (this.title || (this.kind === 'step' ? t('Step') : this.kind === 'beat' ? t('Beat') : this.kind === 'tag' ? t('Tags') : this.kind === 'plan' ? t('Plan') : tc('story', 'Branch')));
     span.textContent = `${ICON[this.kind]} ${name}`;
     const c = COLOR[this.kind];
     span.style.cursor = 'pointer';
@@ -53,9 +57,12 @@ class StoryWidget extends WidgetType {
     span.style.overflow = 'hidden';
     span.style.textOverflow = 'ellipsis';
     span.style.border = `1px ${this.kind === 'branch' ? 'dashed' : 'solid'} color-mix(in srgb, ${c} 40%, transparent)`;
-    span.title = this.kind === 'beat' ? t('A beat of the deck\'s story — click to expand')
-      : this.kind === 'branch' ? t('A branch of the deck\'s story (slides off the route) — click to expand')
-        : t('The deck\'s story sheet — click to expand');
+    span.title = this.kind === 'step' ? t('A step of the deck\'s story: the knowledge node the route visits here — click to expand')
+      : this.kind === 'beat' ? t('A beat of the deck\'s story (the old form: the Story panel converts it to steps) — click to expand')
+        : this.kind === 'branch' ? t('A branch of the deck\'s story (slides off the route) — click to expand')
+          : this.kind === 'tag' ? t('The deck\'s tags: what it does with the knowledge nodes — click to expand')
+            : this.kind === 'plan' ? t('A plan: how carefully the step is explained, its slides, its minutes, what is added (on the meta page: the deck\'s time) — click to expand')
+              : t('The deck\'s story sheet — click to expand');
 
     span.addEventListener('mousedown', (e) => {
       e.preventDefault();
@@ -70,19 +77,29 @@ class StoryWidget extends WidgetType {
   }
 }
 
-const SPAN_RE = /<!--[ \t\r\n]*@(beat|branch|story)(?=[\s:]|-->):?([\s\S]{0,20000}?)-->/g;
+const SPAN_RE = /<!--[ \t\r\n]*@(step|beat|branch|story|tag|plan)(?=[\s:]|-->):?([\s\S]{0,20000}?)-->/g;
 const TITLE_MAX = 60;
 
 /** The story marks of the document (one regex pass; none at all → nothing). */
 function scan(state: EditorState): Span[] {
   const doc = state.doc.toString();
-  if (!/@(?:beat|branch|story)\b/.test(doc)) return [];
+  if (!/@(?:step|beat|branch|story|tag|plan)\b/.test(doc)) return [];
   const out: Span[] = [];
   SPAN_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = SPAN_RE.exec(doc)) !== null) {
-    const first = (m[2].replace(/^[ \t]*/, '').split(/\r?\n/)[0] || '')
-      .replace(/\{[^{}\s]*\}\s*$/, '').replace(/--&gt;/g, '-->').trim();
+    const lines = m[2].replace(/^[ \t]*/, '').split(/\r?\n/);
+    let first = lines[0] || '';
+    // a tag block may hold its kinds on the lines after the name
+    if ((m[1] === 'tag' || m[1] === 'plan') && !first.trim()) first = lines.slice(1).map((l) => l.trim()).find(Boolean) || '';
+    // a step's node may stand on the next line, as its first text or a "- 知識:" line (≡ story.cjs parseStepBody)
+    if (m[1] === 'step' && !first.trim()) {
+      const rest = lines.slice(1).map((l) => l.trim()).filter(Boolean);
+      const text = rest.find((l) => !/^[-*・]\s/.test(l));
+      const field = rest.map((l) => /^[-*・]\s*(?:知識|knowledge)\s*[:：]\s*(.+)$/i.exec(l)).find(Boolean);
+      first = text || (field ? field[1] : '');
+    }
+    first = first.replace(/\{[^{}\s]*\}\s*$/, '').replace(/--&gt;/g, '-->').trim();
     out.push({
       from: m.index, to: m.index + m[0].length, kind: m[1] as Kind,
       title: first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first,
@@ -113,7 +130,7 @@ function decoOf(spans: Span[], open: number): DecorationSet {
 interface StoryState { spans: Span[]; open: number; deco: DecorationSet }
 
 // Only an edit touching one of these (on the lines it changes) can add, remove or retitle a mark.
-const STORY_MARKERS = /@beat|@branch|@story|<!--|-->/;
+const STORY_MARKERS = /@step|@beat|@branch|@story|@tag|@plan|<!--|-->/;
 
 const stateOf = (spans: Span[], head: number): StoryState => {
   const open = openOf(spans, head);

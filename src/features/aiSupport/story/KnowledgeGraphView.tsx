@@ -376,7 +376,7 @@ export const KnowledgeGraphView: React.FC<{ kg: KgGraphShared }> = ({ kg }) => {
                 deck={path}
                 view={v}
                 sel={sel}
-                currentBeat={null}
+                currentStep={null}
                 focus={focus ? focus.nodes : null}
                 scope={scope}
                 opened={opened}
@@ -405,7 +405,7 @@ export const KnowledgeGraphView: React.FC<{ kg: KgGraphShared }> = ({ kg }) => {
         </div>
         <div className="mdp-story-side">
           <StoryInspector
-            res={cur} view={v} sel={sel} currentSlide={null} currentBeat={null} busy={busy || !editable}
+            res={cur} view={v} sel={sel} currentSlide={null} currentStep={null} busy={busy || !editable}
             apply={noStory} applyKg={applyKg} onSelect={setSel} onGoto={noGoto} onShow={showNodes} onFinding={pickFinding}
             onOpenFile={(p) => kg.openFile(p)} kgFiles={[]} titleFocus={titleFocus} narrow={!wide}
             kgFinding={kgFinding} onAction={onAction} graphOnly

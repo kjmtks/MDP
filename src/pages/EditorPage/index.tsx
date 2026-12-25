@@ -1512,13 +1512,13 @@ export default function EditorPage() {
   const reviewTextRef = useRef<() => string | null>(() => null);
   const reviewDeckText = useCallback(() => reviewTextRef.current(), []);
   const review = useDeckReview(previewFileType === 'markdown' ? previewFileName : null, slides, reviewScope, reviewDeckText);
-  const storyBeats = review?.story?.beats ?? null;
+  const storySteps = review?.story?.steps ?? null;
   const { channelId, token, send, imagePrep } = usePresentationSync(
     syncSlides, currentSlideIndex, slideSize, globalContext, baseUrl, themeCssUrl, lastUpdated, drawings,
     moveSlide, addStroke, clear, undo, redo, handleAddBlankSlide, updateStrokes, handleUpdateNote,
     remotePort, rasterize, remoteActive, basePath, isSlideOverview, toggleSlideOverview, selectSlideFromOverview,
     step, navLink, navBack, navForward, handleUpdateScript, handleRehearsalRun, lastRehearsal, recordCommand,
-    remoteView, setLayoutJob, cuePos, cueAt, storyBeats,
+    remoteView, setLayoutJob, cuePos, cueAt, storySteps,
   );
   // The presenter view shows the recorder's state (REC / elapsed time).
   useEffect(() => { send({ type: 'REC_STATE', state: recState, channelId }); }, [recState, send, channelId]);

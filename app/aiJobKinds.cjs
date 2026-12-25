@@ -25,6 +25,10 @@ function preface(job) {
   ].join('\n');
 }
 
+// the steps a job's params name (`steps`; `beats` as MDP ≤ 1.6 named them)
+const stepsOf = (p) => { const v = p.steps != null ? p.steps : p.beats; return Array.isArray(v) ? v.filter((x) => x != null && x !== '') : []; };
+const stepsArg = (p) => { const v = stepsOf(p); return v.length ? `, steps: ${JSON.stringify(v)}` : ''; };
+
 const KINDS = {
   storyBuild: {
     label: 'Build the story graph',
@@ -33,7 +37,7 @@ const KINDS = {
     steps: (job) => [
       `1. get_story {path: "${job.deck}"} to see the story as it is (its notation comes with it; a deck whose story is still in an old flow file: move it in first with patch_story importFlow), and read the deck with read_deck (a few slides at a time).`,
       '2. The knowledge: the graphs the deck names (get_knowledge); none → find the folder\'s (list_files {glob: "**/*.kg.json"}) or make one where the decks that share it can reach it (patch_knowledge {create: true}): the concepts, definitions, examples and results the deck rests on, with relations named in free words (前提 where one must be understood before the other, 含む, 例 … — name them as the graph already does). Then patch_story setKnowledgeFiles.',
-      '3. Write the story with patch_story: the sheet (setSheet; setSheetField goal / assumed — what the audience already knows needs no slide), then a beat per stretch of slides (addBeat {slide, knowledge, fields: 問い / 腹落ち / つなぎ}), side paths where something off the route should stay in mind, branches for backup slides. Keep the author\'s text where there is one.',
+      '3. Write the story with patch_story: the sheet (setSheet — the scene, the audience\'s questions along the way, what should land), the TAGS (tag: ゴール = where the talk arrives, 含める = taught here, おさらい = known already, recalled briefly, 既知 = assumed known, no slide — get_story\'s `earlier` says what the decks before this one did with each node; the audience knows what they were taught), then the route: one step per node, on the slide where the talk takes it up (addStep {entry, slide}; the order of the steps is the order of the slides), side paths where something off the route should stay in mind, branches for backup slides. A deck still in the old form (@beat): convertBeats first. Keep the author\'s text where there is one.',
       '4. analyze_story and fix what it reports that you can; list the rest in the summary.',
     ],
   },
@@ -44,7 +48,7 @@ const KINDS = {
     steps: (job) => [
       `1. snapshot_deck {path: "${job.deck}"} first (the person compares with it in the Review panel → Changes).`,
       `2. get_story {path: "${job.deck}"} and analyze_story; read the deck with read_deck.`,
-      '3. Reorder, merge and add slides so that they follow the route — knowledge before what needs it, the goals reached, a question opening each beat (patch_story moveBeat moves a beat with its slides; patch_deck, replace_slide, edit_slides … for the slides themselves).',
+      '3. Reorder, merge and add slides so that they follow the route — knowledge before what needs it, the goals reached, the questions of the sheet raised before they are answered (patch_story moveStep moves a step with its slides; patch_deck, replace_slide, edit_slides … for the slides themselves).',
       '4. save_deck, then analyze_story and check_deck; report what is left.',
     ],
   },
@@ -54,15 +58,17 @@ const KINDS = {
     minutes: [2, 6],
     steps: (job) => [
       `1. get_story {path: "${job.deck}"}, analyze_story, get_knowledge for its graphs, and read the deck with read_deck.`,
-      '2. Do NOT write anything. Propose, as changes to the route (a beat added, moved, merged or split; knowledge visited earlier or later; a side path; a goal), how to make the story easier to follow for its audience (get_slide_plan names who each page is for; get_persona tells who they are).',
+      '2. Do NOT write anything. Propose, as changes to the route (a step added, moved, removed or replaced by another node; a node visited earlier or later; a side path; a goal; a question of the sheet), how to make the story easier to follow for its audience (get_slide_plan names who each page is for; get_persona tells who they are).',
       '3. Put the proposal in the finish_ai_job summary — one line per change, the reason after it.',
     ],
   },
-  // The author's four steps (2026-12-20): ① the knowledge graph → ② the route → ③ the
-  // slides, beat by beat → ④ trial and error (the persona checks and the strategies have
-  // their own kinds). Each of the first three is made, then CHECKED by an AI
-  // (knowledgeCheck, storyCheck, slideCheck); `params.fix` makes a build step answer its
-  // check's findings.
+  // The stages of making a deck (the author's, 2026-12-20 and 12-25): the knowledge graph →
+  // the tags (what this deck does with each node) → the route → the slide plan (how carefully
+  // each step, how many slides, what is added) → the slides, step by step → trial and error
+  // (the persona checks and the strategies have their own kinds). Each is made, then CHECKED
+  // by an AI (knowledgeCheck, tagCheck, storyCheck, planCheck, slideCheck); `params.fix`
+  // makes a build step answer its check's findings. A deck without a route skips the route
+  // and the plan.
   knowledgeBuild: {
     label: 'Build up the knowledge graph',
     needsDeck: true,
@@ -79,10 +85,10 @@ const KINDS = {
         ];
       }
       return [
-        `1. get_story {path: "${job.deck}"} — the graphs the deck names (@knowledge) and its beats; get_knowledge {path: <each graph>} — their nodes and links. None named: look for the folder's (list_files {glob: "**/*.kg.json"}).`,
+        `1. get_story {path: "${job.deck}"} — the graphs the deck names (@knowledge) and its route (the steps); get_knowledge {path: <each graph>} — their nodes and links. None named: look for the folder's (list_files {glob: "**/*.kg.json"}).`,
         `2. What the graph should hold: what this deck (and the decks of its subject) rests on — read the deck (read_deck, a few slides at a time)${p.sources ? `, and the sources the person named: ${String(p.sources)}` : ' and the material beside it the folder points to (read_file, list_files)'}.`,
         '3. Build it up with patch_knowledge: a node per concept, definition, theorem, example or result — its kind, a one-line summary, its content (Markdown; formulas in TeX \\(…\\)), its sources — its level (1 = a main road, larger = more detail) — and the relations, named in free words (前提 where one must be understood before the other; name them as the graph already does — get_knowledge lists its `relations`). Reuse the nodes there are (by id); do not add twins. No graph yet: create one (patch_knowledge {path: "<folder>/<subject>.kg.json", create: true, label}) where the decks of the subject can share it — the folder\'s paradigms may say where —, then patch_story setKnowledgeFiles.',
-        '4. get_knowledge again: fix the problems its check reports (`analysis`: a relation to no node, an isolated node that should be linked, a node without a summary, relation names that vary). Do not write slides or beats here.',
+        '4. get_knowledge again: fix the problems its check reports (`analysis`: a relation to no node, an isolated node that should be linked, a node without a summary, relation names that vary). Do not write slides or steps here.',
         '5. A graph read through a git link is read only here (get_knowledge says so): list in the summary what should change, for the person to make in a clone of its repository (or on its host) and push. A graph in a clone is changed here like any other; the person commits and pushes it.',
         '6. The summary: the graph(s), the nodes and links added or changed, what the deck uses that the graph still lacks.',
       ];
@@ -103,6 +109,42 @@ const KINDS = {
       ];
     },
   },
+  storyTags: {
+    label: 'Tag the knowledge nodes',
+    needsDeck: true,
+    minutes: [2, 10],
+    steps: (job) => {
+      const p = job.params || {};
+      if (p.fix) {
+        return [
+          `1. get_tag_checks {path: "${job.deck}"} — the newest tag check: the tags that do not hold (verdict, the kind they should have, issues, suggestion) and the nodes the goals need that no tag names (missing); get_story {path: "${job.deck}"} — the tags as they are now and \`earlier\` (what the decks before this one did with each node).`,
+          '2. Mend the TAGS where the check found them doubtful or wrong (patch_story: tag {kind, node, replace: true} for another kind, untag, tag a missing node). A finding you judge wrong: leave the tag and say why in the summary. Do not draw the route or write slides here.',
+          `3. analyze_story and fix its tag errors; then check the tags again: start_tag_check {path: "${job.deck}", onlyChanged: true, job: "${job.id}"} and follow its procedure (record_tag_check … done: true).`,
+          '4. The summary: what you changed in the tags and why, and what the new check says.',
+        ];
+      }
+      return [
+        `1. get_story {path: "${job.deck}"} (the notation comes with it) — the graphs it names, the tags as they are, the route if it has one and \`earlier\`: what the decks before this one in its folder did with each node (taught, reviewed, assumed). get_knowledge for the graphs; get_slide_plan and get_persona for the audience; read the deck (read_deck) when it has slides.${p.brief ? ` The person's request: ${String(p.brief)}` : ''}`,
+        '2. Tag the nodes with patch_story: ゴール (where the talk arrives; a few), 含める (taught in this deck), おさらい (known from before, recalled briefly), 既知 (assumed known: kept in mind, no slide — say where it was taught: tag {kind: "既知", node: "#mean", note: "第2回"}). What the audience knows depends on what it was taught before: a node an earlier deck taught is おさらい or 既知 here, not 含める — unless the audience personas say they will not have kept it. Tag what the goals need (by the graphs\' relations) that this audience does not know yet as 含める. A kind of the deck\'s own (発展, 触れない …: defineTag with its meaning) only where the folder\'s paradigms or the person ask for one. A deck with a route but no tags: routeToTags first, then adjust.',
+        '3. Do not draw the route or write slides here — only the tags. Knowledge the goals need that no graph has: add it to the graph (patch_knowledge).',
+        '4. analyze_story and fix its tag errors. The summary: the tags by kind, what you decided from the earlier decks and the personas, and what is left for the person.',
+      ];
+    },
+  },
+  tagCheck: {
+    label: 'Check the tags',
+    needsDeck: true,
+    minutes: [2, 8],
+    steps: (job) => {
+      const p = job.params || {};
+      const nodes = Array.isArray(p.nodes) && p.nodes.length ? `, nodes: ${JSON.stringify(p.nodes)}` : '';
+      return [
+        `1. start_tag_check {path: "${job.deck}", job: "${job.id}"${nodes}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the tagged nodes to judge and the procedure.`,
+        '2. Follow the procedure: judge each tagged node against the audience personas, the graphs and what the decks before this one did with it, and the nodes the goals need that no tag names; record with record_tag_check every few nodes (update_ai_job: progress {done, total} = the nodes); end with overall and done: true. Do not change the deck.',
+        '3. The summary for the person: how many tags hold, the ones that do not with the kind they should have (at most five lines), and the nodes still to tag.',
+      ];
+    },
+  },
   storyRoute: {
     label: 'Draw the route on the knowledge graph',
     needsDeck: true,
@@ -111,17 +153,17 @@ const KINDS = {
       const p = job.params || {};
       if (p.fix) {
         return [
-          `1. get_story_checks {path: "${job.deck}"} — the newest story check: the sheet's verdict and the beats that do not hold (issues, suggestion); get_story {path: "${job.deck}"} — the story as it is now; get_knowledge for the nodes the beats visit.`,
-          '2. Mend the STORY where the check found it weak or broken (patch_story: setBeat — its knowledge, fields 問い / 仕掛け / 腹落ち / つなぎ —, addBeat / moveBeat / removeBeat for a missing step or a wrong order, setSheet / setSheetField for the sheet). Knowledge a beat needs that no graph has: add it to the graph (patch_knowledge). Keep what holds; do not write slide content here.',
+          `1. get_story_checks {path: "${job.deck}"} — the newest story check: the sheet's verdict and the steps that do not hold (issues, suggestion); get_story {path: "${job.deck}"} — the story as it is now; get_knowledge for the nodes the route visits.`,
+          '2. Mend the STORY where the check found it weak or broken (patch_story: addStep / moveStep / removeStep for a missing node or a wrong order, setStep {entry} for another node, setSheet / setSheetField for the sheet — the audience\'s questions, what should land). Knowledge a step needs that no graph has: add it to the graph (patch_knowledge). Keep what holds; do not write slide content here.',
           `3. analyze_story and fix its errors; then check the story again: start_story_check {path: "${job.deck}", onlyChanged: true, job: "${job.id}"} and follow its procedure (record_story_check … done: true).`,
           '4. The summary: what you changed in the story and why, and what the new check says.',
         ];
       }
       return [
         `1. get_story {path: "${job.deck}"} (the notation comes with it) and get_knowledge for the graphs it names; read the deck (read_deck) when it has slides.${p.brief ? ` The person's request: ${String(p.brief)}` : ''}`,
-        '2. Draw the route with patch_story: the story sheet (setSheet; setSheetField goal = where the audience must get, assumed = what they already know — kept in mind, no slide needed), then the beats in order (addBeat: title, the knowledge it visits — #id of a graph node —, fields 問い / 仕掛け / 腹落ち / つなぎ / 時間). A beat on slides that exist: addBeat {slide}; a beat with no slides yet: addBeat without slide (it gets an empty slide at the end; after: a beat id puts it after that beat). Side paths (addSidePath) for what to keep in mind off the route, with a label in words; branches (addBranch) for backup slides.',
+        '2. Draw the route with patch_story: the story sheet (setSheet — the scene, the audience\'s questions along the way, what should land, the conclusion), then the steps in the order the talk visits the nodes (addStep {entry: "#id"} — one node each; plain words for a point of this deck only). The TAGS say which nodes the route takes: every ゴール and 含める node on it, おさらい nodes briefly (a step, or a side path from the step that uses them), 既知 nodes not as steps (a side path when it helps). No tags yet: tag the goals and what the audience knows first (tag), or call routeToTags after the route and adjust. A step on slides that exist: addStep {entry, slide}; a step with no slides yet: addStep without slide (it gets an empty slide at the end; after: a step puts it after that step\'s slides). A deck still in the old form (@beat): convertBeats first. Side paths (addSidePath) for what to keep in mind off the route, with a label in words; branches (addBranch) for backup slides.',
         '3. Do not write slide content here — only the story\'s marks. Knowledge the route needs that no graph has: add it to the graph (patch_knowledge) rather than as the deck\'s own words, unless it belongs to this deck only.',
-        '4. analyze_story and fix its errors (knowledge used before what it needs, a goal never reached, beats in a row with no question). The summary: the route in one line per beat, what you decided and what is left.',
+        '4. analyze_story and fix its errors (an id no graph has, a goal never reached, slides before the first step). The summary: the route as its numbered nodes, what you decided and what is left.',
       ];
     },
   },
@@ -132,25 +174,62 @@ const KINDS = {
     steps: (job) => {
       const p = job.params || {};
       return [
-        `1. start_story_check {path: "${job.deck}", job: "${job.id}"${Array.isArray(p.beats) && p.beats.length ? `, beats: ${JSON.stringify(p.beats)}` : ''}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the beats to judge and the procedure.`,
-        '2. Follow the procedure: walk the story as its audience, beat by beat, without the slides; record with record_story_check every few beats (update_ai_job: progress {done, total} = the beats) and the sheet; end with overall (line, retelling) and done: true. Do not change the deck.',
-        '3. The summary for the person: how many beats hold, the beats that are weak or broken with their issue (at most five lines), the sheet\'s verdict, and the story as the audience would retell it.',
+        `1. start_story_check {path: "${job.deck}", job: "${job.id}"${stepsArg(p)}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the steps to judge and the procedure.`,
+        '2. Follow the procedure: walk the story as its audience, step by step, without the slides; record with record_story_check every few steps (update_ai_job: progress {done, total} = the steps) and the sheet; end with overall (line, retelling) and done: true. Do not change the deck.',
+        '3. The summary for the person: how many steps hold, the steps that are weak or broken with their issue (at most five lines), the sheet\'s verdict, and the story as the audience would retell it.',
+      ];
+    },
+  },
+  storyPlan: {
+    label: 'Plan the slides',
+    needsDeck: true,
+    minutes: [2, 10],
+    steps: (job) => {
+      const p = job.params || {};
+      if (p.fix) {
+        return [
+          `1. get_plan_checks {path: "${job.deck}"} — the newest plan check: the budget's verdict and the steps whose plan does not fit (verdict, issues, proposal, suggestion); get_story {path: "${job.deck}"} — the plan as it is now.`,
+          '2. Mend the PLAN where the check found it short (patch_story setPlan {step, …} — a proposal can be written as it is; setDeckPlan for the budget). A finding you judge wrong: leave the plan and say why in the summary. Do not write slide content here.',
+          `3. Then check the plan again: start_plan_check {path: "${job.deck}", onlyChanged: true, job: "${job.id}"} and follow its procedure (record_plan_check … done: true).`,
+          '4. The summary: what you changed in the plan and why, the total against the budget, and what the new check says.',
+        ];
+      }
+      return [
+        `1. get_story {path: "${job.deck}"} — the route (each step with its node's tags and its plan, if it has one), the deck's plan (the budget) and the slides on each step; get_slide_plan and get_persona for the audience; the folder's paradigms (bootstrap lists them; get_paradigm) — what each care means there, how long a slide or an exercise takes.${p.brief ? ` The person's request: ${String(p.brief)}` : ''}`,
+        '2. Plan each step with patch_story setPlan {step, depth: 軽く | ふつう | 丁寧, slides (in all; 0 = it shares a slide with the step before), minutes, extras: ["演習: …（2 分）", "補足: …", "小テスト: …", "予想: …"]}: the care from the node\'s tags (ゴール → 丁寧, 含める → ふつう, おさらい / 既知 → 軽く) adjusted to the audience; the extras where the paradigms call for them (an exercise after a goal, a prediction before a surprise …). The deck\'s budget: setDeckPlan {minutes} when the person or the course names one; the steps\' minutes add up to it.',
+        `3. Do not write slide content here — only the plan.${p.realize ? ' Then realizePlan: an empty slide for every slide the plan has and the deck does not yet.' : ''}`,
+        '4. analyze_story and fix what it reports about the plan (a step over its slides, the total over the budget). The summary: the plan per step in one line each, the total minutes against the budget, and what is left for the person.',
+      ];
+    },
+  },
+  planCheck: {
+    label: 'Check the slide plan',
+    needsDeck: true,
+    minutes: [2, 8],
+    steps: (job) => {
+      const p = job.params || {};
+      return [
+        `1. start_plan_check {path: "${job.deck}", job: "${job.id}"${stepsArg(p)}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the steps with their plans and the procedure.`,
+        '2. Follow the procedure: judge each step\'s plan against the audience personas, the folder\'s paradigms and the budget; record with record_plan_check every few steps (update_ai_job: progress {done, total} = the steps) and the budget; end with overall and done: true. Do not change the deck.',
+        '3. The summary for the person: how many plans fit, the ones that do not with what to change (at most five lines), and the total against the budget.',
       ];
     },
   },
   storyGenerate: {
-    label: 'Make the slides beat by beat',
+    label: 'Make the slides step by step',
     needsDeck: true,
     minutes: [5, 30],
     steps: (job) => {
       const p = job.params || {};
-      const which = Array.isArray(p.beats) && p.beats.length ? `the beats ${p.beats.join(', ')}` : 'every beat whose slides are still empty (get_story marks them skeleton)';
+      const want = stepsOf(p);
+      const which = want.length ? `the steps ${want.join(', ')}` : 'every step whose slides are still empty (get_story marks them skeleton)';
       return [
         `1. snapshot_deck {path: "${job.deck}"} first (the person compares with it in the Review panel → Changes).`,
-        `2. get_story {path: "${job.deck}"}, get_knowledge for the nodes the beats visit (their content is the material), get_slide_spec for the notation, and get_slide_plan (whom each page is for).${p.fix ? ` These beats were found short by the newest slide check: get_slide_checks {path: "${job.deck}"} gives each one\'s missing / drift / suggestion — change their slides so that they carry what is missing, keep what already works (replace_slide / patch_deck for a small change, setBeatSlides for a beat written anew).` : ''}`,
-        `3. Make the slides of ${which}, in order: for each, write its slides with patch_story {ops: [{op: "setBeatSlides", beat, slides: [markdown, …]}]} — one text per slide, no \`---\`, no story marks (the beat's mark stays on its first slide). The slides carry what the beat says: the knowledge it visits, the question first, the device, the insight where it lands, and the link to the next beat. Scripts (@script) when the deck has them.`,
+        `2. get_story {path: "${job.deck}"} (the sheet says what the audience asks and what should land along the way), get_knowledge for the nodes the route visits (their content is the material), get_slide_spec for the notation, and get_slide_plan (whom each page is for).${p.fix ? ` These steps were found short by the newest slide check: get_slide_checks {path: "${job.deck}"} gives each one\'s missing / drift / suggestion — change their slides so that they carry what is missing, keep what already works (replace_slide / patch_deck for a small change, setStepSlides for a step written anew).` : ''}`,
+        `3. Make the slides of ${which}, in order: for each, write its slides with patch_story {ops: [{op: "setStepSlides", step, slides: [markdown, …]}]} — one text per slide, no \`---\`, no story marks (the step's mark stays on its first slide; its plan stays after it). Follow the step's PLAN (get_story: how carefully, how many slides, what is added — an exercise, a supplement, a quiz, a prediction — with their minutes; a step without one: the care its node's tags suggest). The slides carry the step's node (what the knowledge graph says it is), make clear why it comes after the step before, and raise the sheet's question for that point before they answer it. Scripts (@script) when the deck has them.`,
+        '   A deck WITHOUT a route (get_story says noRoute, or it has tags and no steps): there are no steps to write. Make the slides with patch_deck / append_slide so that the deck treats each tagged node as tagged — every ゴール reached, every 含める node taught, おさらい nodes recalled briefly, 既知 nodes used without being explained again.',
         '4. check_deck and fix what it reports; save_deck.',
-        '5. Then check that the slides carry the story: start_slide_check {path, onlyChanged: true, job} and record each beat (record_slide_check … done: true). The summary: the beats made, the slide check\'s verdicts, what is left.',
+        '5. Then check that the slides carry the story and the plan: start_slide_check {path, onlyChanged: true, job} and record each step — or each tagged node in a deck without a route — (record_slide_check … done: true). The summary: the steps (or nodes) made, the slide check\'s verdicts, what is left.',
       ];
     },
   },
@@ -161,9 +240,9 @@ const KINDS = {
     steps: (job) => {
       const p = job.params || {};
       return [
-        `1. start_slide_check {path: "${job.deck}", job: "${job.id}"${Array.isArray(p.beats) && p.beats.length ? `, beats: ${JSON.stringify(p.beats)}` : ''}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the beats to read and the procedure.`,
-        '2. Follow the procedure: read each beat\'s slides against what the beat says and record with record_slide_check every few beats (update_ai_job: progress {done, total} = the beats); end with overall and done: true. Do not change the deck.',
-        '3. The summary for the person: how many beats the slides carry, the beats that fall short with what is missing (at most five lines), and whether the slides or the story should change where they disagree (drift).',
+        `1. start_slide_check {path: "${job.deck}", job: "${job.id}"${stepsArg(p)}${p.onlyChanged ? ', onlyChanged: true' : ''}} — it returns the run's id, the steps to read and the procedure.`,
+        '2. Follow the procedure: read each step\'s slides against its node, the step before it, its plan and what the sheet says about that point — in a deck without a route, the whole deck against each tagged node —, and record with record_slide_check every few steps (update_ai_job: progress {done, total} = the steps or nodes); end with overall and done: true. Do not change the deck.',
+        '3. The summary for the person: how many steps the slides carry, the steps that fall short with what is missing (at most five lines), and whether the slides or the story should change where they disagree (drift).',
       ];
     },
   },

@@ -4,10 +4,15 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { RichText } from '../../review/RichText';
 import { apiClient } from '../../../api/apiClient';
 import type {
-  KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KgUrlLink, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBeat, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryView, StoryViewResult,
+  KgApplyResult, KgCheckChangeResult, KgFinding, KgHead, KgLine, KgOp, KgUrlLink, KnowledgeChecksOfGraph, MapEdge, MapNode, StoryApplyResult, StoryBranch, StoryCheckRecord, StoryEntry, StoryFinding, StoryOp, StorySel, StoryStep, StoryView, StoryViewResult,
+  TagKind,
 } from './storyTypes';
-import { BEAT_FIELDS, KG_COLORS, KG_COLOR_HEX, KG_SHAPES, fieldOf, kindColor, type KgShape, type KgStyleEdit } from './storyTypes';
-import { COLOR_NAMES, FIELD_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, QUICK_KINDS, SHAPE_NAMES, QUICK_NODE_KINDS, SEVERITY_NAMES, aspectText, beatName, entryRaw, findingText, noChecksWhy, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, whenText } from './storyText';
+import { KG_COLORS, KG_COLOR_HEX, KG_SHAPES, TAG_KINDS, kindColor, type KgShape, type KgStyleEdit } from './storyTypes';
+import {
+  BUDGET_VERDICT_NAMES, COLOR_NAMES, HEAD_NAMES, KG_KIND_NAMES, LINE_NAMES, ORIGIN_NAMES, PLAN_VERDICT_MARK, SHAPE_NAMES, QUICK_NODE_KINDS, SEVERITY_NAMES, TAG_KIND_MEANINGS, TAG_MARK, TAG_VERDICT_MARK, TAG_VERDICT_NAMES,
+  aspectText, earlierHowText, entryRaw, findingText, noChecksWhy, pageLabel, pagesLabel, parseSidePath, readOnlyWhy, relationSuggestions, stepName, tagKindName, tagLabel, whenText,
+} from './storyText';
+import { BudgetField, PlanVerdict, StepPlanEditor } from './StepPlanEditor';
 import { storyFieldSx as sx, storyMenuPaper, storySelectSx as selectSx } from './storyStyles';
 import { SlidePicture } from './SlidePicture';
 import { t, tRich, useLang } from '../../../i18n';
@@ -16,9 +21,9 @@ export interface StoryInspectorProps {
   res: StoryViewResult;
   view: StoryView;
   sel: StorySel;
-  /** The preview's slide (1-based) and its beat. */
+  /** The preview's slide (1-based) and its step (its key). */
   currentSlide: number | null;
-  currentBeat: string | null;
+  currentStep: string | null;
   busy: boolean;
   apply(ops: StoryOp[], label: string): Promise<StoryApplyResult | null>;
   applyKg(path: string, ops: KgOp[], label: string, opts?: { create?: boolean; graphLabel?: string; lang?: string }): Promise<KgApplyResult | null>;
@@ -30,11 +35,11 @@ export interface StoryInspectorProps {
   onOpenFile(path: string): void;
   /** Every knowledge graph of the workspace (paths) — to attach one. */
   kgFiles: string[];
-  /** Changes when a beat or a node was just made: its title is put in edit. */
+  /** Changes when a step or a node was just made: its node / its name is put in edit. */
   titleFocus: number;
   /** The panel is narrow: the analysis is listed here (there is no list under the map). */
   narrow?: boolean;
-  /** A node put on the route: a new beat that visits it (after the selected or last beat). */
+  /** A node put on the route: a new step for it (after the selected or the last step). */
   onRouteTo?(key: string): void;
   /** A knowledge check's finding applied (its operations) or decided — a graph change. */
   kgFinding(path: string, run: string, finding: number, act: 'apply' | 'dismissed' | 'open', label: string): Promise<KgCheckChangeResult | null>;
@@ -334,15 +339,15 @@ const KgCheckBox: React.FC<{ kc: KnowledgeChecksOfGraph; p: StoryInspectorProps 
 };
 
 const STORY_MARK: Record<string, string> = { sound: '✓', weak: '△', broken: '✗' };
-/** ② A story check's verdict on a beat or on the story sheet. */
-const StoryVerdictBox: React.FC<{ rec: StoryCheckRecord | null; what: 'beat' | 'sheet'; note?: string; running?: boolean }> = ({ rec, what, note, running }) => {
+/** ② A story check's verdict on a step or on the story sheet. */
+const StoryVerdictBox: React.FC<{ rec: StoryCheckRecord | null; what: 'step' | 'sheet'; note?: string; running?: boolean }> = ({ rec, what, note, running }) => {
   useLang();
   const v = rec ? rec.verdict : 'none';
   const head = !rec
     ? (running ? t('Not judged yet (the story check is running)') : t('Not in the newest story check'))
     : what === 'sheet'
       ? (rec.verdict === 'sound' ? t('The story sheet holds') : rec.verdict === 'weak' ? t('The story sheet holds, with weak points') : t('The story sheet does not hold'))
-      : (rec.verdict === 'sound' ? t('This beat holds in the story') : rec.verdict === 'weak' ? t('This beat holds, but the audience will stumble') : t('The story breaks at this beat'));
+      : (rec.verdict === 'sound' ? t('This step holds in the story') : rec.verdict === 'weak' ? t('This step holds, but the audience will stumble') : t('The story breaks at this step'));
   return (
     <div className={`mdp-story-verdict story ${v}`} data-verdict={v} data-check="story">
       <div className="head"><span className="mk">{rec ? STORY_MARK[rec.verdict] : '○'}</span><span className="v">{head}</span></div>
@@ -354,49 +359,408 @@ const StoryVerdictBox: React.FC<{ rec: StoryCheckRecord | null; what: 'beat' | '
   );
 };
 
-/** ② The newest story check in the overview: its numbers, the sheet, the beats that do not hold. */
+/** ② The newest story check in the overview: its numbers, the sheet, the steps that do not hold. */
 const StoryCheckBox: React.FC<StoryInspectorProps> = (p) => {
   useLang();
   const sc = p.res.storyCheck || null;
   const v = p.view;
-  if (!v.beats.length) return null;
+  if (!v.steps.length) return null;
   if (!sc) {
     return (
       <div data-part="story-check" data-state="none">
         <Label>{t('Story check')}</Label>
-        <div className="mdp-ai-muted">{t('Not checked yet — an AI walks the route as the audience, beat by beat, without the slides.')}</div>
+        <div className="mdp-ai-muted">{t('Not checked yet — an AI walks the route as the audience, step by step, without the slides.')}</div>
         {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('story-check')} data-act="story-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check the story with AI…')}</button>}
       </div>
     );
   }
   const m = sc.metrics;
-  const nowOf = new Map(sc.located.filter((l) => l.now).map((l) => [l.id, l.now as string]));
-  const short = sc.beats.filter((b) => sc.records[b.id] && sc.records[b.id].verdict !== 'sound' && nowOf.has(b.id));
-  const notCovered = sc.changedBeats.length + sc.unchecked.length + (sc.sheetChanged ? 1 : 0);
+  const nowOf = new Map(sc.located.filter((l) => l.now).map((l) => [l.key, l.now as string]));
+  const short = sc.steps.filter((s) => sc.records[s.key] && sc.records[s.key].verdict !== 'sound' && nowOf.has(s.key));
+  const notCovered = sc.changedSteps.length + sc.unchecked.length + (sc.sheetChanged ? 1 : 0);
   return (
     <div data-part="story-check" data-run={sc.id} data-state={sc.status}>
       <Label>{t('Story check')}</Label>
       <div className="mdp-ai-muted">
-        {whenText(sc.updatedAt || sc.at)} · {sc.status === 'running' ? t('recording…') : t('{sound} of {beats} beats hold · {weak} weak · {broken} broken', { sound: m.sound, beats: m.beats, weak: m.weak, broken: m.broken })}
-        {notCovered > 0 && <> · <span title={t('The story changed after this check: these beats were judged in an older form, or not at all.')}>✎ {t('{n} not covered', { n: notCovered })}</span></>}
+        {whenText(sc.updatedAt || sc.at)} · {sc.status === 'running' ? t('recording…') : t('{sound} of {steps} steps hold · {weak} weak · {broken} broken', { sound: m.sound, steps: m.steps, weak: m.weak, broken: m.broken })}
+        {notCovered > 0 && <> · <span title={t('The story changed after this check: these steps were judged in an older form, or not at all.')}>✎ {t('{n} not covered', { n: notCovered })}</span></>}
       </div>
       {sc.withSheet && <StoryVerdictBox rec={sc.sheet} what="sheet" running={sc.status === 'running'} note={sc.sheetChanged ? t('the sheet changed since') : sc.sheet?.carried ? t('carried from the check before') : undefined} />}
       {sc.overall?.line && <div className="mdp-story-quote">「{sc.overall.line}」</div>}
       {sc.overall?.retelling && <div className="mdp-story-retelling"><b>{t('As the audience would retell it')}</b><RichText text={sc.overall.retelling} block /></div>}
-      {short.map((b) => {
-        const rec = sc.records[b.id];
-        const id = nowOf.get(b.id) as string;
-        const beat = v.beats.find((x) => x.id === id);
+      {short.map((s) => {
+        const rec = sc.records[s.key];
+        const key = nowOf.get(s.key) as string;
+        const step = v.steps.find((x) => x.key === key);
         return (
-          <button key={b.id} type="button" className={`mdp-story-shortbeat ${rec.verdict}`} data-beat={id} onClick={() => p.onSelect({ kind: 'beat', id })}>
-            <span className="mk">{STORY_MARK[rec.verdict]}</span><span className="n">{beat?.n ?? b.n}.</span><span className="ttl">{beat?.title || b.title}</span><span className="ln">{rec.line}</span>
+          <button key={s.key} type="button" className={`mdp-story-shortstep ${rec.verdict}`} data-step={key} onClick={() => p.onSelect({ kind: 'step', key })}>
+            <span className="mk">{STORY_MARK[rec.verdict]}</span><span className="n">{step?.n ?? s.n}.</span><span className="ttl">{step ? step.entry.label : s.entry}</span><span className="ln">{rec.line}</span>
           </button>
         );
       })}
       {p.onAction && sc.status === 'done' && (
         <div className="mdp-story-row">
-          {short.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('route-fix')} data-act="route-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Mend these beats with AI…')}</button>}
-          <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.(notCovered ? 'story-check-changed' : 'story-check')} data-act="story-check-again"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{notCovered ? t('Check the changed beats again…') : t('Check again…')}</button>
+          {short.length > 0 && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('route-fix')} data-act="route-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Mend the route there with AI…')}</button>}
+          <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.(notCovered ? 'story-check-changed' : 'story-check')} data-act="story-check-again"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{notCovered ? t('Check the changed steps again…') : t('Check again…')}</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---- the deck's tags (タグ付け): what the deck does with the graphs' nodes -----------------
+
+type KindRow = { key: string; builtin: TagKind | null; name: string; meaning: string };
+/** The kinds a node may get: the four built-in ones, then the deck's own. */
+const kindRows = (view: StoryView): KindRow[] => [
+  ...TAG_KINDS.map((b) => ({ key: b as string, builtin: b as TagKind | null, name: '', meaning: '' })),
+  ...(view.tags?.kinds || []).filter((k) => !k.builtin).map((k) => ({ key: k.key, builtin: null, name: k.name, meaning: k.meaning })),
+];
+const kindTitle = (k: KindRow) => (k.builtin ? t(TAG_KIND_MEANINGS[k.builtin]) : k.meaning || k.name);
+const kindMark = (b: TagKind | null) => (b ? TAG_MARK[b] : '#');
+
+/** A small form: a kind of the deck's own — its name and what it means. */
+const OwnKindForm: React.FC<{ busy: boolean; onMake(name: string, meaning: string): void; onCancel(): void; forNode?: string }> = ({ busy, onMake, onCancel, forNode }) => {
+  useLang();
+  const [name, setName] = useState('');
+  const [meaning, setMeaning] = useState('');
+  const ok = !!name.trim() && !!meaning.trim();
+  const make = () => { if (ok) onMake(name.trim(), meaning.trim()); };
+  return (
+    <div className="mdp-story-form" data-part="own-kind" onKeyDown={(e) => e.stopPropagation()}>
+      <TextField size="small" fullWidth autoFocus value={name} onChange={(e) => setName(e.target.value)} sx={sx} placeholder={t('Its name (e.g. 発展, 次回)')} inputProps={{ 'aria-label': t('Its name') }} />
+      <TextField size="small" fullWidth value={meaning} onChange={(e) => setMeaning(e.target.value)} sx={{ ...sx, mt: 0.5 }} placeholder={t('What it means (e.g. touched on when there is time)')} inputProps={{ 'aria-label': t('What it means') }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); make(); } }} />
+      <div className="mdp-story-row" style={{ marginTop: 4 }}>
+        <Button size="small" variant="contained" disableElevation disabled={busy || !ok} sx={{ textTransform: 'none' }} onClick={make} data-act="own-kind-make">{forNode ? t('Make it and tag the node') : t('Make it')}</Button>
+        <Button size="small" sx={{ textTransform: 'none' }} onClick={onCancel}>{t('Cancel')}</Button>
+      </div>
+    </div>
+  );
+};
+
+/** The overview's tags: one row per kind (the four built-in ones always, then the deck's own) —
+ *  its nodes as chips (× takes the tag away), "+" adds a node. */
+const TagsBox: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const { view, apply, busy } = p;
+  const [adding, setAdding] = useState<string | null>(null);
+  const [own, setOwn] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const kinds = view.tags?.kinds || [];
+  const rows = kindRows(view);
+  const pick = (k: string) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); };
+  const rename = renameRef(p);
+  const old = !!view.oldBeats;
+  const fromSheet = kinds.some((k) => k.entries.some((e) => e.fromSheet));
+  const tagged = view.tags?.nodes || 0;
+  const canFromRoute = !tagged && view.steps.some((s) => !!s.entry.ref);
+  return (
+    <div data-part="tags">
+      <Label right={p.onAction ? <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('tag-tool')} data-act="tags-on-map">🏷 {t('Tag the nodes on the map')}</button> : null}>{t('Tags')}</Label>
+      <div className="mdp-ai-hint">{t('What this deck does with the graphs\' nodes: where it arrives, what it teaches, what it reviews briefly, what it takes as known — and kinds of its own. Known to the audience depends on the lectures before too.')}</div>
+      {rows.map((k) => {
+        const kv = kinds.find((x) => x.key === k.key);
+        const entries = kv?.entries || [];
+        const kindArg = k.builtin || k.name;
+        return (
+          <div key={k.key} className={`mdp-story-tagrow k-${k.builtin || 'own'}`} data-kind={k.key}>
+            <div className="head" title={kindTitle(k)}>
+              <span className="mk" aria-hidden>{kindMark(k.builtin)}</span>
+              <span className="nm">{tagLabel(k)}</span>
+              <span className="n">{entries.length}</span>
+              {!k.builtin && k.meaning && <span className="mean">（{k.meaning}）</span>}
+              <span style={{ flex: 1 }} />
+              <button type="button" className="mdp-ai-link" disabled={busy} onClick={() => setAdding(adding === k.key ? null : k.key)} aria-label={t('Add a node to {tag}', { tag: tagLabel(k) })} data-act="tag-add">＋</button>
+              {!k.builtin && (removing === k.key
+                ? <><button type="button" className="mdp-ai-link danger" disabled={busy} onClick={() => { setRemoving(null); void apply([{ op: 'removeTagKind', kind: kindArg }], t('remove the kind {tag}', { tag: k.name })); }} data-act="kind-remove-yes">{t('Remove it and its tags')}</button><button type="button" className="mdp-ai-link" onClick={() => setRemoving(null)}>{t('Cancel')}</button></>
+                : <button type="button" className="mdp-ai-link" disabled={busy} onClick={() => setRemoving(k.key)} aria-label={t('Remove the kind {tag}', { tag: k.name })} data-act="kind-remove">×</button>)}
+            </div>
+            {entries.length > 0 && (
+              <EntryChips entries={entries} disabled={busy} onPick={pick} onRename={rename}
+                onRemove={(e) => void apply([{ op: 'untag', node: e.raw, kind: kindArg }], t('take {tag} from {name}', { tag: tagLabel(k), name: e.label || e.raw }))} />
+            )}
+            {adding === k.key && (
+              <EntryAdder view={view} listId={`mdp-story-tag-${k.key}`} disabled={busy} placeholder={t('{tag}: #id or words', { tag: tagLabel(k) })}
+                onAdd={(e) => void apply([{ op: 'tag', kind: kindArg, node: e, ...(k.builtin ? { replace: true } : {}) }], t('tag {name} {tag}', { tag: tagLabel(k), name: e }))} />
+            )}
+          </div>
+        );
+      })}
+      {own
+        ? <OwnKindForm busy={busy} onCancel={() => setOwn(false)} onMake={(name, meaning) => { void apply([{ op: 'defineTag', kind: name, meaning }], t('a kind of tag: {name}', { name })).then((r) => { if (r) setOwn(false); }); }} />
+        : <button type="button" className="mdp-ai-link" disabled={busy} onClick={() => setOwn(true)} data-act="own-kind">{t('A kind of the deck\'s own…')}</button>}
+      {fromSheet && <div className="mdp-ai-hint" data-part="tags-from-sheet">{t('Read from the story sheet\'s ゴール / 前提 lines: the first tag changed here moves them into @tag lines.')}</div>}
+      {canFromRoute && !old && p.onAction && (
+        <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('route-to-tags')} data-act="route-to-tags">{t('Make tags from the route')}</button>
+      )}
+      <EarlierBox {...p} />
+      <TagCheckBox {...p} />
+    </div>
+  );
+};
+
+/** The decks before this one in its folder that name one of its graphs (the lectures before): a
+ *  tag check reads what they did with the same nodes. */
+const EarlierBox: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const e = p.view.earlier;
+  if (!e || (!e.decks.length && !e.note)) return null;
+  return (
+    <div data-part="earlier">
+      <Label>{t('The lectures before')}</Label>
+      {e.decks.map((d) => (
+        <div key={d.path} className="mdp-story-earlier"><button type="button" className="mdp-ai-link" onClick={() => p.onOpenFile(d.path)} title={d.path}>{d.title || baseName(d.path)}</button></div>
+      ))}
+      {e.note && <div className="mdp-ai-muted">{e.note}</div>}
+      <div className="mdp-ai-hint">{t('Decks before this one in its folder that use its graphs: what they taught or took as known is read with the tags (a node\'s inspector says what each did with it).')}</div>
+    </div>
+  );
+};
+
+/** The tag check in the overview: are the tags right for the audience and the lectures before,
+ *  and what do the goals need that no tag names. */
+const TagCheckBox: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const { res, view, apply, busy } = p;
+  const tc0 = res.tagCheck || null;
+  if (!(view.tags?.nodes)) return null;
+  if (!tc0) {
+    return (
+      <div data-part="tag-check" data-state="none">
+        <Label>{t('Tag check')}</Label>
+        <div className="mdp-ai-muted">{t('Not checked yet — an AI judges each tag for the audience personas (and what the lectures before taught) and looks for what the goals need that no tag names.')}</div>
+        {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('tag-check')} data-act="tag-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check the tags with AI…')}</button>}
+      </div>
+    );
+  }
+  const m = tc0.metrics;
+  const nowOf = new Map(tc0.located.filter((l) => l.now).map((l) => [l.key, l.now as string]));
+  const short = tc0.nodes.filter((x) => tc0.records[x.key] && tc0.records[x.key].verdict !== 'right' && nowOf.has(x.key));
+  const missing = tc0.missing.filter((x) => tc0.missingNow.includes(x.key));
+  const notCovered = tc0.changedNodes.length + tc0.unchecked.length;
+  const labelOf = (k: string) => view.map.nodes.find((x) => x.key === k)?.label || entryRaw(k);
+  return (
+    <div data-part="tag-check" data-run={tc0.id} data-state={tc0.status}>
+      <Label>{t('Tag check')}</Label>
+      <div className="mdp-ai-muted">
+        {whenText(tc0.updatedAt || tc0.at)} · {tc0.status === 'running' ? t('recording…') : t('{right} of {nodes} tags right · {doubtful} doubtful · {wrong} wrong · {missing} missing', { right: m.right, nodes: m.nodes, doubtful: m.doubtful, wrong: m.wrong, missing: missing.length })}
+        {notCovered > 0 && <> · <span title={t('The tags changed after this check: these nodes were judged with other tags, or not at all.')}>✎ {t('{n} not covered', { n: notCovered })}</span></>}
+      </div>
+      {tc0.overall?.line && <div className="mdp-story-quote">「{tc0.overall.line}」</div>}
+      {short.map((x) => {
+        const rec = tc0.records[x.key];
+        const key = nowOf.get(x.key) as string;
+        return (
+          <button key={x.key} type="button" className={`mdp-story-shortstep ${rec.verdict}`} data-node={key} onClick={() => { p.onSelect({ kind: 'node', key }); p.onShow([key]); }}
+            title={[t(TAG_VERDICT_NAMES[rec.verdict]), rec.suggestion || ''].filter(Boolean).join('\n')}>
+            <span className="mk">{TAG_VERDICT_MARK[rec.verdict]}</span><span className="ttl">{labelOf(key)}</span><span className="ln">{rec.line}</span>
+          </button>
+        );
+      })}
+      {missing.length > 0 && (
+        <div className="mdp-story-tagmissing" data-part="tag-missing">
+          <b>{t('The goals need these, and no tag names them:')}</b>
+          {missing.map((x) => {
+            const b = (TAG_KINDS as readonly string[]).includes(x.kind || '') ? (x.kind as TagKind) : null;
+            return (
+              <div key={x.key} className="row">
+                <button type="button" className="mdp-ai-link" onClick={() => { p.onSelect({ kind: 'node', key: x.key }); p.onShow([x.key]); }}>{labelOf(x.key)}</button>
+                {x.why && <span className="mdp-ai-muted"> — {x.why}</span>}
+                {(b || x.kind) && (
+                  <button type="button" className="mdp-ai-link" disabled={busy} data-act="tag-missing"
+                    onClick={() => void apply([{ op: 'tag', kind: b || (x.kind as string), node: entryRaw(x.key), ...(b ? { replace: true } : {}) }], t('tag {name} {tag}', { name: labelOf(x.key), tag: b ? tagKindName(b) : (x.kind as string) }))}>
+                    {t('Tag it {tag}', { tag: b ? tagKindName(b) : (x.kind as string) })}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {p.onAction && tc0.status === 'done' && (
+        <div className="mdp-story-row">
+          {(short.length > 0 || missing.length > 0) && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('tags-fix')} data-act="tags-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{short.length + missing.length === 1 ? t('Fix the tag found short with AI…') : t('Fix the {n} tags found short with AI…', { n: short.length + missing.length })}</button>}
+          <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.(notCovered ? 'tag-check-changed' : 'tag-check')} data-act="tag-check-again"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{notCovered ? t('Check the changed tags again…') : t('Check again…')}</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** The overview's plan: the deck's time budget, the steps' plans together, a deck without a
+ *  route, the Slide Plan panel. */
+const PlanBox: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const { view, apply, busy } = p;
+  const pl = view.plan;
+  const steps = view.steps;
+  const old = !!view.oldBeats;
+  const toRealize = steps.filter((s) => s.plan?.slides != null && (s.plan.slides as number) > (s.slideCount ?? s.slides.length)).length;
+  const budget = pl?.budget ?? null;
+  return (
+    <div data-part="plan">
+      <Label right={p.onAction && !view.noRoute && steps.length > 0 ? <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('plan-open')} data-act="plan-open">{t('Open the slide plan')}</button> : null}>{t('Slide Plan')}</Label>
+      {view.noRoute ? (
+        <div className="mdp-ai-hint" data-part="no-route">
+          {t('This deck goes without a route: its tags alone say what it does, and its slides are checked node by node against them.')}{' '}
+          {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('route-again')} data-act="route-again">{t('Draw a route after all')}</button>}
+        </div>
+      ) : (
+        <>
+          {steps.length > 0 && pl && (
+            <div className="mdp-ai-muted" data-part="plan-sum">
+              {t('{planned} of {steps} steps planned', { planned: pl.steps, steps: steps.length })}
+              {pl.slides > 0 && <> · {pl.slides === 1 ? t('1 slide') : t('{n} slides', { n: pl.slides })}</>}
+              {pl.minutes > 0 && <> · {budget != null ? t('{minutes} of {budget} min', { minutes: Math.round(pl.minutes * 10) / 10, budget }) : t('{n} min', { n: Math.round(pl.minutes * 10) / 10 })}</>}
+              {pl.over && <span className="mdp-story-over" title={t('The steps\' minutes are more than the deck\'s time')}> ⚠ {t('over the time')}</span>}
+            </div>
+          )}
+          {!steps.length && !old && p.onAction && (
+            <div className="mdp-ai-hint">{t('A plan is made step by step, once the route is drawn.')}{' '}
+              <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('route-none')} data-act="route-none">{t('Go without a route (the slides follow the tags)')}</button>
+            </div>
+          )}
+        </>
+      )}
+      <div className="mdp-story-row" style={{ alignItems: 'center' }}>
+        <span className="mdp-ai-muted">{t('Time for the deck')}</span>
+        <BudgetField value={budget} disabled={busy} onCommit={(v) => void apply([{ op: 'setDeckPlan', minutes: v }], t('time for the deck'))} />
+        <span className="mdp-ai-muted">{t('min')}</span>
+      </div>
+      {toRealize > 0 && p.onAction && !view.noRoute && (
+        <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('plan-realize')} data-act="plan-realize">{toRealize === 1 ? t('Prepare the slides the plan asks for (1 step)') : t('Prepare the slides the plan asks for ({n} steps)', { n: toRealize })}</button>
+      )}
+      {!view.noRoute && <PlanCheckBox {...p} />}
+    </div>
+  );
+};
+
+/** The plan check in the overview: does each step's plan fit the audience and the paradigms,
+ *  and the whole the time. */
+const PlanCheckBox: React.FC<StoryInspectorProps> = (p) => {
+  useLang();
+  const { res, view } = p;
+  const pc = res.planCheck || null;
+  if (!view.steps.length || !(view.plan?.steps)) return null;
+  if (!pc) {
+    return (
+      <div data-part="plan-check" data-state="none">
+        <Label>{t('Plan check')}</Label>
+        <div className="mdp-ai-muted">{t('Not checked yet — an AI judges each step\'s care, slides and time for the audience and the paradigms, and the whole against the deck\'s time.')}</div>
+        {p.onAction && <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('plan-check')} data-act="plan-check"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{t('Check the plan with AI…')}</button>}
+      </div>
+    );
+  }
+  const m = pc.metrics;
+  const nowOf = new Map(pc.located.filter((l) => l.now).map((l) => [l.key, l.now as string]));
+  const short = pc.steps.filter((s) => pc.records[s.key] && pc.records[s.key].verdict !== 'fits' && nowOf.has(s.key));
+  const notCovered = pc.changedSteps.length + pc.unchecked.length;
+  return (
+    <div data-part="plan-check" data-run={pc.id} data-state={pc.status}>
+      <Label>{t('Plan check')}</Label>
+      <div className="mdp-ai-muted">
+        {whenText(pc.updatedAt || pc.at)} · {pc.status === 'running' ? t('recording…') : t('{fits} of {steps} plans fit · {more} want more · {less} less · {rethink} to rethink', { fits: m.fits, steps: m.steps, more: m.more, less: m.less, rethink: m.rethink })}
+        {notCovered > 0 && <> · <span title={t('The plan changed after this check: these steps were judged with another plan, or not at all.')}>✎ {t('{n} not covered', { n: notCovered })}</span></>}
+      </div>
+      {pc.budget && (
+        <div className={`mdp-story-verdict plan ${pc.budget.verdict === 'fits' ? 'fits' : 'more'}`} data-part="plan-budget-verdict" data-verdict={pc.budget.verdict}>
+          <div className="head"><span className="mk">{pc.budget.verdict === 'fits' ? '✓' : pc.budget.verdict === 'over' ? '↑' : '↓'}</span><span className="v">{t(BUDGET_VERDICT_NAMES[pc.budget.verdict])}</span></div>
+          {pc.budget.line && <div className="line">「{pc.budget.line}」</div>}
+          {pc.budget.suggestion && <div className="sug"><RichText text={pc.budget.suggestion} /></div>}
+        </div>
+      )}
+      {pc.overall?.line && <div className="mdp-story-quote">「{pc.overall.line}」</div>}
+      {short.map((s) => {
+        const rec = pc.records[s.key];
+        const key = nowOf.get(s.key) as string;
+        const step = view.steps.find((x) => x.key === key);
+        return (
+          <button key={s.key} type="button" className={`mdp-story-shortstep ${rec.verdict}`} data-step={key} onClick={() => p.onSelect({ kind: 'step', key })}>
+            <span className="mk">{PLAN_VERDICT_MARK[rec.verdict]}</span><span className="n">{step?.n ?? s.n}.</span><span className="ttl">{step ? step.entry.label : s.entry}</span><span className="ln">{rec.line}</span>
+          </button>
+        );
+      })}
+      {p.onAction && pc.status === 'done' && (
+        <div className="mdp-story-row">
+          {(short.length > 0 || (pc.budget && pc.budget.verdict !== 'fits')) && (() => {
+            const n = short.length + (pc.budget && pc.budget.verdict !== 'fits' ? 1 : 0);
+            return <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('plan-fix')} data-act="plan-fix"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{n === 1 ? t('Change the plan where it does not fit with AI (1)…') : t('Change the plan where it does not fit with AI ({n})…', { n })}</button>;
+          })()}
+          <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.(notCovered ? 'plan-check-changed' : 'plan-check')} data-act="plan-check-again"><span className="mdp-story-ai-mark" aria-hidden>✦</span>{notCovered ? t('Check the changed steps again…') : t('Check again…')}</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** A node's tags in this deck: the kinds to give or take, each tag's note (how it is meant here),
+ *  a kind of the deck's own — what the route makes of them, and what the decks before did with it. */
+const NodeTags: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => {
+  useLang();
+  const { node: n, view, apply, busy } = p;
+  const [own, setOwn] = useState(false);
+  const tags = n.deckTags || [];
+  const node = entryRaw(n.key);
+  const name = n.label || node;
+  const has = (key: string) => tags.some((x) => x.kind === key);
+  const toggle = (k: KindRow) => {
+    const kind = k.builtin || k.name;
+    void apply([has(k.key) ? { op: 'untag', node, kind } : { op: 'tag', kind, node, ...(k.builtin ? { replace: true } : {}) }],
+      has(k.key) ? t('take {tag} from {name}', { tag: tagLabel(k), name }) : t('tag {name} {tag}', { tag: tagLabel(k), name }));
+  };
+  const routed = view.steps.length > 0 && !view.noRoute;
+  const visited = n.visits.length > 0;
+  const known = tags.some((x) => x.builtin === 'known');
+  const taught = tags.filter((x) => x.builtin === 'goal' || x.builtin === 'include' || x.builtin === 'review');
+  const decks = view.earlier?.decks || [];
+  const earlier = (n.earlier || []).filter((e) => decks[e.deck]);
+  return (
+    <div data-part="node-tags">
+      <Label>{t('Tags in this deck')}</Label>
+      <div className="mdp-story-tagpick" role="group" aria-label={t('Tags in this deck')}>
+        {kindRows(view).map((k) => (
+          <button key={k.key} type="button" className={`mdp-story-tagkind ${k.builtin ? `k-${k.builtin}` : 'k-own'}${has(k.key) ? ' on' : ''}`} aria-pressed={has(k.key)} disabled={busy} data-kind={k.key}
+            title={kindTitle(k)} onClick={() => toggle(k)}>
+            {k.builtin ? `${TAG_MARK[k.builtin]} ` : ''}{tagLabel(k)}
+          </button>
+        ))}
+        {!own && <button type="button" className="mdp-ai-link" disabled={busy} onClick={() => setOwn(true)} data-act="node-own-kind">{t('A kind of the deck\'s own…')}</button>}
+      </div>
+      {own && (
+        <OwnKindForm busy={busy} forNode={node} onCancel={() => setOwn(false)}
+          onMake={(kname, meaning) => { void apply([{ op: 'tag', kind: kname, node, meaning }], t('tag {name} {tag}', { tag: kname, name })).then((r) => { if (r) setOwn(false); }); }} />
+      )}
+      {tags.map((tg) => (
+        <div key={tg.kind} className={`mdp-story-tagnote k-${tg.builtin || 'own'}`} data-kind={tg.kind}>
+          <span className="mk" aria-hidden>{kindMark(tg.builtin)}</span>
+          <span className="nm">{tagLabel(tg)}</span>
+          <div className="fld">
+            <FieldEdit value={tg.note} multiline={false} disabled={busy} label={t('Note on {tag}', { tag: tagLabel(tg) })} placeholder={t('How it is meant here (e.g. 前回の授業)')}
+              onCommit={(v) => void apply([{ op: 'tag', kind: tg.builtin || tg.name, node, note: v }], t('note on {tag}', { tag: tagLabel(tg) }))} />
+          </div>
+          {tg.fromSheet && <span className="mdp-ai-muted" title={t('Read from the story sheet\'s ゴール / 前提 lines: the first tag changed here moves them into @tag lines.')}>{t('from the sheet')}</span>}
+        </div>
+      ))}
+      {routed && known && visited && (
+        <div className="mdp-ai-hint" data-part="known-visited">
+          {t('Tagged known, yet the route visits it (step {n}): review it then?', { n: n.visits.join(', ') })}{' '}
+          <button type="button" className="mdp-ai-link" disabled={busy} data-act="make-review"
+            onClick={() => void apply([{ op: 'tag', kind: 'review', node, replace: true }], t('tag {name} {tag}', { name, tag: tagKindName('review') }))}>{t('Make it review')}</button>
+        </div>
+      )}
+      {routed && taught.length > 0 && !visited && (
+        <div className="mdp-ai-hint" data-part="off-route">{t('Tagged {tag}, but on no step of the route', { tag: taught.map(tagLabel).join(', ') })}</div>
+      )}
+      {earlier.length > 0 && (
+        <div data-part="node-earlier">
+          <Label>{t('The lectures before')}</Label>
+          {earlier.map((e) => (
+            <div key={e.deck} className="mdp-story-earlier">
+              <button type="button" className="mdp-ai-link" onClick={() => p.onOpenFile(decks[e.deck].path)} title={decks[e.deck].path}>{decks[e.deck].title || baseName(decks[e.deck].path)}</button>
+              <span className="mdp-ai-muted">: {earlierHowText(e.how)}</span>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -405,7 +769,7 @@ const StoryCheckBox: React.FC<StoryInspectorProps> = (p) => {
 
 export const StoryInspector: React.FC<StoryInspectorProps> = (p) => {
   const { view, sel } = p;
-  if (sel?.kind === 'beat') { const b = view.beats.find((x) => x.id === sel.id); if (b) return <BeatInspector {...p} beat={b} key={b.id} />; }
+  if (sel?.kind === 'step') { const s = view.steps.find((x) => x.key === sel.key); if (s) return <StepInspector {...p} step={s} key={s.key} />; }
   if (sel?.kind === 'branch') { const x = view.branches.find((y) => y.id === sel.id); if (x) return <BranchInspector {...p} branch={x} key={x.id} />; }
   if (sel?.kind === 'node') { const n = view.map.nodes.find((x) => x.key === sel.key); if (n) return <NodeInspector {...p} node={n} key={n.key} />; }
   if (sel?.kind === 'link') {
@@ -486,7 +850,7 @@ const GraphTips: React.FC = () => {
       <li>{t('What the map shows: down to a level of the graph (1 = the trunk), or all. +N on a node shows the nodes it is linked to.')}</li>
       <li>{tRich('Double-click the map: a new node · drag a node\'s right dot to another node: a link · to an empty place: a new linked node · <0>Delete</0> · <0>Ctrl+Z</0>', { 0: <kbd /> })}</li>
       <li>{tRich('A change made here is a change of the file\'s text in the editor: <0>Ctrl+Z</0> takes it back, <0>Ctrl+S</0> saves the file.', { 0: <kbd /> })}</li>
-      <li>{t('Decks name its nodes as #id in their story (@knowledge, @beat) and draw their routes through it in the Story panel; an AI reads and edits it with get_knowledge / patch_knowledge.')}</li>
+      <li>{t('Decks name its nodes as #id in their story (@knowledge, @step) and draw their routes through it in the Story panel; an AI reads and edits it with get_knowledge / patch_knowledge.')}</li>
     </ul>
   );
 };
@@ -500,46 +864,39 @@ const Overview: React.FC<StoryInspectorProps> = (p) => {
   const sheet = view.sheet;
   const big = view.analysis.findings.filter((f) => f.level !== 'info');
   const notes = p.narrow ? view.analysis.findings.filter((f) => f.level === 'info') : [];
-  const setEntries = (field: 'goal' | 'assumed', list: string[]) => void apply([{ op: 'setSheetField', field, entries: list }], field === 'goal' ? t('goals') : t('assumed known'));
-  const goals = sheet?.goals || [];
-  const assumed = sheet?.assumed || [];
-  const pick = (k: string) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); };
-  const rename = renameRef(p);
+  const tagged = view.tags?.nodes || 0;
+  const pl = view.plan;
   return (
     <div className="mdp-story-insp" data-part="overview">
       <div className="mdp-story-insp-head"><span className="t">{res.deckTitle || baseName(res.deck)}</span></div>
       <div className="mdp-ai-muted">
         {[
-          s.beats === 1 ? t('{n} beat', { n: s.beats }) : t('{n} beats', { n: s.beats }),
+          s.steps === 1 ? t('{n} step', { n: s.steps }) : t('{n} steps', { n: s.steps }),
           s.branches ? (s.branches === 1 ? t('{n} branch', { n: s.branches }) : t('{n} branches', { n: s.branches })) : '',
           s.kgNodes ? t('knowledge on the route: {visited} of {all}', { visited: s.visited, all: s.kgNodes }) : '',
           s.local ? t('{n} in no graph', { n: s.local }) : '',
         ].filter(Boolean).join(' · ')}
-        {s.goals > 0 && <><br />{t('Goals reached: {reached} of {all}', { reached: s.goalsReached, all: s.goals })}</>}
-        {s.slidesInNoBeat > 0 && <><br />{t('Slides in no beat: {n}', { n: s.slidesInNoBeat })}</>}
+        {(tagged > 0 || view.noRoute) && <><br />{[
+          tagged ? t('{n} node(s) tagged', { n: tagged }) : '',
+          view.noRoute ? t('no route: tags only') : '',
+          pl && pl.steps ? t('{planned} of {steps} steps planned', { planned: pl.steps, steps: s.steps }) : '',
+        ].filter(Boolean).join(' · ')}</>}
+        {s.goals > 0 && !view.noRoute && <><br />{t('Goals reached: {reached} of {all}', { reached: s.goalsReached, all: s.goals })}</>}
+        {s.slidesInNoStep > 0 && <><br />{t('Slides on no step: {n}', { n: s.slidesInNoStep })}</>}
       </div>
 
       <Label>{t('Story sheet')}</Label>
       <FieldEdit
         value={sheet?.text || ''} lines minRows={3} disabled={busy}
-        placeholder={t('What this deck is for, its opening scene, the conclusion said first, the deeper point kept for the end… (Ctrl+Enter writes)')}
+        placeholder={t('What this deck is for, its opening scene, the audience\'s questions along the route and what should land, the conclusion said first, the deeper point kept for the end… (Ctrl+Enter writes)')}
         label={t('Story sheet')}
         onCommit={(v) => void apply([{ op: 'setSheet', text: v }], t('story sheet'))}
       />
 
-      <Label>{t('Goals')}</Label>
-      <EntryChips entries={goals} disabled={busy} onPick={pick} onRename={rename}
-        onRemove={(e) => setEntries('goal', goals.filter((x) => x !== e).map((x) => x.raw))} />
-      <EntryAdder view={view} listId="mdp-story-goal-list" disabled={busy} placeholder={t('A goal: #id or words')} onAdd={(e) => setEntries('goal', [...goals.map((x) => x.raw), e])} />
-
-      <Label>{t('Assumed known')}</Label>
-      <div className="mdp-ai-hint">{t('Known before this deck (an earlier lecture…): the route need not visit it. Write why in brackets: #var（前回の授業）.')}</div>
-      <EntryChips entries={assumed} disabled={busy} onPick={pick} onRename={rename}
-        onRemove={(e) => setEntries('assumed', assumed.filter((x) => x !== e).map((x) => x.raw))} />
-      <EntryAdder view={view} listId="mdp-story-assumed-list" disabled={busy} placeholder={t('Assumed known: #id or words')} onAdd={(e) => setEntries('assumed', [...assumed.map((x) => x.raw), e])} />
-
       <Graphs {...p} />
+      <TagsBox {...p} />
       <StoryCheckBox {...p} />
+      <PlanBox {...p} />
 
       {(big.length > 0 || notes.length > 0) && (
         <div data-part="analysis">
@@ -634,152 +991,206 @@ const Tips: React.FC = () => {
   useLang();
   return (
     <ul className="mdp-story-tips">
-      <li>{t('The map: the knowledge graphs\' nodes and relations (faint, each with its own line and head); the thick line is this deck\'s route through them, numbered by beat; dashed lines are side paths and branches.')}</li>
+      <li>{t('The map: the knowledge graphs\' nodes and relations (faint, each with its own line and head); the thick line is this deck\'s route through them, each node numbered by the steps that visit it; dashed lines are side paths and branches.')}</li>
       <li>{t('What the map shows: around the route, down to a level of the graphs (1 = the trunk), or all. +N on a node shows the nodes it is linked to.')}</li>
       <li>{tRich('Double-click the map: a new node in the graph · drag a node\'s right dot to another node: a link · to an empty place: a new linked node · <0>Delete</0> · <0>Ctrl+Z</0>', { 0: <kbd /> })}</li>
-      <li>{t('A beat is written in the deck (<!-- @beat: … -->) and runs to the next beat; its knowledge is the route\'s stops.')}</li>
+      <li>{t('A step is written on a slide (<!-- @step: #id -->): one node, numbered in the deck\'s order, running to the next step. The audience\'s questions and what should land go into the story sheet and the script.')}</li>
       <li>{t('An AI edits the same story with get_story / patch_story and the graphs with get_knowledge / patch_knowledge.')}</li>
     </ul>
   );
 };
 
-// ---- a beat ------------------------------------------------------------------------------
+// ---- a step ------------------------------------------------------------------------------
 
-const BeatInspector: React.FC<StoryInspectorProps & { beat: StoryBeat }> = (p) => {
+/** The graphs' nodes offered while typing a node (`#id`, its name shown). */
+const NodeOptions: React.FC<{ view: StoryView; id: string }> = ({ view, id }) => {
+  const options = useMemo(() => view.map.nodes.filter((n) => n.ref && !n.missing), [view]);
+  return <datalist id={id}>{options.map((n) => <option key={n.key} value={`#${n.ref}`}>{n.label}</option>)}</datalist>;
+};
+
+/** A node typed by its name (without #) is that node. */
+const asEntry = (view: StoryView, s: string) => {
+  const v = s.trim();
+  if (!v || v.startsWith('#')) return v;
+  const n = view.map.nodes.find((x) => x.ref && !x.missing && x.label === v);
+  return n ? `#${n.ref}` : v;
+};
+
+const StepInspector: React.FC<StoryInspectorProps & { step: StoryStep }> = (p) => {
   useLang();
-  const { beat: b, view, apply, busy } = p;
-  const lang = view.lang;
+  const { step: s, view, apply, busy } = p;
   const [sideText, setSideText] = useState('');
-  const set = (patch: Omit<Extract<StoryOp, { op: 'setBeat' }>, 'op' | 'id'>, label: string) => void apply([{ op: 'setBeat', id: b.id, ...patch }], label);
-  const known = new Set(BEAT_FIELDS.map((f) => f.role));
-  const others = b.fields.filter((f) => !f.role || (!known.has(f.role) && !['knowledge', 'kind', 'branch'].includes(f.role)));
+  const old = !!view.oldBeats;
+  const off = busy || old;
+  const node = view.map.nodes.find((x) => x.key === s.entry.key) || null;
   const cur = p.currentSlide;
-  const canStartHere = cur != null && cur !== b.slide && !view.beats.some((x) => x.slide === cur) && !view.branches.some((x) => x.slide === cur);
+  const curSlide = cur != null ? view.slides[cur - 1] : null;
+  const canStartHere = cur != null && cur !== s.slide && !!curSlide && !curSlide.cover && !view.branches.some((x) => x.slide === cur);
+  const listId = `mdp-story-n-${s.n}`;
   const addSide = () => {
     const sp = parseSidePath(sideText);
     if (!sp) return;
-    void apply([{ op: 'addSidePath', beat: b.id, path: sp.path, label: sp.label || undefined }], t('side path'));
+    void apply([{ op: 'addSidePath', step: s.key, path: sp.path, label: sp.label || undefined }], t('side path'));
     setSideText('');
   };
-  const placeholder: Record<string, string> = {
-    question: t('What the audience wants to know here'),
-    device: t('How it is shown (an example, a prediction…)'),
-    insight: t('What they come to hold'),
-    link: t('The question it leaves for the next beat'),
-    time: t('e.g. 3 min'),
-  };
+  // the other steps that visit the same node (a node may be passed more than once)
+  const again = view.steps.filter((x) => x.key !== s.key && x.entry.key === s.entry.key);
+  const prev = view.steps[s.n - 2] || null;
+  const next = view.steps[s.n] || null;
+  const name = (x: StoryStep) => x.entry.label || x.entry.raw || t('(no node)');
   return (
-    <div className="mdp-story-insp" data-part="beat" data-beat={b.id}>
-      <div className="mdp-story-insp-head" style={{ '--kind': kindColor(b.kind) } as React.CSSProperties}>
-        <span className="mdp-story-badge">{b.n}</span>
-        <span className="t">{b.title || t('(untitled)')}</span>
+    <div className="mdp-story-insp" data-part="step" data-step={s.key}>
+      <div className={`mdp-story-insp-head${s.entry.ref ? '' : ' local'}`} style={{ '--kind': kindColor(node?.kind || '') } as React.CSSProperties}>
+        <span className="mdp-story-badge">{s.n}</span>
+        <span className="t">{name(s)}</span>
       </div>
-      <FieldEdit value={b.title} multiline={false} label={t('Title')} placeholder={t('What this beat is about')} autoFocusToken={p.titleFocus} disabled={busy}
-        onCommit={(v) => set({ title: v }, t('title'))} />
-      <Label>{t('Kind')}</Label>
-      <div className="mdp-story-kinds">
-        {QUICK_KINDS[lang].map((k) => (
-          <button key={k} type="button" className={b.kind === k ? 'on' : ''} style={{ '--kind': kindColor(k) } as React.CSSProperties} disabled={busy}
-            onClick={() => set({ kind: b.kind === k ? '' : k }, t('kind'))}>{k}</button>
-        ))}
+      {old && <div className="mdp-ai-hint" data-part="step-old">{t('The deck still has its story in the old form (@beat): convert it to steps to change the route here.')}</div>}
+      <div className="mdp-story-steps-near">
+        {prev ? <button type="button" className="mdp-ai-link" onClick={() => p.onSelect({ kind: 'step', key: prev.key })} data-act="step-prev">← {prev.n}. {name(prev)}</button> : <span className="mdp-ai-muted">{t('(the first step)')}</span>}
+        {next ? <button type="button" className="mdp-ai-link" onClick={() => p.onSelect({ kind: 'step', key: next.key })} data-act="step-next">{next.n}. {name(next)} →</button> : <span className="mdp-ai-muted">{t('(the last step)')}</span>}
       </div>
-      {b.kind && !QUICK_KINDS[lang].includes(b.kind) && <div className="mdp-ai-muted" style={{ marginTop: 3 }}>{b.kind}</div>}
-      <Label right={canStartHere ? <button type="button" className="mdp-ai-link" disabled={busy} onClick={() => void apply([{ op: 'setBeatSlide', id: b.id, slide: cur }], t('move the beat'))}>{t('Start it at {page}', { page: pageLabel(view, cur) })}</button> : null}>
-        {t('Slides')}{b.slides.length ? ` · ${pagesLabel(view, b.slides)}` : ''}
+
+      <Label>{t('Node')}</Label>
+      <EntryChips entries={[s.entry]} disabled={off} onPick={(k) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); }} onRename={renameRef(p)} />
+      <FieldEdit value={s.entry.raw} multiline={false} disabled={off} label={t('Node')} list={listId} autoFocusToken={p.titleFocus}
+        placeholder={t('#id of a node, or the deck\'s own words (Enter writes)')}
+        onCommit={(v) => { const e = asEntry(view, v); if (e && e !== s.entry.raw) void apply([{ op: 'setStep', step: s.key, entry: e }], t('node')); }} />
+      <NodeOptions view={view} id={listId} />
+      <div className="mdp-ai-hint">{s.entry.ref
+        ? t('One node of a knowledge graph a step — a note in brackets says how it is taken here: #var（再訪）.')
+        : t('The deck\'s own words, in no knowledge graph (drawn in a dotted box). Put them into a graph from the node\'s inspector to use them in other decks too.')}</div>
+      {node?.summary && <div className="mdp-story-preview" data-part="step-summary"><RichText text={node.summary} /></div>}
+      {again.length > 0 && (
+        <div className="mdp-ai-muted" data-part="step-again">
+          {t('The route passes this node again:')}{' '}
+          {again.map((x) => <button key={x.key} type="button" className="mdp-ai-link" onClick={() => p.onSelect({ kind: 'step', key: x.key })}>{t('step {n}', { n: x.n })}</button>)}
+        </div>
+      )}
+      {(s.deckTags || []).length > 0 && (
+        <div className="mdp-story-tagline" data-part="step-tags">
+          <span className="mdp-ai-muted">{t('Its node\'s tags:')}</span>
+          {(s.deckTags || []).map((tg) => (
+            <span key={tg.kind} className={`mdp-story-tagkind small on ${tg.builtin ? `k-${tg.builtin}` : 'k-own'}`} title={tg.note || (tg.builtin ? t(TAG_KIND_MEANINGS[tg.builtin]) : '')}>
+              {tg.builtin ? `${TAG_MARK[tg.builtin]} ` : ''}{tagLabel(tg)}{tg.note ? `（${tg.note}）` : ''}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {!old && !view.noRoute && (
+        <div data-part="step-plan-box">
+          <Label right={p.onAction ? <button type="button" className="mdp-ai-link" onClick={() => p.onAction?.('plan-open')} data-act="plan-open-step">{t('The whole plan')}</button> : null}>{t('Plan')}</Label>
+          <StepPlanEditor step={s} lang={view.lang} busy={busy} apply={apply} />
+          <PlanVerdict check={p.res.planCheck} step={s} busy={busy} apply={apply} />
+        </div>
+      )}
+
+      <Label right={canStartHere && !old ? <button type="button" className="mdp-ai-link" disabled={busy} data-act="step-here" onClick={() => void apply([{ op: 'setStepSlide', step: s.key, slide: cur as number }], t('move the step'))}>{t('Start it at {page}', { page: pageLabel(view, cur) })}</button> : null}>
+        {t('Slides')}{s.slides.length ? ` · ${pagesLabel(view, s.slides)}` : ''}
       </Label>
-      {b.skeleton && <div className="mdp-ai-hint">{t('No slide made yet — only the beat is there.')}</div>}
-      <BeatCheck {...p} beat={b} />
+      {s.skeleton && <div className="mdp-ai-hint">{t('No slide made yet — only the step is there.')}</div>}
+      {s.shared && <div className="mdp-ai-hint">{t('Other steps start on the same slide: it shows them together.')}</div>}
+      <StepCheck {...p} step={s} />
       <div className="mdp-story-chips">
-        {b.slides.map((s) => (
-          <button key={s} type="button" className={`mdp-story-page${s === cur ? ' cur' : ''}`} data-peek-slide={s} data-peek-caption={`${pageLabel(view, s)} — ${view.slides[s - 1]?.heading || t('(no heading)')}`} onClick={() => p.onGoto(s)}>{pageLabel(view, s)}</button>
+        {s.slides.map((x) => (
+          <button key={x} type="button" className={`mdp-story-page${x === cur ? ' cur' : ''}`} data-peek-slide={x} data-peek-caption={`${pageLabel(view, x)} — ${view.slides[x - 1]?.heading || t('(no heading)')}`} onClick={() => p.onGoto(x)}>{pageLabel(view, x)}</button>
         ))}
       </div>
-
-      <Label>{t('Knowledge (the route\'s stops)')}</Label>
-      <EntryChips entries={b.knowledge} disabled={busy} onPick={(k) => { p.onSelect({ kind: 'node', key: k }); p.onShow([k]); }} onRename={renameRef(p)}
-        onRemove={(e) => void apply([{ op: 'unvisit', beat: b.id, key: e.key }], t('remove from the beat'))} />
-      <EntryAdder view={view} listId={`mdp-story-k-${b.id}`} disabled={busy} placeholder={t('#id of a node, or the deck\'s own words')} onAdd={(e) => void apply([{ op: 'visit', beat: b.id, entry: e }], t('add to the beat'))} />
-
-      {BEAT_FIELDS.map((f) => (
-        <React.Fragment key={f.role}>
-          <Label>{t(FIELD_NAMES[f.role])} <span className="mdp-story-field-key">{lang === 'en' ? f.en : f.ja}</span></Label>
-          <FieldEdit value={fieldOf(b, f.role)} multiline={f.role !== 'time'} disabled={busy} label={t(FIELD_NAMES[f.role])} placeholder={placeholder[f.role]}
-            onCommit={(v) => set({ fields: { [f.role]: v } }, t(FIELD_NAMES[f.role]))} />
-        </React.Fragment>
-      ))}
-      {others.map((f) => (
-        <React.Fragment key={`o-${f.label}`}>
-          <Label>{f.label}</Label>
-          <FieldEdit value={f.value} disabled={busy} label={f.label} onCommit={(v) => set({ fields: { [f.label]: v } }, f.label)} />
-        </React.Fragment>
-      ))}
 
       <Label>{t('Side paths (dashed)')}</Label>
-      {b.sidePaths.map((sp, i) => (
+      {s.sidePaths.map((sp, i) => (
         <div key={i} className="mdp-story-arrow">
           <span className="sym side">⇢</span>
           <span className="to">{sp.path.map((e) => e.label || e.raw).join(' → ')}{sp.label ? <span className="lab">（{sp.label}）</span> : null}</span>
-          <button type="button" className="x" disabled={busy} onClick={() => void apply([{ op: 'removeSidePath', beat: b.id, index: i }], t('remove a side path'))} aria-label={t('Remove')}>×</button>
+          <button type="button" className="x" disabled={off} onClick={() => void apply([{ op: 'removeSidePath', step: s.key, index: i }], t('remove a side path'))} aria-label={t('Remove')}>×</button>
         </div>
       ))}
       <div className="mdp-story-adder">
-        <input value={sideText} placeholder={t('#a → #b（what it is for）')} aria-label={t('A side path')} disabled={busy} list={`mdp-story-k-${b.id}`}
+        <input value={sideText} placeholder={t('#b（what it is for） — off this step\'s node; #a → #b goes on through #a')} aria-label={t('A side path')} disabled={off} list={listId}
           onChange={(e) => setSideText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); addSide(); } e.stopPropagation(); }} />
-        <button type="button" className="mdp-ai-link" disabled={busy || !parseSidePath(sideText)} onClick={addSide}>{t('Add')}</button>
+        <button type="button" className="mdp-ai-link" disabled={off || !parseSidePath(sideText)} onClick={addSide}>{t('Add')}</button>
       </div>
       <div className="mdp-ai-hint">{t('Something to keep in mind off the route — a related topic, a later lecture — drawn dashed; no slide needed.')}</div>
 
-      {b.notes.length > 0 && (<><Label>{t('Notes')}</Label><div className="mdp-ai-muted">{b.notes.map((n, i) => <div key={i}><RichText text={n} /></div>)}</div></>)}
+      {s.beat && (
+        <>
+          <Label>{t('From the old beat')}</Label>
+          <div className="mdp-ai-muted" data-part="step-beat">
+            {s.beat.n}. {s.beat.title || t('(untitled)')}{s.beat.kind ? ` · ${s.beat.kind}` : ''}
+            {s.beat.fields.filter((f) => f.value && f.role !== 'knowledge' && f.role !== 'branch' && f.role !== 'kind').map((f, i) => (
+              <div key={i}><b>{f.label}:</b> <RichText text={f.value} /></div>
+            ))}
+          </div>
+          <div className="mdp-ai-hint">{t('Converting to steps keeps these words in the story sheet.')}</div>
+        </>
+      )}
+      {s.extra && s.extra.length > 0 && (
+        <>
+          <Label>{t('Other lines of the mark')}</Label>
+          <div className="mdp-ai-muted" data-part="step-extra">
+            {s.extra.map((f, i) => <div key={i}><b>{f.label}:</b> <RichText text={f.value} /></div>)}
+          </div>
+          <div className="mdp-ai-hint">{t('A step holds only its node and its side paths: write the audience\'s question and what should land into the story sheet or the script.')}</div>
+        </>
+      )}
+      {s.notes && s.notes.length > 0 && (<><Label>{t('Notes')}</Label><div className="mdp-ai-muted">{s.notes.map((n, i) => <div key={i}><RichText text={n} /></div>)}</div></>)}
       <Label>{t('On the slides')}</Label>
-      <SlidePics slides={b.slides} view={view} currentSlide={cur} onGoto={p.onGoto} />
-      <DeleteButton label={t('Remove the beat')} confirm={t('The beat goes; its slides stay (a slide that held only the beat goes too).')} disabled={busy}
-        onDelete={() => { void apply([{ op: 'removeBeat', id: b.id }], t('remove {name}', { name: beatName(b) })); p.onSelect(null); }} />
+      <SlidePics slides={s.slides} view={view} currentSlide={cur} onGoto={p.onGoto} />
+      {p.onAction && !old && (
+        <button type="button" className="mdp-ai-link" style={{ marginTop: 6 }} onClick={() => p.onAction?.('gen-step')} data-act="gen-step">
+          <span className="mdp-story-ai-mark" aria-hidden>✦</span>{s.skeleton ? t('Make the slides of step {n} with AI…', { n: s.n }) : t('Remake the slides of step {n} with AI…', { n: s.n })}
+        </button>
+      )}
+      {!old && (
+        <DeleteButton label={t('Remove the step')} confirm={t('The step goes; its slides stay (a slide that held only the step goes too).')} disabled={busy}
+          onDelete={() => { void apply([{ op: 'removeStep', step: s.key }], t('remove {name}', { name: stepName(s) })); p.onSelect(null); }} />
+      )}
     </div>
   );
 };
 
-/** What the newest checks said of a beat: the story check (②, its place in the route: does
+/** What the newest checks said of a step: the story check (②, its place in the route: does
  *  it hold for the audience) and the slide check (③, its slides: do they carry it) — and who
  *  fell short on its slides in the newest audience check. */
-const BeatCheck: React.FC<StoryInspectorProps & { beat: StoryBeat }> = (p) => {
+const StepCheck: React.FC<StoryInspectorProps & { step: StoryStep }> = (p) => {
   useLang();
-  const { beat: b, res, view } = p;
+  const { step: s, res, view } = p;
   const stc = res.storyCheck || null;
   const sc = res.slideCheck || null;
-  const sloc = stc ? stc.located.find((l) => l.now === b.id) : null;
-  const srec = stc && sloc ? stc.records[sloc.id] || null : null;
-  const loc = sc ? sc.located.find((l) => l.now === b.id) : null;
-  const rec = sc && loc ? sc.records[loc.id] : null;
-  const lows = (res.audienceShort || []).filter((x) => b.slides.includes(x.slide));
+  const sloc = stc ? stc.located.find((l) => l.now === s.key) : null;
+  const srec = stc && sloc ? stc.records[sloc.key] || null : null;
+  const loc = sc ? sc.located.find((l) => l.now === s.key) : null;
+  const rec = sc && loc ? sc.records[loc.key] : null;
+  const lows = (res.audienceShort || []).filter((x) => s.slides.includes(x.slide));
   if (!stc && !sc && !lows.length) return null;
   const storyNote = stc ? [
     t('Story check {when}', { when: whenText(stc.updatedAt || stc.at) }),
-    sloc?.changed ? t('the story changed since') : '',
+    sloc?.changed ? t('the route changed here since') : '',
     srec?.carried ? t('carried from the check before') : '',
   ].filter(Boolean).join(' · ') : '';
   return (
-    <div className="mdp-story-checkbox" data-part="beat-check">
-      {stc && <StoryVerdictBox rec={srec} what="beat" running={stc.status === 'running'} note={storyNote} />}
+    <div className="mdp-story-checkbox" data-part="step-check">
+      {stc && <StoryVerdictBox rec={srec} what="step" running={stc.status === 'running'} note={storyNote} />}
       {sc && (
         <div className={`mdp-story-verdict ${rec ? rec.verdict : 'none'}`} data-verdict={rec ? rec.verdict : 'none'} data-check="slides">
           <div className="head">
             <span className="mk">{rec ? (rec.verdict === 'met' ? '✓' : rec.verdict === 'partly' ? '△' : '✗') : '○'}</span>
-            <span className="v">{rec ? (rec.verdict === 'met' ? t('The slides carry this beat') : rec.verdict === 'partly' ? t('The slides carry part of this beat') : t('The slides do not carry this beat')) : sc.status === 'running' ? t('Not checked yet (the slide check is running)') : t('Not in the newest slide check')}</span>
+            <span className="v">{rec ? (rec.verdict === 'met' ? t('The slides carry this step') : rec.verdict === 'partly' ? t('The slides carry part of this step') : t('The slides do not carry this step')) : sc.status === 'running' ? t('Not checked yet (the slide check is running)') : t('Not in the newest slide check')}</span>
           </div>
           {rec?.line && <div className="line">「{rec.line}」</div>}
           {rec?.missing && rec.missing.length > 0 && <div className="row"><b>{t('Missing')}</b>{rec.missing.map((m, i) => <span key={i} className="chip">{aspectText(m)}</span>)}</div>}
-          {rec?.drift && rec.drift.length > 0 && <div className="row"><b>{t('Besides the beat')}</b><span>{rec.drift.join(' · ')}</span></div>}
+          {rec?.drift && rec.drift.length > 0 && <div className="row"><b>{t('Besides the step')}</b><span>{rec.drift.join(' · ')}</span></div>}
           {rec?.suggestion && <div className="sug"><RichText text={rec.suggestion} /></div>}
           <div className="when">{t('Slide check {when}', { when: whenText(sc.updatedAt || sc.at) })}{loc?.changed ? ` · ${t('the slides changed since')}` : ''}{rec?.carried ? ` · ${t('carried from the check before')}` : ''}</div>
         </div>
       )}
       {lows.length > 0 && (
-        <div className="mdp-story-lows" data-part="beat-lows">
+        <div className="mdp-story-lows" data-part="step-lows">
           {lows.map((x) => (
             <div key={x.slide} className="row">
               <button type="button" className="mdp-story-page" onClick={() => p.onGoto(x.slide)}>{pageLabel(view, x.slide)}</button>
-              <span>▼ {x.short.map((s) => `${s.name} ${s.value} / ${s.target}`).join(', ')}{x.changed ? ` (${t('changed since the check')})` : ''}</span>
+              <span>▼ {x.short.map((y) => `${y.name} ${y.value} / ${y.target}`).join(', ')}{x.changed ? ` (${t('changed since the check')})` : ''}</span>
             </div>
           ))}
         </div>
@@ -800,10 +1211,12 @@ const BranchInspector: React.FC<StoryInspectorProps & { branch: StoryBranch }> =
       <div className="mdp-ai-hint">{t('A branch: slides off the route (an aside, a backup slide, an exercise) — the route goes on without them.')}</div>
       <FieldEdit value={x.title} multiline={false} label={t('Title')} disabled={busy} autoFocusToken={p.titleFocus} onCommit={(v) => set({ title: v }, t('title'))} />
       <Label>{t('Goes off from')}</Label>
-      <Select size="small" fullWidth value={x.from || ''} disabled={busy} onChange={(e) => set({ from: String(e.target.value) }, t('goes off from'))} sx={selectSx} MenuProps={menuProps} inputProps={{ 'aria-label': t('Goes off from') }} displayEmpty>
-        <MenuItem value="" sx={{ fontSize: 12.5 }}><i>{t('(no beat)')}</i></MenuItem>
-        {view.beats.map((b) => <MenuItem key={b.id} value={b.id} sx={{ fontSize: 12.5 }}>{beatName(b)}</MenuItem>)}
+      <Select size="small" fullWidth value={x.fromStep != null && view.steps[x.fromStep - 1] ? view.steps[x.fromStep - 1].key : ''} disabled={busy || !!view.oldBeats}
+        onChange={(e) => set({ from: String(e.target.value) || null }, t('goes off from'))} sx={selectSx} MenuProps={menuProps} inputProps={{ 'aria-label': t('Goes off from') }} displayEmpty>
+        <MenuItem value="" sx={{ fontSize: 12.5 }}><i>{x.from && x.fromStep == null ? `⚠ ${x.from}` : t('(no step)')}</i></MenuItem>
+        {view.steps.map((s) => <MenuItem key={s.key} value={s.key} sx={{ fontSize: 12.5 }}>{stepName(s)}</MenuItem>)}
       </Select>
+      <div className="mdp-ai-hint">{t('Written as the step\'s node (- から: #id): it stays right when steps are added or moved.')}</div>
       <Label>{t('What it is for')}</Label>
       <FieldEdit value={x.purpose} disabled={busy} label={t('What it is for')} onCommit={(v) => set({ purpose: v }, t('what it is for'))} />
       <Label>{t('Knowledge')}</Label>
@@ -902,20 +1315,14 @@ const NodeLook: React.FC<{ n: MapNode; view: StoryView; kg: string; off: boolean
 const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => {
   useLang();
   const { node: n, view, apply, applyKg, busy, res } = p;
-  const beatsHere = view.beats.filter((b) => b.knowledge.some((e) => e.key === n.key));
-  const sideHere = view.beats.filter((b) => !beatsHere.includes(b) && b.sidePaths.some((sp) => sp.path.some((e) => e.key === n.key)));
-  const [toBeat, setToBeat] = useState<string>(p.currentBeat || '');
-  const visitable = view.beats.filter((b) => !beatsHere.includes(b));
-  const target = visitable.some((b) => b.id === toBeat) ? toBeat : (visitable.find((b) => b.id === p.currentBeat)?.id || visitable[0]?.id || '');
-  const goals = view.sheet?.goals || [];
-  const assumed = view.sheet?.assumed || [];
-  const isGoal = goals.some((e) => e.key === n.key);
-  const isAssumed = assumed.some((e) => e.key === n.key);
-  const toggleSheet = (field: 'goal' | 'assumed', on: boolean) => {
-    const list = field === 'goal' ? goals : assumed;
-    const next = on ? [...list.map((e) => e.raw), entryRaw(n.key)] : list.filter((e) => e.key !== n.key).map((e) => e.raw);
-    void apply([{ op: 'setSheetField', field, entries: next }], field === 'goal' ? t('goals') : t('assumed known'));
-  };
+  const stepsHere = view.steps.filter((s) => s.entry.key === n.key);
+  const sideHere = view.steps.filter((s) => !stepsHere.includes(s) && s.sidePaths.some((sp) => sp.path.some((e) => e.key === n.key)));
+  const [toStep, setToStep] = useState<string>(p.currentStep || '');
+  // a side path to it may go off any step that is not itself on it (nor already points at it)
+  const sideable = view.steps.filter((s) => s.entry.key !== n.key && !sideHere.includes(s));
+  const target = sideable.some((s) => s.key === toStep) ? toStep : (sideable.find((s) => s.key === p.currentStep)?.key || sideable[0]?.key || '');
+  const old = !!view.oldBeats;
+  const after = p.currentStep ? view.steps.find((x) => x.key === p.currentStep) || null : view.steps[view.steps.length - 1] || null;
   const kgs = res.knowledge.filter((k) => k.ok && !k.readOnly);
   const [intoKgRaw, setIntoKg] = useState('');
   const intoKg = kgs.some((k) => k.path === intoKgRaw) ? intoKgRaw : kgs[0]?.path || '';
@@ -932,40 +1339,37 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
   const route = (
     <>
       <Label>{t('On the route')}</Label>
-      {!beatsHere.length && !sideHere.length && <div className="mdp-ai-muted">{t('No beat visits it.')}</div>}
-      {beatsHere.map((b) => (
-        <div key={b.id} className="mdp-story-arrow">
-          <span className="sym route">{b.n}</span>
-          <button type="button" className="to" onClick={() => p.onSelect({ kind: 'beat', id: b.id })}>{b.title || t('(untitled)')}<span className="lab"> · {pagesLabel(view, b.slides)}</span></button>
-          <button type="button" className="x" disabled={busy} onClick={() => void apply([{ op: 'unvisit', beat: b.id, key: n.key }], t('remove from the beat'))} aria-label={t('Remove from the beat')}>×</button>
+      {!stepsHere.length && !sideHere.length && <div className="mdp-ai-muted">{t('No step visits it.')}</div>}
+      {stepsHere.map((s) => (
+        <div key={s.key} className="mdp-story-arrow">
+          <span className="sym route">{s.n}</span>
+          <button type="button" className="to" onClick={() => p.onSelect({ kind: 'step', key: s.key })}>{t('step {n}', { n: s.n })}{s.entry.note ? <span className="lab">（{s.entry.note}）</span> : null}<span className="lab"> · {pagesLabel(view, s.slides)}</span></button>
         </div>
       ))}
-      {sideHere.map((b) => (
-        <div key={`s-${b.id}`} className="mdp-story-arrow">
+      {sideHere.map((s) => (
+        <div key={`s-${s.key}`} className="mdp-story-arrow">
           <span className="sym side">⇢</span>
-          <button type="button" className="to" onClick={() => p.onSelect({ kind: 'beat', id: b.id })}>{t('side path of beat {n}', { n: b.n })}</button>
+          <button type="button" className="to" onClick={() => p.onSelect({ kind: 'step', key: s.key })}>{t('side path of step {n}', { n: s.n })}</button>
         </div>
       ))}
-      {p.onRouteTo && (
+      {p.onRouteTo && !old && (
         <div className="mdp-story-row">
           <Button size="small" variant="outlined" disabled={busy} sx={{ textTransform: 'none' }} data-act="route-to"
-            onClick={() => p.onRouteTo?.(n.key)}>{t('A new beat for it')}</Button>
-          <span className="mdp-ai-muted" style={{ fontSize: 11.5 }}>{t('after {beat}', { beat: p.currentBeat ? beatName(view.beats.find((x) => x.id === p.currentBeat) || view.beats[view.beats.length - 1] || { n: 0, title: '' }) : view.beats.length ? beatName(view.beats[view.beats.length - 1]) : t('(the first beat)') })}</span>
+            onClick={() => p.onRouteTo?.(n.key)}>{stepsHere.length ? t('A step for it again') : t('A new step for it')}</Button>
+          <span className="mdp-ai-muted" style={{ fontSize: 11.5 }}>{after ? t('after {step}', { step: stepName(after) }) : t('(the first step)')}</span>
         </div>
       )}
-      {visitable.length > 0 && (
+      {sideable.length > 0 && !old && (
         <div className="mdp-story-row">
-          <Select size="small" value={target} disabled={busy} onChange={(e) => setToBeat(String(e.target.value))} sx={{ ...selectSx, flex: 1, minWidth: 0 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Beat') }}>
-            {visitable.map((b) => <MenuItem key={b.id} value={b.id} sx={{ fontSize: 12.5 }}>{beatName(b)}{b.id === p.currentBeat ? ` ${t('(this slide)')}` : ''}</MenuItem>)}
+          <Select size="small" value={target} disabled={busy} onChange={(e) => setToStep(String(e.target.value))} sx={{ ...selectSx, flex: 1, minWidth: 0 }} MenuProps={menuProps} inputProps={{ 'aria-label': t('Step') }}>
+            {sideable.map((s) => <MenuItem key={s.key} value={s.key} sx={{ fontSize: 12.5 }}>{stepName(s)}{s.key === p.currentStep ? ` ${t('(this slide)')}` : ''}</MenuItem>)}
           </Select>
-          <Button size="small" variant="outlined" disabled={busy || !target} sx={{ textTransform: 'none', flexShrink: 0 }} data-act="visit"
-            onClick={() => void apply([{ op: 'visit', beat: target, entry: entryRaw(n.key) }], t('add to the beat'))}>{t('Add to the beat')}</Button>
+          <Button size="small" variant="outlined" disabled={busy || !target} sx={{ textTransform: 'none', flexShrink: 0 }} data-act="side-to"
+            title={t('A dashed side path from that step\'s node to this one: kept in mind there, no slide of its own')}
+            onClick={() => void apply([{ op: 'addSidePath', step: target, path: [entryRaw(n.key)] }], t('side path'))}>{t('Keep it in mind there')}</Button>
         </div>
       )}
-      <div className="mdp-story-row" style={{ marginTop: 6 }}>
-        <label className="mdp-story-check"><input type="checkbox" checked={isGoal} disabled={busy} onChange={(e) => toggleSheet('goal', e.target.checked)} /> {t('A goal of the story')}</label>
-        <label className="mdp-story-check"><input type="checkbox" checked={isAssumed} disabled={busy} onChange={(e) => toggleSheet('assumed', e.target.checked)} /> {t('Assumed known')}</label>
-      </div>
+      <NodeTags {...p} node={n} />
     </>
   );
 
@@ -1064,9 +1468,9 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
       <FieldEdit value={n.urls || ''} lines disabled={off} label={t('Pages (URLs)')} placeholder={t('One a line: https://…, wiki:page, repo:namespace/name/path or [name](any of them) (Ctrl+Enter writes)')}
         onCommit={(v) => void kgSet({ urls: v }, t('pages'))} />
       <NodeLinks links={n.links} />
-      <Label>{t('Tags')}</Label>
-      <FieldEdit value={(n.tags || []).join(', ')} multiline={false} disabled={off} label={t('Tags')} placeholder={t('Words to find it by, comma-separated')}
-        onCommit={(v) => void kgSet({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('tags'))} />
+      <Label>{t('Keywords')}</Label>
+      <FieldEdit value={(n.tags || []).join(', ')} multiline={false} disabled={off} label={t('Keywords')} placeholder={t('Words to find it by, comma-separated')}
+        onCommit={(v) => void kgSet({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('keywords'))} />
       {!p.graphOnly && route}
       <Label>{t('Relations in the graph')}</Label>
       {!links.length && <div className="mdp-ai-muted">{ro ? t('None.') : t('None — drag the node\'s right dot to another node.')}</div>}
@@ -1094,7 +1498,7 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
           if (!v || v === ref) return;
           const r = await kgSet({ newId: v }, t('rename'));
           if (!r || !r.changed) return;
-          const named = beatsHere.length || sideHere.length || isGoal || isAssumed || view.branches.some((x) => x.knowledge.some((e) => e.key === n.key));
+          const named = stepsHere.length || sideHere.length || (n.deckTags || []).length || n.goal || n.assumed || view.branches.some((x) => x.knowledge.some((e) => e.key === n.key));
           if (named) await apply([{ op: 'renameRef', from: ref, to: v }], t('rename'));
           p.onSelect({ kind: 'node', key: `#${v}` });
         }} />
@@ -1103,7 +1507,7 @@ const NodeInspector: React.FC<StoryInspectorProps & { node: MapNode }> = (p) => 
         : t('Renamed here, the deck follows; the graph keeps #{id} as a former id, so other decks that name it still find it (and are told to rename it).', { id: ref })}</div>
       {!ro && (
         <DeleteButton label={t('Delete the node from the graph')}
-          confirm={beatsHere.length ? t('Beats {beats} visit it — they will name an id no graph has.', { beats: beatsHere.map((b) => b.n).join(', ') }) : t('The node and its links go from {graph}.', { graph: baseName(kg) })}
+          confirm={stepsHere.length ? t('Steps {steps} visit it — they will name an id no graph has.', { steps: stepsHere.map((s) => s.n).join(', ') }) : t('The node and its links go from {graph}.', { graph: baseName(kg) })}
           disabled={busy}
           onDelete={() => { void applyKg(kg, [{ op: 'removeNode', id: ref }], t('delete {name}', { name: n.label })); p.onSelect(null); }} />
       )}
@@ -1207,9 +1611,9 @@ const LinkInspector: React.FC<StoryInspectorProps & { link: Extract<StorySel, { 
           </Select>
         </label>
       </div>
-      <Label>{t('Tags')}</Label>
-      <FieldEdit value={(e?.tags || []).join(', ')} multiline={false} disabled={off} label={t('Tags')} placeholder={t('Words to find it by, comma-separated')}
-        onCommit={(v) => void set({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('tags'))} />
+      <Label>{t('Keywords')}</Label>
+      <FieldEdit value={(e?.tags || []).join(', ')} multiline={false} disabled={off} label={t('Keywords')} placeholder={t('Words to find it by, comma-separated')}
+        onCommit={(v) => void set({ tags: v.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) }, t('keywords'))} />
       <Label>{t('Note')}</Label>
       <FieldEdit value={e?.note || ''} disabled={off} label={t('Note')} placeholder={t('A word on this relation (optional)')} onCommit={(v) => void set({ note: v }, t('note'))} />
       {!ro && (

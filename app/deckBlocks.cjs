@@ -46,7 +46,7 @@ function splitBlocks(md) {
 // (app/personaChecks.cjs). `@presenter` (the cover's name) and `@timer` stay.
 // (the name ends at a space, a colon or the comment's end — a module `@audience-poll` or
 // `@timer` is not one of them)
-const PRESENTER_ONLY_RE = /<!--[ \t]*@(?:note|time|id|audience|presenter-persona|paradigms?|knowledge|story|beat|branch)(?=[\s:>]|-->)[\s\S]*?-->/g;
+const PRESENTER_ONLY_RE = /<!--[ \t]*@(?:note|time|id|audience|presenter-persona|paradigms?|knowledge|story|step|beat|branch|tag|plan)(?=[\s:>]|-->)[\s\S]*?-->/g;
 
 /** The deck (or one block) without what only the presenter has. Outside code fences only:
  *  a slide that SHOWS such a directive in a code block keeps it. */
