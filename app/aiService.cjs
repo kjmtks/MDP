@@ -23,6 +23,7 @@
 // The renderer never parses a persona, a paradigm or a plan directive itself.
 
 const personas = require('./personas.cjs');
+const audienceLib = require('./audience.cjs');
 const personaScales = require('./personaScales.cjs');
 const plan = require('./deckPlan.cjs');
 const skills = require('./skills.cjs');
@@ -86,35 +87,81 @@ function createAiService(io) {
   }
 
   // ---- personas ------------------------------------------------------------------
-  async function listAll(dirs) {
+  // `deck` = the deck whose @personas count ({path, text}, or its path — the text is then
+  // read): its sources are listed beside the folders' personas (app/personas.cjs listPool).
+  async function deckArg(deck) {
+    if (!deck) return null;
+    const d = typeof deck === 'string' ? { path: deck } : deck;
+    if (!d.path && typeof d.text !== 'string') return null;
+    const text = typeof d.text === 'string' ? d.text : (d.path ? await readText(d.path).catch(() => null) : null);
+    return typeof text === 'string' ? { path: String(d.path || ''), text: text.replace(/^\uFEFF/, '') } : null;
+  }
+  async function listAll(dirs, deck) {
     const chain = Array.isArray(dirs) && dirs.length ? dirs : ['.mdp'];
-    const [audience, presenter] = await Promise.all([
-      personas.listPersonas('audience', chain, R, vfs),
-      personas.listPersonas('presenter', chain, R, vfs),
-    ]);
+    const d = await deckArg(deck);
+    const pool = await personas.listPool({ chain, deck: d }, R, vfs);
+    const { audience, presenter } = pool;
+    const both = [...audience, ...presenter];
     return {
       chain, audience, presenter,
       defaults: { audience: personas.defaultPersonas('audience', audience, chain), presenter: personas.defaultPersonas('presenter', presenter, chain) },
       legacy: audience.filter((p) => p.legacy).map((p) => ({ name: p.name, path: p.path, configDir: p.configDir })),
+      // what migrate would copy: personas in effect that are in an older folder of a .mdp
+      oldFolders: both.filter((p) => p.layout !== 'file' && p.configDir).map((p) => ({ name: p.name, kind: p.kind, path: p.path, configDir: p.configDir })),
+      ...(d ? { deck: d.path, sources: pool.sources, sourcesWritten: pool.written } : {}),
+      ...(pool.problems.length ? { problems: pool.problems } : {}),
     };
   }
-  // A persona file's path parts: <cdir>/<audience-persona|presenter-persona|audience>/<name>.md
+  // A persona file's path parts: `<dir>/<name>.persona.md` (anywhere; its kind is in the
+  // file) or an older folder's `<cdir>/<audience-persona|presenter-persona|audience>/<name>.md`.
   function personaPathParts(path) {
-    const m = /^(.*?\.mdp)\/(audience-persona|presenter-persona|audience)\/([^/]+)\.md$/u.exec(String(path || ''));
-    if (!m) throw new Error('Not a persona file: <folder>/.mdp/audience-persona/<name>.md or presenter-persona/<name>.md.');
+    const p = String(path || '').replace(/\\/g, '/');
+    if (/^\/|^[A-Za-z]:|(^|\/)\.\.(\/|$)/.test(p)) throw new Error('A persona file is workspace-relative, without "..".');
+    const f = /^(?:(.*)\/)?([^/]+)\.persona\.md$/iu.exec(p);
+    if (f) {
+      const dir = f[1] || '';
+      const inMdp = /^(.*?\.mdp)\/personas(\/|$)/.exec(`${dir}/`);
+      return { file: true, dir, name: personas.checkName(f[2]), kind: null, ...(inMdp ? { cdir: inMdp[1] } : {}) };
+    }
+    const m = /^(.*?\.mdp)\/(audience-persona|presenter-persona|audience)\/([^/]+)\.md$/u.exec(p);
+    if (!m) throw new Error('Not a persona file: <name>.persona.md (anywhere in the workspace), or <folder>/.mdp/audience-persona/<name>.md / presenter-persona/<name>.md.');
     const kind = m[2] === 'presenter-persona' ? 'presenter' : 'audience';
-    return { cdir: m[1], sub: m[2], name: personas.checkName(m[3]), kind, legacy: m[2] === 'audience' };
+    return { file: false, cdir: m[1], sub: m[2], dir: `${m[1]}/${m[2]}`, name: personas.checkName(m[3]), kind, legacy: m[2] === 'audience' };
   }
+  // Why a persona file cannot be changed here (it is inside a git link), else null.
+  async function readOnlyOf(path) {
+    let t;
+    try { t = R(path); } catch { return null; }
+    const why = typeof vfs.readOnlyReasonOf === 'function' ? await vfs.readOnlyReasonOf(t).catch(() => null) : null;
+    if (!why) return null;
+    const web = typeof vfs.webUrlOf === 'function' ? await vfs.webUrlOf(t).catch(() => null) : null;
+    return { why, ...(web ? { web } : {}) };
+  }
+  async function assertWritable(path) {
+    const ro = await readOnlyOf(path);
+    if (!ro) return;
+    throw Object.assign(new Error(`${path} is ${ro.why}: MDP reads it but never changes it. Change it ${ro.web ? `on its page (${ro.web}) or ` : ''}in a clone of the repository, and push it with your git tool — the link then shows the new commit. Or copy the persona into this workspace (a .mdp's personas/ folder) and change the copy.`), { status: 403, code: 'READ_ONLY', ...(ro.web ? { web: ro.web } : {}) });
+  }
+  const LEGACY_NOTE = 'This persona is in the old audience/ folder — copy it to .mdp/personas/ first (migrate).';
   async function personaAt(path) {
     const parts = personaPathParts(path);
     const text = await readText(path);
-    const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), parts.name, parts.kind);
+    const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), parts.name, parts.kind, { file: parts.file });
+    const kind = p.kind;
     // the scales a check judges this persona on — its own, else MDP's default (with the
     // section that would make the default its own, for the editor's "write it in")
     const lang = personaScales.hasJapanese(text) ? 'ja' : 'en';
-    const scaleInfo = personaScales.effectiveScales(parts.kind, p.scales, lang)
-      .map((s) => ({ ...s, ...(s.own ? {} : { section: personaScales.sectionText(parts.kind, s.measure, s.anchors, lang) }) }));
-    return { ...p, scaleInfo, path, configDir: parts.cdir, ...(p.icon ? { iconPath: `${parts.cdir}/${parts.sub}/${p.icon}` } : {}), ...(parts.legacy ? { legacy: true } : {}), text };
+    const scaleInfo = personaScales.effectiveScales(kind, p.scales, lang)
+      .map((s) => ({ ...s, ...(s.own ? {} : { section: personaScales.sectionText(kind, s.measure, s.anchors, lang) }) }));
+    const ro = await readOnlyOf(path);
+    return {
+      ...p, scaleInfo, path, ...(parts.cdir ? { configDir: parts.cdir } : {}),
+      layout: parts.file ? 'file' : parts.legacy ? 'legacy' : 'folder',
+      ...(p.icon ? { iconPath: parts.dir ? `${parts.dir}/${p.icon}` : p.icon } : {}),
+      ...(parts.legacy ? { legacy: true } : {}),
+      ...(ro ? { readOnly: ro.why, ...(ro.web ? { web: ro.web } : {}) } : {}),
+      text,
+    };
   }
   // Write a persona text keeping the file's BOM / line ends.
   async function writePersonaText(path, text) {
@@ -128,31 +175,51 @@ function createAiService(io) {
   }
 
   const personaOps = {
-    async list(req) { return listAll(req.dirs); },
+    async list(req) { return listAll(req.dirs, req.deck ? { path: req.deck, text: req.text } : null); },
+    // The audience in effect for a deck (app/audience.cjs: its @personas' audience, else the
+    // nearest .mdp's) — what the slide spec and a reviewer read.
+    async audience(req) {
+      const chain = Array.isArray(req.dirs) && req.dirs.length ? req.dirs : ['.mdp'];
+      return audienceLib.listAudience(chain, R, vfs, await deckArg(req.deck ? { path: req.deck, text: req.text } : null));
+    },
     async get(req) {
       if (req.path) return personaAt(req.path);
-      const all = await listAll(req.dirs);
+      const all = await listAll(req.dirs, req.deck ? { path: req.deck, text: req.text } : null);
       const kind = personas.kindOf(req.kind);
       const p = personas.findPersona(all[kind], req.name);
       if (!p) throw new Error(`No ${kind} persona "${req.name}" for this folder. Available: ${all[kind].map((x) => x.name).join(', ') || '(none)'}.`);
       return personaAt(p.path);
     },
+    // A new persona FILE: `<place>/<name>.persona.md` (`place` = any folder of the workspace;
+    // `cdir` = a .mdp, whose personas/ folder gets it). It says its kind.
     async create(req) {
       const kind = personas.kindOf(req.kind);
       const name = personas.checkName(req.name);
-      const cdir = String(req.cdir || '').replace(/\/+$/, '');
-      if (!/(^|\/)\.mdp$/.test(cdir)) throw new Error('"cdir" must be a .mdp folder.');
-      const path = `${cdir}/${personas.KINDS[kind].dir}/${name}.md`;
+      let place;
+      if (req.place != null) {
+        place = String(req.place).replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '');
+        if (/^[A-Za-z]:|^\/|(^|\/)\.\.(\/|$)|^[a-z][a-z0-9+.-]*:/i.test(place)) throw new Error('"place" must be a workspace folder, without "..".');
+      } else {
+        const cdir = String(req.cdir || '').replace(/\/+$/, '');
+        if (!/(^|\/)\.mdp$/.test(cdir)) throw new Error('"cdir" must be a .mdp folder (or give "place": a folder).');
+        place = `${cdir}/${personas.PERSONAS_DIR}`;
+      }
+      const path = place ? `${place}/${name}.persona.md` : `${name}.persona.md`;
+      await assertWritable(path);
       if (await exists(path)) throw new Error(`${path} already exists.`);
-      const text = req.text ? String(req.text) : personas.personaTemplate(kind, { name, title: req.title, summary: req.summary, color: req.color, target: req.target, primary: req.primary });
-      personas.checkPersonaText(text, name, kind);
+      let text = req.text ? String(req.text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : personas.personaTemplate(kind, { name, title: req.title, summary: req.summary, color: req.color, target: req.target, primary: req.primary });
+      const said = personas.kindWord(skills.parseFrontmatter(text).data.kind);
+      if (said && said !== kind) throw new Error(`The text says kind: ${said} — not ${kind}.`);
+      if (!said) text = personas.setPersonaFields(text, { kind });
+      personas.checkPersonaText(text, name, null);
       await writeText(path, text);
       changed([path]);
       return personaAt(path);
     },
     async save(req) {
       const parts = personaPathParts(req.path);
-      if (parts.legacy) throw new Error('This persona is in the old audience/ folder — move it to audience-persona/ first (migrate).');
+      if (parts.legacy) throw new Error(LEGACY_NOTE);
+      await assertWritable(req.path);
       const text = String(req.text == null ? '' : req.text);
       if (!text.trim()) throw new Error('The persona text is empty.');
       personas.checkPersonaText(text, parts.name, parts.kind);
@@ -174,7 +241,8 @@ function createAiService(io) {
     // saved together — only when the file still reads as when it was opened (`expect`).
     async saveParts(req) {
       const parts = personaPathParts(req.path);
-      if (parts.legacy) throw new Error('This persona is in the old audience/ folder — move it to audience-persona/ first (migrate).');
+      if (parts.legacy) throw new Error(LEGACY_NOTE);
+      await assertWritable(req.path);
       const cur = await readText(req.path);
       const norm = (s) => String(s).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
       if (req.expect != null && norm(cur) !== norm(req.expect)) {
@@ -195,7 +263,8 @@ function createAiService(io) {
     },
     async fields(req) {
       const parts = personaPathParts(req.path);
-      if (parts.legacy) throw new Error('This persona is in the old audience/ folder — move it to audience-persona/ first (migrate).');
+      if (parts.legacy) throw new Error(LEGACY_NOTE);
+      await assertWritable(req.path);
       const text = (await readText(req.path)).replace(/^\uFEFF/, '');
       const next = personas.setPersonaFields(text, req.fields || {});
       if (next === text.replace(/\r\n?/g, '\n')) return personaAt(req.path);
@@ -205,6 +274,7 @@ function createAiService(io) {
       return { ...(await personaAt(req.path)), ...(backups[0] ? { backup: backups[0] } : {}) };
     },
     async remove(req) {
+      await assertWritable(req.path);
       const p = await personaAt(req.path);
       const files = [req.path, ...(p.iconPath && /\.icon\.[a-z]+$/i.test(p.iconPath) ? [p.iconPath] : [])];
       const backups = await backup(files, true);
@@ -217,9 +287,10 @@ function createAiService(io) {
     // `<name>.icon.<ext>` beside the persona; `clear` drops it (back to the silhouette).
     async icon(req) {
       const parts = personaPathParts(req.path);
-      if (parts.legacy) throw new Error('This persona is in the old audience/ folder — move it to audience-persona/ first (migrate).');
+      if (parts.legacy) throw new Error(LEGACY_NOTE);
+      await assertWritable(req.path);
       const p = await personaAt(req.path);
-      const folder = `${parts.cdir}/${parts.sub}`;
+      const folder = parts.dir;
       const old = p.iconPath && /\.icon\.[a-z]+$/i.test(p.iconPath) ? p.iconPath : null;
       if (req.clear) {
         if (old) { await backup([old], true); await vfs.vfsRemove(W(old)).catch(() => {}); }
@@ -256,7 +327,7 @@ function createAiService(io) {
         throw new Error('Give the icon: svg, base64 (an image), from (a workspace image), color, or clear.');
       }
       const file = `${parts.name}.icon.${ext}`;
-      const target = `${folder}/${file}`;
+      const target = folder ? `${folder}/${file}` : file;
       if (old && old !== target) { await backup([old], true); await vfs.vfsRemove(W(old)).catch(() => {}); }
       else if (old) await backup([old], false);
       await vfs.vfsWrite(W(target), buf);
@@ -264,34 +335,63 @@ function createAiService(io) {
       changed([target, req.path]);
       return { ...r, iconWritten: target };
     },
-    // Copy the old `audience/` personas of a .mdp into `audience-persona/` (the files
-    // are kept: an older MDP still reads them; the new folder wins in this one).
+    // Copy a .mdp's personas from its older folders — audience/, audience-persona/,
+    // presenter-persona/ — into persona files `<cdir>/personas/<name>.persona.md`, each
+    // saying its kind (one from audience/ also gets a summary and a colour), with its icon.
+    // The old files are kept (an older MDP still reads them); the copies win here.
     async migrate(req) {
       const cdir = String(req.cdir || '').replace(/\/+$/, '');
       if (!/(^|\/)\.mdp$/.test(cdir)) throw new Error('"cdir" must be a .mdp folder.');
-      let files = [];
-      try { files = (await vfs.vfsList(R(`${cdir}/audience`))).filter((e) => !e.isDir && /\.md$/i.test(e.name)); } catch { files = []; }
-      const copied = [];
+      const plans = new Map();
       const skipped = [];
-      for (const f of files) {
-        const name = f.name.replace(/\.md$/i, '');
-        if (!personas.NAME_RE.test(name)) { skipped.push({ name, why: 'not a persona name' }); continue; }
-        const to = `${cdir}/audience-persona/${f.name}`;
-        if (await exists(to)) { skipped.push({ name, why: 'already in audience-persona/' }); continue; }
-        let text = await readText(`${cdir}/audience/${f.name}`);
+      for (const f of personas.OLD_FOLDERS) {
+        let files = [];
+        try { files = (await vfs.vfsList(R(`${cdir}/${f.sub}`))).filter((e) => !e.isDir && /\.md$/i.test(e.name) && !e.name.startsWith('.') && !personas.PERSONA_FILE_RE.test(e.name)); } catch { files = []; }
+        for (const e of files.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+          const name = e.name.replace(/\.md$/i, '');
+          if (!personas.NAME_RE.test(name)) { skipped.push({ name, from: `${cdir}/${f.sub}/${e.name}`, why: 'not a persona name' }); continue; }
+          const key = `${f.kind}\u0000${name.toLowerCase()}`;
+          const prev = plans.get(key);
+          // within one .mdp the later folder wins (audience-persona/ over audience/), as when read
+          if (prev) skipped.push({ name, from: prev.from, why: `${f.sub}/ has it too — copied from there` });
+          plans.set(key, { name, kind: f.kind, legacy: !!f.legacy, sub: f.sub, from: `${cdir}/${f.sub}/${e.name}` });
+        }
+      }
+      const copied = [];
+      const written = [];
+      for (const pl of plans.values()) {
+        const to = `${cdir}/${personas.PERSONAS_DIR}/${pl.name}.persona.md`;
+        if (await exists(to)) { skipped.push({ name: pl.name, from: pl.from, why: `already in ${personas.PERSONAS_DIR}/` }); continue; }
+        const text = await readText(pl.from);
         const bom = text.startsWith(BOM);
         const crlf = /\r\n/.test(text);
-        const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), name, 'audience');
+        const p = personas.parsePersona(text.replace(/^\uFEFF/, ''), pl.name, pl.kind);
         let next = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-        const fm = {};
-        if (!skills.parseFrontmatter(next).data.summary && p.summary) fm.summary = p.summary;
-        if (p.colorAuto) fm.color = p.color;
+        const fm = { kind: pl.kind };
+        if (pl.legacy && !skills.parseFrontmatter(next).data.summary && p.summary) fm.summary = p.summary;
+        if (pl.legacy && p.colorAuto) fm.color = p.color;
         next = personas.setPersonaFields(next, fm);
+        // its icon, beside it as before
+        let icon = null;
+        if (p.icon) {
+          const iconFrom = `${cdir}/${pl.sub}/${p.icon}`;
+          const iconTo = `${cdir}/${personas.PERSONAS_DIR}/${p.icon}`;
+          try {
+            if (!(await exists(iconTo))) { await vfs.vfsWrite(W(iconTo), await vfs.vfsReadBuffer(R(iconFrom))); written.push(iconTo); }
+            icon = iconTo;
+          } catch { /* the icon is not there: the persona keeps its colour */ }
+        }
         await writeText(to, (bom ? BOM : '') + (crlf ? next.replace(/\n/g, '\r\n') : next));
-        copied.push({ name, from: `${cdir}/audience/${f.name}`, to });
+        written.push(to);
+        copied.push({ name: pl.name, kind: pl.kind, from: pl.from, to, ...(icon ? { icon } : {}) });
       }
-      if (copied.length) changed(copied.map((c) => c.to));
-      return { cdir, copied, skipped, note: copied.length ? 'The old files in audience/ are kept (an older MDP still reads them); the copies in audience-persona/ win here. Delete audience/ once every MDP in use is this version.' : 'Nothing to copy.' };
+      if (written.length) changed(written);
+      return {
+        cdir, copied, skipped,
+        note: copied.length
+          ? `Copied into ${cdir}/${personas.PERSONAS_DIR}/ as persona files (<name>.persona.md, each saying its kind); the copies are what this MDP reads now. The old files are kept — an older MDP still reads them; delete them once every MDP in use is this version (a change made to an old file meanwhile is reported on the persona).`
+          : 'Nothing to copy.',
+      };
     },
   };
 
@@ -368,21 +468,30 @@ function createAiService(io) {
   };
 
   // ---- the deck's plan ------------------------------------------------------------
-  async function planContext(dirs) {
-    const [all, pars] = await Promise.all([listAll(dirs), listParadigms(dirs)]);
+  // `deck` = {path, text}: its @personas count (app/personas.cjs listPool)
+  async function planContext(dirs, deck) {
+    const [all, pars] = await Promise.all([listAll(dirs, deck), listParadigms(dirs)]);
     return { all, ctx: { audience: all.audience, presenter: all.presenter, defaults: all.defaults, paradigms: pars.map((p) => ({ name: p.name, always: p.always })) }, paradigms: pars };
   }
   const planOps = {
-    // The plan of a deck: its text (the editor's when given), with the folder's personas
-    // and paradigms to check names and fill targets.
+    // The plan of a deck: its text (the editor's when given), with the personas it can use
+    // (its folders' and its @personas') and the paradigms, to check names and fill targets.
     async view(req) {
-      const text = typeof req.text === 'string' ? req.text : await readText(req.deck);
-      const { all, ctx, paradigms } = await planContext(req.dirs);
-      const view = plan.deckPlan(text.replace(/^\uFEFF/, ''), ctx);
-      const slim = (p) => ({ name: p.name, title: p.title, summary: p.summary, color: p.color, ...(p.iconPath ? { iconPath: p.iconPath } : {}), target: p.target, primary: p.primary, configDir: p.configDir, path: p.path, ...(p.legacy ? { legacy: true } : {}) });
+      const text = (typeof req.text === 'string' ? req.text : await readText(req.deck)).replace(/^\uFEFF/, '');
+      const { all, ctx, paradigms } = await planContext(req.dirs, { path: String(req.deck || ''), text });
+      const view = plan.deckPlan(text, ctx);
+      const slim = (p) => ({
+        name: p.name, title: p.title, summary: p.summary, color: p.color, ...(p.iconPath ? { iconPath: p.iconPath } : {}), target: p.target, primary: p.primary,
+        from: p.from, ...(p.configDir ? { configDir: p.configDir } : {}), ...(p.source ? { source: p.source } : {}), path: p.path,
+        ...(p.legacy ? { legacy: true } : {}), ...(p.readOnly ? { readOnly: p.readOnly } : {}),
+      });
       return {
         ...view,
-        personas: { audience: all.audience.map(slim), presenter: all.presenter.map(slim), defaults: all.defaults },
+        personas: {
+          audience: all.audience.map(slim), presenter: all.presenter.map(slim), defaults: all.defaults,
+          sources: all.sources || [], sourcesWritten: !!all.sourcesWritten,
+          ...(all.problems ? { problems: all.problems } : {}),
+        },
         paradigms: paradigms.map((p) => ({ name: p.name, description: p.description, always: p.always, configDir: p.configDir, path: p.path })),
       };
     },
@@ -390,6 +499,35 @@ function createAiService(io) {
     async set(req) {
       if (typeof req.text !== 'string') throw new Error('"text" (the deck\'s text) is required.');
       return plan.setPlan(req.text, req.slide, req.change || {});
+    },
+    // Pure: the deck's text with its @personas set → {text, changed, edit}. `sources` = the
+    // entries as written, or `add` / `remove` = workspace paths of persona files or folders
+    // (`folder: true` for a folder), written from the deck's folder.
+    async sources(req) {
+      if (typeof req.text !== 'string') throw new Error('"text" (the deck\'s text) is required.');
+      let list;
+      if (Array.isArray(req.sources)) list = req.sources;
+      else {
+        list = plan.parseSources(req.text).entries;
+        const deck = String(req.deck || '');
+        const norm = (x) => String(x == null ? '' : x).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        const pathOfEntry = (y) => { const r = personas.resolveSource(deck, y); return r.path != null ? r.path : null; };
+        // remove: an entry as written, or a workspace path (a string or {path})
+        for (const x of [].concat(req.remove || [])) {
+          const wp = norm(typeof x === 'string' ? x : x && x.path);
+          list = list.filter((y) => y !== x && pathOfEntry(y) !== wp);
+        }
+        // add: a workspace path of a persona file or a folder of them ({path, folder} or a
+        // string — a folder unless it ends in .md), written from the deck's folder
+        for (const x of [].concat(req.add || [])) {
+          const wp = norm(typeof x === 'string' ? x : x && x.path);
+          const isFolder = typeof x === 'string' ? !/\.md$/i.test(wp) : !!(x && x.folder);
+          if (!isFolder && !personas.PERSONA_FILE_RE.test(wp)) throw new Error(`${wp}: a persona file is named <name>.persona.md (or give a folder of them).`);
+          if (list.some((y) => pathOfEntry(y) === wp)) continue;
+          list = [...list, personas.relativeSource(deck, wp, isFolder)];
+        }
+      }
+      return plan.setSources(req.text, list);
     },
   };
 
@@ -463,7 +601,7 @@ function createAiService(io) {
       if (!run && !prun) return { deck, run: null, marks: [], remarks: [] };
       const faces = { audience: {}, presenter: {} };
       if (Array.isArray(req.dirs) && req.dirs.length) {
-        const all = await listAll(req.dirs).catch(() => null);
+        const all = await listAll(req.dirs, { path: deck, text }).catch(() => null);
         for (const kind of ['audience', 'presenter']) {
           for (const p of (all && all[kind]) || []) {
             faces[kind][p.name.toLowerCase()] = { color: p.color, ...(p.title && p.title !== p.name ? { title: p.title } : {}), ...(p.iconPath ? { iconPath: p.iconPath } : {}) };
@@ -495,7 +633,7 @@ function createAiService(io) {
       const deck = deckOk(req.deck);
       const kind = req.kind === 'presenter' ? 'presenter' : 'audience';
       const text = await deckTextOf(req, deck);
-      const { all, ctx } = await planContext(req.dirs);
+      const { all, ctx } = await planContext(req.dirs, { path: deck, text: String(text) });
       const planView = plan.deckPlan(String(text).replace(/^\uFEFF/, ''), ctx);
       const known = kind === 'audience' ? all.audience : all.presenter;
       // each persona's own scale (its file's 「## 満足度の尺度」 …) — kept in the run

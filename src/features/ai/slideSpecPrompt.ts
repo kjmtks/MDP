@@ -261,8 +261,15 @@ block on a single slide OVERRIDES the global one for that slide; an EMPTY block
   persona's own target, else 80; \`none\` = no audience check here);
   \`<!-- @presenter-persona 兒島: 80 -->\` — who presents it and the comfort to exceed
   (one name); \`<!-- @paradigm craft-math, activity -->\` — the slide paradigms it
-  follows (several; \`none\` = none here). Names are the folder's personas / paradigms
-  (see their sections below); set_slide_plan writes these for you.
+  follows (several; \`none\` = none here). Names are the deck's personas / the folder's
+  paradigms (see their sections below); set_slide_plan writes these for you.
+  WHICH personas a deck can name: the persona FILES its meta page lists with
+  \`<!-- @personas ../聴衆/, /共有/兒島.persona.md -->\` (from the deck's folder, \`/x\` =
+  from the workspace root; a folder = every \`*.persona.md\` in it, a git link's too —
+  read only), and the folders' \`.mdp/personas/\`; a deck's own replace a folder's of
+  the same name. A persona file is \`<name>.persona.md\` anywhere, its frontmatter
+  saying \`kind: audience\` or \`kind: presenter\` (write_persona makes one;
+  set_slide_plan \`personas\` writes the directive).
 - The deck's STORY (invisible; the Story panel draws it; get_story / patch_story write
   it for you, analyze_story checks it). It is a ROUTE through KNOWLEDGE GRAPHS — JSON
   Graph files (\`*.kg.json\`) anywhere in the workspace, shared by decks (get_knowledge /
@@ -1150,11 +1157,14 @@ function describeParadigmsForAI(paradigms: ParadigmForAI[], inlineAll = false): 
 }
 
 /** A persona of the folder (app/personas.cjs): who a deck is for, or who presents it. */
-export interface PersonaForAI { name: string; title?: string; summary: string; body: string; target?: number | null; primary?: boolean }
+/** `fromDeck`: one of the persona files the deck's `@personas` names (not a folder's). */
+export interface PersonaForAI { name: string; title?: string; summary: string; body: string; target?: number | null; primary?: boolean; fromDeck?: boolean }
 export interface PersonasForAI {
   audience: PersonaForAI[];
   presenter: PersonaForAI[];
   defaults: { audience: string[]; presenter: string[] };
+  /** The deck's `@personas` entries, as written. */
+  sources?: string[];
 }
 
 /** The folder's personas: the deck's DEFAULT audience and presenter in full (what to
@@ -1171,15 +1181,20 @@ function describePersonasForAI(p: PersonasForAI | undefined, inlineAll = false):
     left -= text.length;
     return `### ${kind === 'audience' ? 'Audience' : 'Presenter'} persona \`${x.name}\`${x.title && x.title !== x.name ? ` (${x.title})` : ''}${x.summary ? ` — ${x.summary}` : ''}${x.target != null ? ` · target ${x.target}` : ''}\n\n${demoteHeadings(text)}`;
   };
-  const line = (x: PersonaForAI) => `- \`${x.name}\`${x.title && x.title !== x.name ? ` (${x.title})` : ''} — ${x.summary || '(no summary)'}${x.target != null ? ` · target ${x.target}` : ''}`;
+  const line = (x: PersonaForAI) => `- \`${x.name}\`${x.title && x.title !== x.name ? ` (${x.title})` : ''} — ${x.summary || '(no summary)'}${x.target != null ? ` · target ${x.target}` : ''}${x.fromDeck ? ' · named by the deck' : ''}`;
   const inFull = [
     ...p.audience.filter((x) => inlineAll || isDefault('audience', x.name)).map((x) => block('audience', x)),
     ...p.presenter.filter((x) => inlineAll || isDefault('presenter', x.name)).map((x) => block('presenter', x)),
   ];
   return [
-    '## Personas for this folder (who the decks are for, who gives them)',
-    'AUDIENCE personas are the people a deck is for; PRESENTER personas the people who give it (`.mdp/audience-persona/`, ' +
-    '`.mdp/presenter-persona/`). A deck says per slide which audience personas it is for and the satisfaction (0–100) it ' +
+    '## Personas for this deck (who it is for, who gives it)',
+    'AUDIENCE personas are the people a deck is for; PRESENTER personas the people who give it. Each is a persona FILE ' +
+    '`<name>.persona.md` (frontmatter `kind: audience` or `kind: presenter`) — in a folder the deck names on its meta page, ' +
+    '`<!-- @personas ../聴衆/, /共有/兒島.persona.md -->` (a folder = every persona file in it, a git link\'s too, read only), ' +
+    'or in a folder\'s `.mdp/personas/` (older folders `.mdp/audience-persona/`, `.mdp/presenter-persona/` are read too); ' +
+    'the deck\'s own replace a folder\'s of the same name' +
+    (p.sources && p.sources.length ? ` (this deck names ${p.sources.map((x) => `\`${x}\``).join(', ')})` : '') +
+    '. A deck says per slide which audience personas it is for and the satisfaction (0–100) it ' +
     'should EXCEED for each — `<!-- @audience 香川太郎: 80, 山田花子: 30 -->`, `none` = not checked there — and who presents ' +
     'it, `<!-- @presenter-persona 兒島: 80 -->` (the comfort to exceed); on the meta page = the deck\'s default, on a slide = ' +
     'that slide\'s own. A low number is deliberate: that persona may be in the room, but the slide does not aim at them. ' +
@@ -1251,7 +1266,8 @@ function describeGlossariesForAI(glossaries: GlossaryForAI[], inlineAll = false)
 }
 
 /** One persona of the folder's audience (`.mdp/audience/<name>.md`; features/audience). */
-export interface AudienceForAI { name: string; description: string; primary?: boolean; body: string; configDir: string }
+/** `configDir` null / `from: 'deck'` = a persona file the deck's @personas names. */
+export interface AudienceForAI { name: string; description: string; primary?: boolean; body: string; configDir: string | null; from?: string }
 
 /** Who the folder's decks are for: every persona of its audience in full (they are
  *  short, and they are what to write for), the primary ones first; a long set is cut.
@@ -1269,8 +1285,9 @@ function describeAudienceForAI(audience: AudienceForAI[], inlineAll = false): st
     blocks.push(`### Persona \`${p.name}\`${p.primary ? ' (primary)' : ''}${p.description ? ` — ${p.description}` : ''}\n\n${demoteHeadings(text)}`);
   }
   return [
-    '## Audience for this folder (who the decks are for)',
-    'The author keeps PERSONAS of the people this folder\'s decks are for (`.mdp/audience/<name>.md` — the students of a ' +
+    '## Audience for this deck (who it is for)',
+    'The author keeps PERSONAS of the people the decks are for (persona files `<name>.persona.md` with `kind: audience` — in a ' +
+    'folder the deck names with `@personas`, or in a folder\'s `.mdp/personas/` — the students of a ' +
     'course, the listeners of a talk). Write every slide and script FOR THEM: start from what they already know, define what ' +
     'they do not, keep to what they can hold in mind, use what has reached them before.' +
     (inlineAll ? '' : ' A reviewer reads the deck as each of them would (add_review `by: "reviewer:<name>"`); what a class ' +

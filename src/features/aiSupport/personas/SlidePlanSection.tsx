@@ -40,7 +40,7 @@ const fieldSx = {
   '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--app-border-subtle)' },
 };
 const popPaper = { sx: { bgcolor: 'var(--app-bg-panel)', color: 'var(--app-text)', border: '1px solid var(--app-border-subtle)', p: 1.5, minWidth: 250, maxWidth: 360 } };
-const PERSONA_OR_PARADIGM = /(^|\/)\.mdp\/(audience-persona|presenter-persona|audience|paradigm)\//;
+const PERSONA_OR_PARADIGM = /\.persona\.md$|(^|\/)\.mdp\/(personas|audience-persona|presenter-persona|audience|paradigm)\//;
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function rowsOf(v: PlanView): Row[] {
@@ -237,7 +237,12 @@ export const SlidePlanSection: React.FC = () => {
       )}
       {!view.personas.audience.length && !view.personas.presenter.length && (
         <div className="mdp-ai-pad mdp-ai-hint">
-          {tRich('This folder has no personas yet. <0>Make them in Personas</0>.', { 0: <button type="button" className="mdp-ai-link" onClick={() => showAiPanel('personas')} /> })}
+          {tRich('This deck has no personas yet. <0>Make them or add persona files in Personas</0>.', { 0: <button type="button" className="mdp-ai-link" onClick={() => showAiPanel('personas')} /> })}
+        </div>
+      )}
+      {view.personas.sources.length > 0 && (
+        <div className="mdp-ai-hint" style={{ margin: '0 0 6px' }} data-plan="sources">
+          {tRich('Personas from <0>@personas</0>: {entries}', { 0: <code /> }, { entries: view.personas.sources.map((x) => x.entry).join(', ') })}
         </div>
       )}
       <div className="mdp-plan-scroll">
@@ -324,9 +329,9 @@ export const SlidePlanSection: React.FC = () => {
           </tbody>
         </table>
       </div>
-      {view.problems.length > 0 && (
+      {(view.problems.length > 0 || (view.personas.problems || []).length > 0) && (
         <div className="mdp-plan-problems">
-          {view.problems.map((pr, i) => (
+          {[...(view.personas.problems || []).map((x) => ({ slide: x.slide ?? 0, message: x.message })), ...view.problems].map((pr, i) => (
             <div key={i} className="mdp-ai-row" style={{ alignItems: 'flex-start' }}>
               <span style={{ color: 'var(--app-warning, #b26a00)' }}>⚠</span>
               <button type="button" className="mdp-ai-link" onClick={() => pr.slide && p.gotoSlide?.(pr.slide - 1)}>{pr.slide ? t('slide {slide}', { slide: pr.slide }) : t('meta page')}</button>

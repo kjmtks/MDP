@@ -39,7 +39,7 @@ const stripBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 const FRONTMATTER_RE = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(\n|$)/;
 // What our frontmatters hold: a block of YAML-like lines with one of these keys is a
 // frontmatter, not a thematic break followed by text.
-const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title|summary|color|icon|target)$/;
+const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title|summary|color|icon|target|kind)$/;
 
 /** The text as the frontmatter is looked for in (BOM dropped, LF, no empty lines above
  *  the opening `---`) and its parts: `inner` (null = no frontmatter), `close` (--- or
@@ -161,7 +161,8 @@ function setFrontmatterLine(text, key, line, expect) {
       }
       if (!placed) { kept.push(line); placed = true; }     // in its place; a second copy dropped
     }
-    if (!placed) { if (key === 'name') kept.unshift(line); else kept.push(line); }   // name leads, as in Agent Skills
+    // name leads, as in Agent Skills; a persona file's kind leads too (what the file is)
+    if (!placed) { if (key === 'name' || key === 'kind') kept.unshift(line); else kept.push(line); }
     out = kept.some((l) => l.trim())
       ? `---\n${kept.join('\n')}\n${fm.close}${fm.head.endsWith('\n') ? '\n' : ''}${fm.body}`
       : fm.body.replace(/^\n(?=\n)/, '');                   // nothing left: no empty block

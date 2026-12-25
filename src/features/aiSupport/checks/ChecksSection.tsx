@@ -162,7 +162,7 @@ export const ChecksSection: React.FC<{ max?: { on: boolean; toggle: () => void }
   const ai = p.aiSupport;
   const deck = ai?.deckPath || null;
   const chain = useMemo(() => ai?.scopeDirs || [], [ai?.scopeDirs]);
-  const personas = usePersonaList(chain).list;
+  const personas = usePersonaList(chain, deck, ai?.deckText).list;
   const [kind, setKindState] = useState<CheckKind>(() => (store.get('mdp.checks.kind', 'audience') === 'presenter' ? 'presenter' : 'audience'));
   const [view, setViewState] = useState<'chart' | 'table'>(() => (store.get('mdp.checks.view', 'chart') === 'table' ? 'table' : 'chart'));
   const [runId, setRunId] = useState<string | null>(null);

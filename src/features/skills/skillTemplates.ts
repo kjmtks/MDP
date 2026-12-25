@@ -42,7 +42,7 @@ export function skillTemplate(name: string, kind: SkillTemplateKind, always?: bo
 // frontmatter and prepended a SECOND one (2026-10-27): the skill lost its `name` and
 // `always`.
 const FRONTMATTER_RE = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(\n|$)/;
-const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title|summary|color|icon|target)$/;
+const FRONTMATTER_KEYS = /^(name|description|always|tags|lang|primary|title|summary|color|icon|target|kind)$/;
 
 interface FrontmatterParts { src: string; inner: string | null; close: string; head: string; body: string }
 
@@ -115,7 +115,7 @@ export function setFrontmatterScalar(text: string, key: string, value: string | 
       i = fieldEnd(lines, i);
       if (!placed) { kept.push(line); placed = true; }     // in its place; a second copy dropped
     }
-    if (!placed) { if (key === 'name') kept.unshift(line); else kept.push(line); }
+    if (!placed) { if (key === 'name' || key === 'kind') kept.unshift(line); else kept.push(line); }
     out = `---\n${kept.join('\n')}\n${fm.close}${fm.head.endsWith('\n') ? '\n' : ''}${fm.body}`;
   }
   // read it back as the reader will

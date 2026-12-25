@@ -135,3 +135,16 @@
 .mdp-plan-table td.mdp-plan-page.branch { cursor: pointer; max-width: none; }
 .mdp-plan-row.under td.mdp-plan-page { padding-left: 22px; }
 .mdp-plan-steppop .mdp-story-badge { margin-right: 4px; }
+
+/* where the personas come from (2026-12-25): the deck's @personas, the folders' .mdp */
+.mdp-persona-group { font-size: 11px; font-weight: 700; color: var(--app-text-muted); margin: 8px 2px 2px; overflow-wrap: anywhere; }
+.mdp-persona-group:first-child { margin-top: 0; }
+.mdp-persona-lock { color: var(--app-text-muted); vertical-align: -2px; margin-left: 2px; }
+.mdp-persona-sources { margin: 0 0 8px; font-size: 12.5px; }
+.mdp-persona-sources.empty { padding: 2px 0 6px; }
+.mdp-persona-source { padding: 2px 0 4px; }
+.mdp-persona-source + .mdp-persona-source { border-top: 1px solid var(--app-border, rgba(127,127,127,.2)); }
+.mdp-persona-source-head { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.mdp-persona-source-entry { font-size: 11.5px; overflow-wrap: anywhere; min-width: 0; }
+.mdp-persona-source-names { padding-left: 2px; overflow-wrap: anywhere; }
+.mdp-persona-source.bad .mdp-ai-hint { color: var(--app-warning, #b26a00); }

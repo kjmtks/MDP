@@ -15,7 +15,14 @@ export interface AudiencePersona {
   /** The text, without its frontmatter. */
   body: string;
   path: string;
-  configDir: string;
+  /** The `.mdp` it comes from; null for a persona file the deck's @personas names. */
+  configDir: string | null;
+  /** 'deck' (a file the deck's @personas names) or the `.mdp` it comes from. */
+  from?: string;
+  /** The @personas entry that brought it. */
+  source?: string;
+  /** Why MDP may not change it (a git repository read through a git link). */
+  readOnly?: string;
   truncated?: boolean;
   /** A second frontmatter block under the first: its fields are ignored. */
   problem?: string;

@@ -710,7 +710,7 @@ const BUILTIN_DIRECTIVES = new Set([
   'aspect', 'theme', 'css', 'transition', 'build', 'header', 'footer', 'end',
   'note', 'script', 'time', 'pageclass', 'id', 'caption', 'cover', 'hide', 'draw', 'drawing', 'addstyle',
   'image', 'description', 'answer', 'answers', 'resolution', 'endbuild', 'endanswer', 'focus', 'endfocus',
-  'audience', 'presenter-persona', 'paradigm', 'paradigms',
+  'audience', 'presenter-persona', 'paradigm', 'paradigms', 'personas',
   // the deck's story (app/story.cjs) and its records block (app/deckRecords.cjs — a read
   // never shows it; listed for a deck read raw)
   'knowledge', 'story', 'step', 'beat', 'branch', 'tag', 'plan', 'mdp-records',
@@ -1977,13 +1977,13 @@ async function callToolInner(method, p, baseDir) {
       const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => null);
       const chain = await mdpChainDirs(baseDir, deckPath || '');
       const [spec, decksR, templatesR, imagesR, skills, glossaries, audience, paradigms] = await Promise.all([
-        rly(baseDir, 'spec', { skillDirs: chain }, 30000),
+        rly(baseDir, 'spec', { skillDirs: chain, ...(deckPath ? { deck: deckPath } : {}) }, 30000),
         callToolInner('list_decks', {}, baseDir),
         callToolInner('list_templates', deckPath ? { deck: deckPath } : {}, baseDir).catch(() => ({ templates: [] })),
         callToolInner('list_images', deckPath ? { deck: deckPath } : {}, baseDir).catch(() => ({ images: [] })),
         skillsForChain(baseDir, chain),
         glossariesForChain(baseDir, chain),
-        reviewTools.audienceIndex(baseDir, chain),
+        reviewTools.audienceIndex(baseDir, chain, deckPath || ''),
         paradigmsForChain(baseDir, chain),
       ]);
       markSkillsRead(baseDir, [...skills, ...paradigms].filter((s) => s.always));   // their text is in the spec
@@ -2004,7 +2004,7 @@ async function callToolInner(method, p, baseDir) {
     case 'get_slide_spec': {
       const deckPath = await activeDeckPath(baseDir).catch(() => '');
       const chain = await mdpChainDirs(baseDir, deckPath);
-      const spec = await rly(baseDir, 'spec', { skillDirs: chain }, 30000);
+      const spec = await rly(baseDir, 'spec', { skillDirs: chain, ...(deckPath ? { deck: deckPath } : {}) }, 30000);
       markSkillsRead(baseDir, [...await skillsForChain(baseDir, chain), ...await paradigmsForChain(baseDir, chain)].filter((s) => s.always));
       return spec;
     }

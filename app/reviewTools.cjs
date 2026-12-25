@@ -13,6 +13,7 @@
 
 const review = require('./review.cjs');
 const audience = require('./audience.cjs');
+const personasLib = require('./personas.cjs');
 const skills = require('./skills.cjs');
 const { loopCommand } = require('./claudeReviewKit.cjs');
 const story = require('./story.cjs');
@@ -22,6 +23,11 @@ const METHODS = new Set(['get_review', 'add_review', 'resolve_review', 'snapshot
 
 function createReviewTools(h) {
   const { mdplink, vres, rly, withDeckLock, wsKeyOf, currentDeckText, writeDeckBack, assertUtf8Writable, splitBlocks, backupFiles, activeDeckPath, requireDeckPath, BOM, mdpChainDirs, applyExactEdits } = h;
+  // A deck as its @personas is read (app/personas.cjs): its path and text (the editor's when open), or null.
+  async function deckFor(baseDir, deckPath) {
+    if (!deckPath) return null;
+    try { const cur = await currentDeckText(baseDir, deckPath); return cur.missing ? null : { path: deckPath, text: cur.text }; } catch { return null; }
+  }
   // the deck's story (app/storyService.cjs) — the same service as get_story
   const storyOf = (baseDir) => createStoryService({
     read: (rel) => mdplink.vfsReadText(vres(baseDir, rel)),
@@ -249,11 +255,11 @@ function createReviewTools(h) {
       case 'get_audience': {
         const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => '');
         const chain = await mdpChainDirs(baseDir, deckPath);
-        const list = await audience.listAudience(chain, (rel) => vres(baseDir, rel), mdplink);
+        const list = await audience.listAudience(chain, (rel) => vres(baseDir, rel), mdplink, await deckFor(baseDir, deckPath));
         if (p.name) {
           const one = audience.findAudience(list, p.name);
           if (!one) throw new Error(`No persona "${p.name}" for this folder${list.length ? ` (there are: ${list.map((x) => x.name).join(', ')})` : ''}.`);
-          return { deck: deckPath || null, name: one.name, description: one.description, ...(one.primary ? { primary: true } : {}), from: one.configDir, path: one.path, ...(one.problem ? { problem: one.problem } : {}), text: one.body };
+          return { deck: deckPath || null, name: one.name, description: one.description, ...(one.primary ? { primary: true } : {}), from: one.from || one.configDir, ...(one.source ? { source: one.source } : {}), path: one.path, ...(one.readOnly ? { readOnly: one.readOnly } : {}), ...(one.problem ? { problem: one.problem } : {}), text: one.body };
         }
         if (!list.length) {
           return {
@@ -262,42 +268,57 @@ function createReviewTools(h) {
           };
         }
         return {
-          deck: deckPath || null, from: list[0].configDir, personas: audience.describeAudience(list),
-          note: 'The audience the decks of this folder are for — the personas of the nearest .mdp that has any (its parents\' are not added). Write every slide and script FOR them; a reviewer reads the deck as each of them would (primary first) and names the persona in `by` ("reviewer:<name>").',
+          deck: deckPath || null, from: list[0].from, personas: audience.describeAudience(list),
+          note: list[0].from === 'deck'
+            ? 'The audience this deck is for — the audience personas its meta page names with @personas (persona files, or folders of them). Write every slide and script FOR them; a reviewer reads the deck as each of them would (primary first) and names the persona in `by` ("reviewer:<name>").'
+            : 'The audience the decks of this folder are for — the personas of the nearest .mdp that has any (its parents\' are not added; a deck naming persona files with @personas gets those instead). Write every slide and script FOR them; a reviewer reads the deck as each of them would (primary first) and names the persona in `by` ("reviewer:<name>").',
         };
       }
 
       case 'write_audience': {
-        const name = String(p.name || '').trim().replace(/\.md$/i, '');
+        const name = String(p.name || '').trim().replace(/\.persona\.md$/i, '').replace(/\.md$/i, '');
         if (!audience.NAME_RE.test(name)) throw new Error('"name": letters, digits, - _ . (e.g. "学部2年", "struggling-student").');
-        if (typeof p.content !== 'string' || !p.content.trim()) throw new Error('"content" is required (the persona file, Markdown with a frontmatter `description`; get_audience gives the template).');
+        if (typeof p.content !== 'string' || !p.content.trim()) throw new Error('"content" is required (the persona file, Markdown with a frontmatter `summary`; get_audience gives the template).');
         // Read as the readers will: a second frontmatter block would hide its fields.
         const fm = skills.parseFrontmatter(p.content);
         if (fm.stray) throw new Error(`The persona's ${skills.strayProblem(fm.stray)}. Nothing was written.`);
+        const said = personasLib.kindWord(fm.data.kind);
+        if (fm.data.kind && said !== 'audience') throw new Error(`The content says kind: ${fm.data.kind} — write_audience writes audience personas (write_persona {kind: "presenter"} for a presenter).`);
         const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => '');
+        let rel = null;
         let cdir;
         if (typeof p.dir === 'string') {
           const d = requireDeckPath(`${p.dir.replace(/\/+$/, '')}/x`).replace(/\/?x$/, '');
           cdir = d ? `${d}/.mdp` : '.mdp';
         } else {
-          // Join the audience in effect (where it lives), else the deck's nearest .mdp.
+          // Replace the persona where it is (unless it is read only, or in the old audience/);
+          // else join the audience in effect (where it lives), else the deck's nearest .mdp.
           const chain = await mdpChainDirs(baseDir, deckPath);
-          const list = await audience.listAudience(chain, (rel) => vres(baseDir, rel), mdplink);
-          cdir = list.length ? list[0].configDir : (chain[chain.length - 1] || '.mdp');
+          const list = await audience.listAudience(chain, (x) => vres(baseDir, x), mdplink, await deckFor(baseDir, deckPath));
+          const found = audience.findAudience(list, name);
+          if (found && !found.readOnly && found.layout !== 'legacy') rel = found.path;
+          const home = list.find((x) => x.configDir);
+          cdir = home ? home.configDir : (chain[chain.length - 1] || '.mdp');
         }
-        const rel = `${cdir}/${audience.NEW_DIR}/${name}.md`;   // audience-persona/ (app/personas.cjs) since 2026-12-17
+        if (!rel) rel = `${cdir}/${personasLib.PERSONAS_DIR}/${name}.persona.md`;   // a persona file (app/personas.cjs) since 2026-12-25
+        // a persona file says its kind
+        let content = p.content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+        if (personasLib.PERSONA_FILE_RE.test(rel) && !said) content = personasLib.setPersonaFields(content, { kind: 'audience' });
+        const ro = await mdplink.readOnlyReason(baseDir, rel).catch(() => null);
+        if (ro) throw Object.assign(new Error(`${rel} is ${ro}: MDP reads it but never changes it — give \`dir\` (a folder of this workspace) to write the persona there instead.`), { code: 'READ_ONLY' });
         return withDeckLock(lockKey(baseDir, 'audience', rel), async () => {
           let exists = false;
           try { await mdplink.vfsReadText(vres(baseDir, rel)); exists = true; } catch { /* new */ }
           // Written at once (an MCP tool never waits for the person); the previous
           // version is backed up.
           const backups = exists ? await backupFiles(baseDir, [rel]) : [];
-          await mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(p.content.replace(/\r\n?/g, '\n'), 'utf-8'));
+          await mdplink.vfsWrite(vres(baseDir, rel, 'w'), Buffer.from(content, 'utf-8'));
           rly(baseDir, 'refreshTree', { paths: [rel] }, 5000).catch(() => {});
+          const data = skills.parseFrontmatter(content).data;
           return {
             path: rel, [exists ? 'updated' : 'created']: true, ...(backups.length ? { backup: backups[0] } : {}),
-            ...(fm.data.description ? {} : { warning: 'No frontmatter `description` (one line: who this is) — get_audience lists the personas by it.' }),
-            note: 'A persona in a folder\'s .mdp makes the audience there that folder\'s own: personas of the folders above no longer apply beneath it.',
+            ...(data.summary || data.description ? {} : { warning: 'No frontmatter `summary` (one line: who this is) — get_audience lists the personas by it.' }),
+            note: 'A persona in a folder\'s .mdp makes the audience there that folder\'s own: personas of the folders above no longer apply beneath it (a deck that names persona files with @personas uses those).',
           };
         });
       }
@@ -309,14 +330,14 @@ function createReviewTools(h) {
         const res = (rel) => vres(baseDir, rel);
         const [file, storySum, personas, skillList] = await Promise.all([
           readReview(baseDir, deckPath), storyOf(baseDir).summary(deckPath, { deckText: await currentDeckText(baseDir, deckPath).then((c) => (c.missing ? null : c.text)) }).catch(() => null),
-          audience.listAudience(chain, res, mdplink).catch(() => []),
+          deckFor(baseDir, deckPath).then((d) => audience.listAudience(chain, res, mdplink, d)).catch(() => []),
           Promise.all([skills.listSkills(chain, res, mdplink).catch(() => []), skills.listGuides(chain, res, mdplink, { sub: skills.PARADIGM_DIR, file: skills.PARADIGM_FILE }).catch(() => [])]).then(([a, b]) => [...a, ...b]),
         ]);
         const kit = kitStatus ? (() => { try { return kitStatus(); } catch { return null; } })() : null;
         const here = await snapshotsHere(baseDir, file);   // the newest one THIS computer has
         const lastHere = file.snapshots.filter((_, i) => here[i]).pop() || null;
         const { checks, canStart } = review.readinessChecks({
-          personas: personas.map((x) => ({ name: x.name, primary: !!x.primary, configDir: x.configDir })),
+          personas: personas.map((x) => ({ name: x.name, primary: !!x.primary, configDir: x.configDir || '@personas' })),
           skills: skillList.map((x) => x.name), story: storySum ? storySum.check : null, lastSnapshot: lastHere, kit,
         });
         const counts = review.countItems(file);
@@ -332,10 +353,10 @@ function createReviewTools(h) {
     }
   }
 
-  /** For bootstrap: the audience of a chain, as an index. */
-  async function audienceIndex(baseDir, chain) {
-    const list = await audience.listAudience(chain, (rel) => vres(baseDir, rel), mdplink).catch(() => []);
-    return list.map((x) => ({ name: x.name, ...(x.description ? { description: x.description } : {}), ...(x.primary ? { primary: true } : {}), from: x.configDir }));
+  /** For bootstrap: the audience of a chain (and of the deck's @personas, when given), as an index. */
+  async function audienceIndex(baseDir, chain, deckPath) {
+    const list = await audience.listAudience(chain, (rel) => vres(baseDir, rel), mdplink, deckPath ? await deckFor(baseDir, deckPath) : null).catch(() => []);
+    return list.map((x) => ({ name: x.name, ...(x.description ? { description: x.description } : {}), ...(x.primary ? { primary: true } : {}), from: x.from }));
   }
 
   /** For check_deck: the deck's open findings and its story's check (null = none). */

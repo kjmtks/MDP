@@ -10,16 +10,26 @@ export interface Persona {
   summary: string;
   color: string;           // #rrggbb (the silhouette's)
   colorAuto?: boolean;     // not set in the file: chosen by the name
-  icon: string | null;     // file name in the persona's folder
+  icon: string | null;     // the icon's file, from the persona's folder
   iconPath?: string;       // workspace path of the icon
   target: number | null;   // what a deck should exceed for them by default (null = 80)
   primary: boolean;
   body: string;
   sections: { heading: string; text: string }[];
   path: string;
-  configDir: string;
-  overrides?: string;      // the configDir of the persona of the same name it replaces
+  /** where it comes from: 'deck' (the deck's @personas) or a `.mdp` of the chain */
+  from?: string;
+  configDir?: string;      // the `.mdp` it is in (none for one the deck's @personas names elsewhere)
+  source?: string;         // the deck's @personas entry that brought it
+  /** 'file' = a persona file `<name>.persona.md`; 'folder' = in an older kind's folder
+   *  (audience-persona/, presenter-persona/); 'legacy' = in the old audience/ folder */
+  layout?: 'file' | 'folder' | 'legacy';
+  overrides?: string;      // the `from` of the persona of the same name it replaces
   legacy?: boolean;        // in the old `audience/` folder
+  readOnly?: string;       // why it cannot be changed here (inside a git link)
+  web?: string;            // its page on the repository's host
+  /** an older folder's copy of it changed after this persona file was made from it */
+  oldCopy?: { path: string; changed: string; note: string };
   problem?: string;
   text?: string;           // the whole file (get)
   /** the scales the file defines itself (`## 満足度の尺度` …): measure → anchors */
@@ -36,12 +46,29 @@ export interface Persona {
  *  comfort and mastery. */
 export type ScaleMeasure = 'satisfaction' | 'overall' | 'comfort' | 'mastery';
 
+/** One entry of a deck's `<!-- @personas … -->` and what it brought. */
+export interface PersonaSource {
+  entry: string;           // as written
+  path?: string;           // workspace path ('' = the root)
+  type?: 'file' | 'folder';
+  personas?: { name: string; kind: PersonaKind }[];
+  readOnly?: string;
+  truncated?: boolean;
+  problem?: string;
+}
+
 export interface PersonaList {
   chain: string[];
   audience: Persona[];
   presenter: Persona[];
   defaults: { audience: string[]; presenter: string[] };
   legacy: { name: string; path: string; configDir: string }[];
+  /** personas in effect that are in an older folder of their `.mdp` (what migrate copies) */
+  oldFolders?: { name: string; kind: PersonaKind; path: string; configDir: string }[];
+  deck?: string;
+  sources?: PersonaSource[];
+  sourcesWritten?: boolean;
+  problems?: { slide?: number; message: string }[];
 }
 
 export interface Paradigm {
@@ -87,7 +114,7 @@ export interface PlanView {
   always: string[];
   slides: PlanSlide[];
   problems: { slide: number; message: string }[];
-  personas: { audience: Persona[]; presenter: Persona[]; defaults: { audience: string[]; presenter: string[] } };
+  personas: { audience: Persona[]; presenter: Persona[]; defaults: { audience: string[]; presenter: string[] }; sources: PersonaSource[]; sourcesWritten: boolean; problems?: { slide?: number; message: string }[] };
   paradigms: { name: string; description: string; always: boolean; configDir: string; path: string }[];
 }
 

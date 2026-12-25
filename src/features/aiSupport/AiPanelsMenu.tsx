@@ -40,7 +40,7 @@ const AiPanelsMenuItems: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const story = useStory(ai, p.slides);
   const open = (id: AiPanelId) => { onClose(); showAiPanel(id); };
   const chain = ai?.scopeDirs || [];
-  const personas = usePersonaList(chain).list;
+  const personas = usePersonaList(chain, ai?.deckPath, ai?.deckText).list;
   const paradigms = useParadigmList(chain).paradigms;
   const jobs = useAiJobs().list;
   const checks = useChecks(ai?.deckPath || null, ai?.deckText, null, null).list;

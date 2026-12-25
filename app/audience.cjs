@@ -25,8 +25,13 @@
 // gives the AUDIENCE IN EFFECT the old way (the nearest .mdp with any persona, both
 // folders read) for what asks for "the folder's audience": get_audience, the slide
 // spec, the review kit.
+// Since 2026-12-25 a persona is also a file `<name>.persona.md` anywhere, which a deck names
+// with `@personas` (app/personas.cjs listPool): given the deck, the audience in effect is
+// the audience personas its @personas brings when it brings any; else, as before, those of
+// the nearest .mdp that has any (its personas/ and older folders).
 
 const { parseFrontmatter, strayProblem } = require('./skills.cjs');
+const personasLib = require('./personas.cjs');
 
 const DIR = 'audience';              // the older folder (read)
 const NEW_DIR = 'audience-persona';  // where personas are written since 2026-12-17
@@ -52,34 +57,37 @@ function parseAudience(text, name) {
   };
 }
 
-/** The personas of one `.mdp`: `<cdir>/audience-persona/*.md` (2026-12-17, app/personas.cjs)
- *  and the older `<cdir>/audience/*.md` — a file of the same name in the new folder wins. */
-async function personasIn(cdir, resolveTarget, vfs) {
-  const byName = new Map();
-  for (const sub of [DIR, NEW_DIR]) {
-    let files = [];
-    try { files = (await vfs.vfsList(resolveTarget(`${cdir}/${sub}`))).filter((e) => !e.isDir && /\.md$/i.test(e.name) && !e.name.startsWith('.')); }
-    catch { continue; }                       // no such folder in this `.mdp`
-    for (const f of files.sort((a, b) => a.name.localeCompare(b.name))) {
-      const name = f.name.replace(/\.md$/i, '');
-      if (!NAME_RE.test(name)) continue;
-      const path = `${cdir}/${sub}/${f.name}`;
-      let text;
-      try { text = String(await vfs.vfsReadText(resolveTarget(path))); } catch { continue; }
-      byName.set(name.toLowerCase(), { ...parseAudience(text.slice(0, MAX_FILE), name), path, configDir: cdir, ...(text.length > MAX_FILE ? { truncated: true } : {}) });
+/** The audience in effect for a deck: the audience personas its @personas brings (`deck` =
+ *  {path, text}) when it brings any; else the personas of the NEAREST `.mdp` of its chain
+ *  (root→nearest) that has any — its parents' are not added; primary ones first. Each: name,
+ *  description, primary, title, body, problem, path, configDir (null for the deck's own), from
+ *  ('deck' or its .mdp), source (the deck's entry), layout, readOnly. */
+async function listAudience(chain, resolveTarget, vfs, deck = null) {
+  const pool = await personasLib.listPool({ chain, deck: deck && typeof deck.text === 'string' ? deck : null }, resolveTarget, vfs);
+  const list = pool.audience;
+  let chosen = list.filter((p) => p.from === 'deck');
+  if (!chosen.length) {
+    for (const cdir of [...chain].reverse()) {
+      const own = list.filter((p) => p.from !== 'deck' && p.configDir === cdir);
+      if (own.length) { chosen = own; break; }
     }
   }
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** The audience in effect for a deck: the personas of the NEAREST `.mdp` of its chain
- *  (root→nearest) that has any — its parents' are not added; primary ones first. */
-async function listAudience(chain, resolveTarget, vfs) {
-  for (const cdir of [...chain].reverse()) {
-    const list = await personasIn(cdir, resolveTarget, vfs);
-    if (list.length) return [...list.filter((p) => p.primary), ...list.filter((p) => !p.primary)];
-  }
-  return [];
+  const out = chosen.map((p) => ({
+    name: p.name,
+    description: p.summary,
+    ...(p.primary ? { primary: true } : {}),
+    ...(p.title && p.title !== p.name ? { title: p.title } : {}),
+    body: String(p.body || '').trim(),
+    ...(p.problem ? { problem: p.problem } : {}),
+    path: p.path,
+    configDir: p.configDir || null,
+    from: p.from || p.configDir || null,
+    ...(p.source ? { source: p.source } : {}),
+    ...(p.layout ? { layout: p.layout } : {}),
+    ...(p.readOnly ? { readOnly: p.readOnly } : {}),
+    ...(p.truncated ? { truncated: true } : {}),
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  return [...out.filter((p) => p.primary), ...out.filter((p) => !p.primary)];
 }
 
 /** A persona by name, case-insensitively. */
@@ -134,7 +142,7 @@ function describeAudience(list, cap = 20000) {
     if (left <= 0) break;
     const text = p.body.length > left ? `${p.body.slice(0, left)}…` : p.body;
     left -= text.length;
-    out.push({ name: p.name, description: p.description, ...(p.primary ? { primary: true } : {}), from: p.configDir, path: p.path, ...(p.problem ? { problem: p.problem } : {}), text });
+    out.push({ name: p.name, description: p.description, ...(p.primary ? { primary: true } : {}), from: p.from || p.configDir, path: p.path, ...(p.problem ? { problem: p.problem } : {}), text });
   }
   return out;
 }

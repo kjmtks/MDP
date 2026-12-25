@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, CircularProgress, FormControlLabel, IconButton, MenuItem, TextField, Tooltip } from '@mui/material';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Autocomplete, Button, Checkbox, CircularProgress, FormControlLabel, IconButton, MenuItem, TextField, Tooltip } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CloseIcon from '@mui/icons-material/Close';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { usePreview } from '../../../pages/EditorPage/dock/DockContext';
 import { apiClient } from '../../../api/apiClient';
 import { notify, reportError } from '../../../components/error/errorReporter';
@@ -9,9 +11,11 @@ import { announceAiChange } from '../aiEvents';
 import { requestAiJob } from '../jobs/aiJobRequest';
 import { PersonaAvatar } from './PersonaAvatar';
 import { usePersonaList } from './usePersonas';
-import type { Persona, PersonaKind, PersonaList, ScaleMeasure } from './personaTypes';
+import type { Persona, PersonaKind, PersonaList, PlanSetResult, ScaleMeasure } from './personaTypes';
+import type { FileNode } from '../../../types';
+import { readOnlyWhy } from '../story/storyText';
 import './personas.css';
-import { N_, t, tRich, translate, useLang } from '../../../i18n';
+import { N_, t, tc, tRich, translate, useLang } from '../../../i18n';
 
 // the default avatars' colours (app/personas.cjs PALETTE)
 const PALETTE = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626', '#4d7c0f', '#9333ea', '#0f766e'];
@@ -26,20 +30,48 @@ const fieldSx = {
   '& .MuiFormHelperText-root': { color: 'var(--app-text-muted)', mx: 0, fontSize: '0.72rem' },
 };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const folderOf = (cdir: string) => cdir.replace(/\/?\.mdp$/, '') || t('(workspace)');
+const folderOf = (cdir: string | undefined) => (cdir || '').replace(/\/?\.mdp$/, '') || t('(workspace)');
+const PERSONA_FILE_RE = /\.persona\.md$/i;
+
+/** Where a persona comes from, in words: the deck's @personas entry, or its folder. */
+const originOf = (x: Persona) => (x.from === 'deck' ? t('this deck: {entry}', { entry: x.source || '' }) : folderOf(x.configDir));
+
+/** The workspace's persona files and the folders that hold them, as far as the file tree has
+ *  them (a folder behind a link is listed once it was opened), and its git links (a persona
+ *  library in a repository) — what the deck's @personas may name. Folders end in "/". */
+function personaCandidates(tree: FileNode[]): string[] {
+  const out = new Set<string>();
+  const walk = (nodes: FileNode[] | undefined) => {
+    for (const n of nodes || []) {
+      if (n.type === 'file' && PERSONA_FILE_RE.test(n.name)) {
+        out.add(n.path);
+        const dir = n.path.split('/').slice(0, -1).join('/');
+        if (dir) out.add(`${dir}/`);
+      } else if (n.type === 'directory') {
+        if (n.linkType === 'git') out.add(`${n.path}/`);
+        walk(n.children);
+      }
+    }
+  };
+  walk(tree);
+  return [...out].sort();
+}
 const hasJapanese = (s: string) => /[぀-ヿ一-鿿]/.test(s);
 
 /** The Personas panel: the audience personas (who the decks are for) and presenter
- *  personas (who gives them) of the previewed deck's folder chain — each a Markdown
- *  file in a `.mdp` (app/personas.cjs), a nearer `.mdp`'s file of the same name
- *  replacing a parent's. A row opens its editor: shown name, one-line summary, colour,
- *  icon, the target a deck should exceed for them, whether it is in a deck's default,
- *  and its text. `focus` = a persona another screen asked to show. */
+ *  personas (who gives them) the previewed deck can use — persona files (`<name>.persona.md`,
+ *  anywhere; a git repository's through a git link, read only) its meta page names with
+ *  `@personas`, and the folders' `.mdp` (personas/, the older folders); the deck's own replace
+ *  a folder's of the same name, a nearer `.mdp`'s a parent's (app/personas.cjs). A row opens
+ *  its editor: kind, shown name, one-line summary, colour, icon, the target a deck should
+ *  exceed for them, whether it is in a deck's default, and its text. `focus` = a persona
+ *  another screen asked to show. */
 export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: string } | null }> = ({ focus }) => {
   useLang();
   const ai = usePreview().aiSupport;
   const chain = ai?.scopeDirs || [];
-  const { list, error, version } = usePersonaList(chain);
+  const deck = ai?.deckPath || null;
+  const { list, error, version } = usePersonaList(chain, deck, ai?.deckText);
   const [kind, setKind] = useState<PersonaKind>('audience');
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -57,7 +89,14 @@ export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: stri
   if (openPath) {
     return <PersonaEditor path={openPath} version={version} chain={chain} onBack={() => setOpenPath(null)} onOpen={setOpenPath} />;
   }
-  const items = list ? list[kind] : [];
+  // grouped by where they come from: the deck's own (in the order its @personas names them),
+  // then the folders' .mdp, the nearest first
+  const groupRank = (x: Persona) => {
+    if (x.from === 'deck') return (list?.sources || []).findIndex((s) => s.entry === x.source);
+    const i = chain.indexOf(x.configDir || '');
+    return 1000 + (chain.length - i);
+  };
+  const items = list ? [...list[kind]].sort((a, b) => groupRank(a) - groupRank(b)) : [];
   const defaults = list ? new Set(list.defaults[kind].map((n) => n.toLowerCase())) : new Set<string>();
   const newLabel = kind === 'audience' ? t('New audience persona') : t('New presenter persona');
   const noneEls = { 0: <button type="button" className="mdp-ai-link" onClick={() => setCreating(true)} />, 1: <code /> };
@@ -76,11 +115,14 @@ export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: stri
         {kind === 'audience'
           ? t('Who the decks are for. A deck picks them per slide, with the satisfaction it should exceed for each (Slide Plan).')
           : t('Who gives the decks. A slide names one, with the comfort it should give them (Slide Plan).')}
-        {' '}{tRich('From {chain} — a nearer <0>.mdp</0>\'s persona replaces one of the same name.', { 0: <code /> }, { chain: chain.join(' → ') })}
+        {' '}{deck
+          ? tRich('From the persona files this deck names (<0>@personas</0>) and from {chain} — the deck\'s own replace a folder\'s of the same name, a nearer <1>.mdp</1>\'s a parent\'s.', { 0: <code />, 1: <code /> }, { chain: chain.join(' → ') })
+          : tRich('From {chain} — a nearer <0>.mdp</0>\'s persona replaces one of the same name.', { 0: <code /> }, { chain: chain.join(' → ') })}
       </div>
       {error && <div className="mdp-ai-hint" style={{ color: 'var(--app-danger, #d32f2f)' }}>{error}</div>}
       {!list && !error && <CircularProgress size={16} />}
-      {list && kind === 'audience' && list.legacy.length > 0 && <LegacyNotice list={list} />}
+      {list && deck && <SourcesBox deck={deck} list={list} />}
+      {list && (list.oldFolders || []).length > 0 && <OldFoldersNotice list={list} />}
       {list && !items.length && (
         <div className="mdp-ai-muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
           {kind === 'audience'
@@ -89,14 +131,23 @@ export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: stri
         </div>
       )}
       <div className="mdp-persona-list">
-        {items.map((x) => (
-          <button key={x.path} type="button" className="mdp-persona-row" onClick={() => setOpenPath(x.path)} data-persona={x.name}>
+        {items.map((x, i) => (
+          <React.Fragment key={x.path}>
+          {(i === 0 || originOf(items[i - 1]) !== originOf(x)) && (
+            <div className="mdp-persona-group" data-group={x.from === 'deck' ? 'deck' : 'folder'}>
+              {x.from === 'deck' ? t('This deck names: {entry}', { entry: x.source || '' }) : t('Folder {folder}', { folder: folderOf(x.configDir) })}
+            </div>
+          )}
+          <button type="button" className="mdp-persona-row" onClick={() => setOpenPath(x.path)} data-persona={x.name}>
             <PersonaAvatar persona={x} size={34} version={version} />
             <span className="mdp-persona-row-text">
               <span className="mdp-persona-row-name">
                 {x.title}
                 {defaults.has(x.name.toLowerCase()) && <span className="mdp-ai-chip" title={kind === 'audience' ? t('In a deck\'s default audience') : t('A deck\'s default presenter')}>{t('default')}</span>}
+                {x.readOnly && <Tooltip title={t('Read only here: {why}', { why: readOnlyWhy(x.readOnly) })}><LockOutlinedIcon className="mdp-persona-lock" sx={{ fontSize: 14 }} data-chip="read-only" /></Tooltip>}
                 {x.legacy && <span className="mdp-ai-chip" title={t('In the old audience/ folder')}>{t('old folder')}</span>}
+                {!x.legacy && x.layout === 'folder' && <span className="mdp-ai-chip" data-chip="older-folder" title={t('In an older folder of its .mdp (audience-persona/, presenter-persona/) — "Copy to .mdp/personas/" makes it a persona file')}>{t('older folder')}</span>}
+                {x.oldCopy && <span className="mdp-ai-chip warn" data-chip="old-copy" title={x.oldCopy.note}>{t('old copy changed')}</span>}
                 {x.scales && Object.keys(x.scales).length > 0 && (
                   <span className="mdp-ai-chip" data-chip="own-scale" title={t('Judged on its own scale (a scale section in its file)')}>{t('own scale')}</span>
                 )}
@@ -108,13 +159,14 @@ export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: stri
               <span className="mdp-persona-row-sum">{x.summary || <em>{t('no summary')}</em>}</span>
               <span className="mdp-persona-row-meta">
                 {[
-                  folderOf(x.configDir),
-                  x.overrides ? t('replaces {folder}\'s', { folder: folderOf(x.overrides) }) : '',
+                  x.from === 'deck' ? x.path : folderOf(x.configDir),
+                  x.overrides ? t('replaces {folder}\'s', { folder: x.overrides === 'deck' ? t('the deck') : folderOf(x.overrides) }) : '',
                   t('target {n}', { n: x.target ?? 80 }),
                 ].filter(Boolean).join(' · ')}
               </span>
             </span>
           </button>
+          </React.Fragment>
         ))}
       </div>
       {creating && list && (
@@ -124,11 +176,13 @@ export const PersonasSection: React.FC<{ focus?: { kind: PersonaKind; name: stri
   );
 };
 
-/** The old `audience/` folder: read as audience personas; one button copies them over. */
-const LegacyNotice: React.FC<{ list: PersonaList }> = ({ list }) => {
+/** Personas in the older folders of their `.mdp` (audience-persona/, presenter-persona/,
+ *  audience/): one button copies them into `.mdp/personas/` as persona files. */
+const OldFoldersNotice: React.FC<{ list: PersonaList }> = ({ list }) => {
   useLang();
   const [busy, setBusy] = useState(false);
-  const dirs = [...new Set(list.legacy.map((l) => l.configDir))];
+  const old = list.oldFolders || [];
+  const dirs = [...new Set(old.map((l) => l.configDir))];
   const run = async () => {
     setBusy(true);
     try {
@@ -138,35 +192,113 @@ const LegacyNotice: React.FC<{ list: PersonaList }> = ({ list }) => {
         paths.push(...r.copied.map((c) => c.to));
       }
       announceAiChange(paths);
-      notify(t('Copied {n} persona(s) to audience-persona/. The old files stay for older MDP versions.', { n: paths.length }));
+      notify(t('Copied {n} persona(s) to .mdp/personas/ as persona files. The old files stay for older MDP versions.', { n: paths.length }));
     } catch (e) { reportError(t('Could not copy the personas.'), { detail: e }); } finally { setBusy(false); }
   };
   return (
-    <div className="mdp-ai-card" style={{ marginBottom: 8, fontSize: 12.5, lineHeight: 1.55 }}>
-      {tRich('{n} persona(s) are in the old <0>audience/</0> folder ({dirs}). They are read as audience personas; to edit them here, copy them to <1>audience-persona/</1> (the old files are kept).', { 0: <code />, 1: <code /> }, { n: list.legacy.length, dirs: dirs.join(', ') })}
+    <div className="mdp-ai-card" style={{ marginBottom: 8, fontSize: 12.5, lineHeight: 1.55 }} data-notice="older-folders">
+      {tRich('{n} persona(s) are in the older folders of {dirs} (<0>audience-persona/</0>, <1>presenter-persona/</1>, <2>audience/</2>). Copy them to <3>.mdp/personas/</3> as persona files (<4>name.persona.md</4>, each saying its kind) — the old files are kept for an older MDP.', { 0: <code />, 1: <code />, 2: <code />, 3: <code />, 4: <code /> }, { n: old.length, dirs: dirs.join(', ') })}
       <div style={{ marginTop: 6 }}>
         <Button size="small" variant="outlined" disabled={busy} onClick={() => void run()} sx={{ textTransform: 'none' }} data-act="migrate">
-          {busy ? t('Copying…') : t('Copy to audience-persona/')}
+          {busy ? t('Copying…') : t('Copy to .mdp/personas/')}
         </Button>
       </div>
     </div>
   );
 };
 
-const NewPersona: React.FC<{ kind: PersonaKind; list: PersonaList; chain: string[]; onClose: () => void; onMade: (path: string) => void }> = ({ kind, list, chain, onClose, onMade }) => {
-  // where personas of this kind already live, else the deck's nearest .mdp
+/** The deck's own personas: the persona files and folders its meta page names with
+ *  `<!-- @personas … -->` (app/personas.cjs) — each entry with what it brought. Add one (a file
+ *  or a folder; a git link is a folder too), or take one away: one change of the deck in the
+ *  editor (Ctrl+Z takes it back). */
+const SourcesBox: React.FC<{ deck: string; list: PersonaList }> = ({ deck, list }) => {
   useLang();
-  const home = [...chain].reverse().find((c) => list[kind].some((x) => x.configDir === c)) || chain[chain.length - 1];
+  const ai = usePreview().aiSupport;
+  const [adding, setAdding] = useState(false);
+  const [value, setValue] = useState('');
+  const tree = ai?.fileTree;
+  const candidates = useMemo(() => personaCandidates(tree || []), [tree]);
+  const sources = list.sources || [];
+  const change = async (req: { add?: { path: string; folder: boolean }[]; remove?: string[] }) => {
+    const text = ai?.deckText();
+    if (text == null) { notify(t('Open the deck in the editor to change its personas.')); return false; }
+    try {
+      const r = await apiClient.aiCompute<PlanSetResult>({ area: 'plan', op: 'sources', deck, text, ...req });
+      if (!r.changed || !r.edit) return true;
+      if (!ai?.applyDeckEdit(text, r.edit)) { notify(t('The deck changed meanwhile — try again.')); return false; }
+      return true;
+    } catch (e) { reportError(t('Could not change the deck\'s personas.'), { detail: e }); return false; }
+  };
+  const add = async () => {
+    const v = value.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!v) return;
+    const folder = !PERSONA_FILE_RE.test(v);
+    if (/\.md$/i.test(v) && folder) { notify(t('A persona file is named <name>.persona.md — or give a folder of them.')); return; }
+    if (await change({ add: [{ path: v.replace(/\/+$/, ''), folder }] })) { setValue(''); setAdding(false); }
+  };
+  if (!sources.length && !adding) {
+    return (
+      <div className="mdp-persona-sources empty" data-sources="0">
+        <span className="mdp-ai-hint">{tRich('This deck names no persona files (<0>@personas</0>).', { 0: <code /> })}</span>
+        {' '}<button type="button" className="mdp-ai-link" onClick={() => setAdding(true)} data-act="add-source">{t('Add personas to this deck…')}</button>
+      </div>
+    );
+  }
+  return (
+    <div className="mdp-ai-card mdp-persona-sources" data-sources={sources.length}>
+      <div className="mdp-ai-section-title">{tRich('This deck\'s personas (<0>@personas</0>)', { 0: <code /> })}</div>
+      {sources.map((s) => (
+        <div key={s.entry} className={`mdp-persona-source${s.problem ? ' bad' : ''}`} data-source={s.entry}>
+          <div className="mdp-persona-source-head">
+            <code className="mdp-persona-source-entry">{s.entry}</code>
+            {s.readOnly && <Tooltip title={t('Read only here: {why}', { why: readOnlyWhy(s.readOnly) })}><LockOutlinedIcon sx={{ fontSize: 13 }} className="mdp-persona-lock" /></Tooltip>}
+            <div style={{ flex: 1 }} />
+            <Tooltip title={t('Take it out of the deck\'s @personas (the files stay)')}>
+              <IconButton size="small" onClick={() => void change({ remove: [s.entry] })} aria-label={t('Take {entry} out', { entry: s.entry })} data-act="remove-source"><CloseIcon sx={{ fontSize: 14 }} /></IconButton>
+            </Tooltip>
+          </div>
+          <div className="mdp-ai-hint mdp-persona-source-names">
+            {s.problem ? s.problem : (s.personas || []).map((x) => x.name).join(tc('list separator', ', ')) || t('none')}
+          </div>
+        </div>
+      ))}
+      {adding ? (
+        <div className="mdp-ai-row" style={{ gap: 6, marginTop: 6, alignItems: 'flex-start' }}>
+          <Autocomplete freeSolo size="small" options={candidates} inputValue={value} onInputChange={(_, v) => setValue(v)} sx={{ flex: 1 }}
+            renderInput={(params) => (
+              <TextField {...params} label={t('A persona file or a folder of them')} placeholder="../聴衆/" sx={fieldSx}
+                helperText={t('A workspace path (a folder ends in /; a git link is a folder). Written from the deck\'s folder.')}
+                inputProps={{ ...params.inputProps, 'data-field': 'source' }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void add(); } }} />
+            )} />
+          <Button size="small" variant="contained" disabled={!value.trim()} onClick={() => void add()} sx={{ textTransform: 'none', mt: 0.3 }} data-act="add-source-ok">{t('Add')}</Button>
+          <Button size="small" onClick={() => { setAdding(false); setValue(''); }} sx={{ textTransform: 'none', mt: 0.3 }}>{t('Cancel')}</Button>
+        </div>
+      ) : (
+        <button type="button" className="mdp-ai-link" style={{ marginTop: 4 }} onClick={() => setAdding(true)} data-act="add-source">{t('Add personas to this deck…')}</button>
+      )}
+    </div>
+  );
+};
+
+const NewPersona: React.FC<{ kind: PersonaKind; list: PersonaList; chain: string[]; onClose: () => void; onMade: (path: string) => void }> = ({ kind, list, chain, onClose, onMade }) => {
+  // a persona file: in a folder the deck's @personas names (one that can be written), else
+  // in .mdp/personas/ of the nearest .mdp where personas of this kind live, else the nearest
+  useLang();
+  const deckFolders = (list.sources || []).filter((x) => x.type === 'folder' && x.path != null && !x.readOnly && !x.problem).map((x) => x.path as string);
+  const mdpHome = [...chain].reverse().find((c) => list[kind].some((x) => x.configDir === c && x.from !== 'deck')) || chain[chain.length - 1];
+  const places = [...new Set([...deckFolders, ...[...chain].reverse().map((c) => `${c}/personas`)])];
+  const home = deckFolders[0] ?? `${mdpHome}/personas`;
   const [name, setName] = useState('');
   const [summary, setSummary] = useState('');
-  const [cdir, setCdir] = useState(home);
+  const [place, setPlace] = useState(home);
   const [primary, setPrimary] = useState(false);
   const [busy, setBusy] = useState(false);
   const bad = name && !NAME_RE.test(name);
   const make = async () => {
     setBusy(true);
     try {
-      const p = await apiClient.aiCompute<Persona>({ area: 'personas', op: 'create', kind, name, cdir, summary, primary });
+      const p = await apiClient.aiCompute<Persona>({ area: 'personas', op: 'create', kind, name, place, summary, primary });
       announceAiChange([p.path]);
       onMade(p.path);
     } catch (e) { reportError(t('Could not make the persona.'), { detail: e }); setBusy(false); }
@@ -178,8 +310,9 @@ const NewPersona: React.FC<{ kind: PersonaKind; list: PersonaList; chain: string
         error={!!bad} helperText={bad ? t('Letters and digits (any script), then _ . - ; no spaces') : t('e.g. {example}', { example: kind === 'audience' ? '香川太郎' : '兒島' })} inputProps={{ 'data-field': 'name' }} />
       <TextField size="small" fullWidth label={t('Summary (one line)')} value={summary} onChange={(e) => setSummary(e.target.value)} sx={{ ...fieldSx, mt: 1 }}
         placeholder={kind === 'audience' ? '香川大学創造工学部情報コース 2 年前期・まじめ' : '大学教員・学部の授業担当．やさしめ，おもしろめ'} inputProps={{ 'data-field': 'summary' }} />
-      <TextField select size="small" fullWidth label={t('In')} value={cdir} onChange={(e) => setCdir(e.target.value)} sx={{ ...fieldSx, mt: 1 }}>
-        {chain.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 12.5 }}>{c}</MenuItem>)}
+      <TextField select size="small" fullWidth label={t('In')} value={place} onChange={(e) => setPlace(e.target.value)} sx={{ ...fieldSx, mt: 1 }}
+        helperText={t('As {file}', { file: `${name || (kind === 'audience' ? '香川太郎' : '兒島')}.persona.md` })} inputProps={{ 'data-field': 'place' }}>
+        {places.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 12.5 }}>{deckFolders.includes(c) ? t('{folder} (this deck\'s @personas)', { folder: c || t('(workspace)') }) : c}</MenuItem>)}
       </TextField>
       <FormControlLabel sx={{ mt: 0.5, '& .MuiFormControlLabel-label': { fontSize: 12.5 } }}
         control={<Checkbox size="small" checked={primary} onChange={(e) => setPrimary(e.target.checked)} />}
@@ -192,8 +325,8 @@ const NewPersona: React.FC<{ kind: PersonaKind; list: PersonaList; chain: string
   );
 };
 
-interface Draft { title: string; summary: string; color: string; target: string; primary: boolean; body: string }
-const draftOf = (p: Persona): Draft => ({ title: p.title === p.name ? '' : p.title, summary: p.summary, color: p.color, target: p.target == null ? '' : String(p.target), primary: p.primary, body: p.body });
+interface Draft { kind: PersonaKind; title: string; summary: string; color: string; target: string; primary: boolean; body: string }
+const draftOf = (p: Persona): Draft => ({ kind: p.kind, title: p.title === p.name ? '' : p.title, summary: p.summary, color: p.color, target: p.target == null ? '' : String(p.target), primary: p.primary, body: p.body });
 
 /** One persona's editor. Saved as a whole (fields + text) and only over the file as it
  *  was opened — a change made meanwhile (an AI, another window) is never overwritten. */
@@ -229,7 +362,7 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
       const t = draft.target.trim();
       const np = await apiClient.aiCompute<Persona>({
         area: 'personas', op: 'saveParts', path, expect: p.text,
-        fields: { name: draft.title.trim() || null, summary: draft.summary.trim() || null, color: draft.color, target: t === '' ? null : Number(t), primary: draft.primary },
+        fields: { ...(p.layout === 'file' ? { kind: draft.kind } : {}), name: draft.title.trim() || null, summary: draft.summary.trim() || null, color: draft.color, target: t === '' ? null : Number(t), primary: draft.primary },
         body: draft.body,
       });
       after(np);
@@ -291,6 +424,8 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
     });
   };
   const legacy = !!p.legacy;
+  const readOnly = !!p.readOnly;
+  const locked = legacy || readOnly;
   return (
     <div className="mdp-ai-pad mdp-persona-editor" data-persona-path={path}>
       <Back onBack={onBack} />
@@ -301,14 +436,29 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
           <div className="mdp-ai-hint">{p.kind === 'audience' ? t('Audience persona') : t('Presenter persona')} · <code>{p.path}</code>{p.overrides ? <> {t('(replaces {folder}\'s)', { folder: folderOf(p.overrides) })}</> : null}</div>
         </div>
       </div>
-      {legacy && <div className="mdp-ai-card" style={{ fontSize: 12.5, margin: '6px 0' }}>{tRich('In the old <0>audience/</0> folder — copy it to <1>audience-persona/</1> (the Personas list) to edit it here.', { 0: <code />, 1: <code /> })}</div>}
+      {legacy && <div className="mdp-ai-card" style={{ fontSize: 12.5, margin: '6px 0' }}>{tRich('In the old <0>audience/</0> folder — copy it to <1>.mdp/personas/</1> (the Personas list) to edit it here.', { 0: <code />, 1: <code /> })}</div>}
+      {readOnly && (
+        <div className="mdp-ai-card mdp-persona-readonly" style={{ fontSize: 12.5, margin: '6px 0', lineHeight: 1.55 }} data-notice="read-only">
+          <LockOutlinedIcon sx={{ fontSize: 14, verticalAlign: '-2px', mr: 0.5 }} />
+          {t('Read only here: {why}.', { why: readOnlyWhy(p.readOnly || '') })} {t('To change it, edit a clone of the repository and push it — or copy it into this workspace and change the copy.')}
+          {p.web && <> {' '}<a href={p.web} target="_blank" rel="noopener noreferrer" className="mdp-ai-link" data-act="web">{t('Open on the web')}</a></>}
+        </div>
+      )}
+      {p.oldCopy && <div className="mdp-ai-hint" style={{ color: 'var(--app-warning, #b26a00)' }} data-notice="old-copy">{p.oldCopy.note}</div>}
       {p.problem && <div className="mdp-ai-hint" style={{ color: 'var(--app-warning, #b26a00)' }}>{p.problem}</div>}
       {p.incomplete && p.incomplete.length > 0 && (
         <div className="mdp-ai-card mdp-persona-incomplete" style={{ fontSize: 12.5, margin: '6px 0' }}>
           {t('Sections still to fill: {sections}. Until they are written, a check knows this persona mostly by what they cannot do.', { sections: p.incomplete.map((s) => s.section).join(', ') })}
         </div>
       )}
-      <fieldset disabled={legacy || busy} className="mdp-persona-fields">
+      <fieldset disabled={locked || busy} className="mdp-persona-fields">
+        {p.layout === 'file' && (
+          <TextField select size="small" fullWidth label={t('Kind')} value={draft.kind} onChange={(e) => set({ kind: e.target.value as PersonaKind })} sx={{ ...fieldSx, mt: 1 }}
+            helperText={t('A persona file says its kind (kind:)')} inputProps={{ 'data-field': 'kind' }}>
+            <MenuItem value="audience" sx={{ fontSize: 12.5 }}>{t('Audience — who a deck is for')}</MenuItem>
+            <MenuItem value="presenter" sx={{ fontSize: 12.5 }}>{t('Presenter — who gives it')}</MenuItem>
+          </TextField>
+        )}
         <TextField size="small" fullWidth label={t('Shown name')} placeholder={p.name} value={draft.title} onChange={(e) => set({ title: e.target.value })} sx={{ ...fieldSx, mt: 1 }} inputProps={{ 'data-field': 'title' }} />
         <TextField size="small" fullWidth label={t('Summary (one line)')} value={draft.summary} onChange={(e) => set({ summary: e.target.value })} sx={{ ...fieldSx, mt: 1 }} inputProps={{ 'data-field': 'summary' }} />
         <div className="mdp-persona-colors" aria-label={t('Colour')}>
@@ -337,16 +487,18 @@ const PersonaEditor: React.FC<{ path: string; version: number; chain: string[]; 
           sx={{ ...fieldSx, '& .MuiInputBase-input': { color: 'var(--app-text)', fontSize: '0.8rem', fontFamily: 'var(--app-font-mono, monospace)', lineHeight: 1.5 } }} inputProps={{ 'data-field': 'body' }} />
       </fieldset>
       <div className="mdp-ai-row" style={{ marginTop: 8, gap: 6, flexWrap: 'wrap' }}>
-        <Button size="small" variant="contained" disabled={!dirty || busy || legacy} onClick={() => void save()} sx={{ textTransform: 'none' }} data-act="save">{busy ? t('Saving…') : t('Save')}</Button>
+        <Button size="small" variant="contained" disabled={!dirty || busy || locked} onClick={() => void save()} sx={{ textTransform: 'none' }} data-act="save">{busy ? t('Saving…') : t('Save')}</Button>
         <Button size="small" disabled={!dirty || busy} onClick={() => setDraft(draftOf(p))} sx={{ textTransform: 'none' }}>{t('Revert')}</Button>
         <div style={{ flex: 1 }} />
-        {p.configDir !== nearest && !legacy && (
-          <Tooltip title={t('A copy in {nearest} replaces this one for the decks beneath it', { nearest })}>
-            <Button size="small" onClick={() => void copyHere()} sx={{ textTransform: 'none' }}>{t('Copy to {folder}', { folder: folderOf(nearest) })}</Button>
+        {(p.configDir !== nearest || readOnly) && !legacy && (
+          <Tooltip title={p.from === 'deck' || !p.configDir
+            ? t('A copy in {nearest}/personas/ to change; this deck still uses the file its @personas names until that is changed', { nearest })
+            : t('A copy in {nearest} replaces this one for the decks beneath it', { nearest })}>
+            <Button size="small" onClick={() => void copyHere()} sx={{ textTransform: 'none' }} data-act="copy-here">{t('Copy to {folder}', { folder: folderOf(nearest) })}</Button>
           </Tooltip>
         )}
         <Button size="small" onClick={() => ai?.openFile(path)} sx={{ textTransform: 'none' }}>{t('Open file')}</Button>
-        <Button size="small" color="error" disabled={busy} onClick={() => void remove()} sx={{ textTransform: 'none' }} data-act="delete">{t('Delete')}</Button>
+        <Button size="small" color="error" disabled={busy || readOnly} onClick={() => void remove()} sx={{ textTransform: 'none' }} data-act="delete">{t('Delete')}</Button>
       </div>
     </div>
   );

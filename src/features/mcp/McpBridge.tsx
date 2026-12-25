@@ -204,7 +204,7 @@ const BUILTIN_DIRECTIVES = new Set([
   'aspect', 'theme', 'css', 'transition', 'build', 'header', 'footer', 'end',
   'note', 'script', 'time', 'pageclass', 'id', 'caption', 'cover', 'hide', 'draw', 'drawing', 'addstyle',
   'image', 'description', 'answer', 'answers', 'resolution',
-  'audience', 'presenter-persona', 'paradigm', 'paradigms',
+  'audience', 'presenter-persona', 'paradigm', 'paradigms', 'personas',
   // the deck's story (app/story.cjs) and its records block (app/deckRecords.cjs — a read
   // never shows it; listed for a deck read raw)
   'knowledge', 'story', 'step', 'beat', 'branch', 'tag', 'plan', 'mdp-records',
@@ -788,11 +788,15 @@ export const McpBridge: React.FC<{ ctx: McpCtx }> = ({ ctx }) => {
           // The bridge names the deck's `.mdp` chain (bootstrap may target a deck
           // other than the active one; the shared server has no active deck).
           const skillDirs: string[] = Array.isArray(params?.skillDirs) && params.skillDirs.length ? params.skillDirs.map(String) : c.scopeDirs;
+          // the deck's own personas (its @personas: persona files anywhere) — the open tab's text
+          const specDeck = typeof params?.deck === 'string' && params.deck ? String(params.deck) : null;
+          const specTab = specDeck ? c.tabs.find((tb) => tb.path === specDeck) : undefined;
+          const deckRef = specDeck ? { path: specDeck, ...(specTab ? { text: specTab.content } : {}) } : null;
           const [skills, glossaries, audience, extras] = await Promise.all([
             apiClient.getSkills(skillDirs).catch(() => []),
             apiClient.getGlossaries(skillDirs).catch(() => []),
-            apiClient.getAudience(skillDirs).catch(() => []),
-            specExtrasFor(skillDirs),
+            apiClient.getAudience(skillDirs, deckRef).catch(() => []),
+            specExtrasFor(skillDirs, false, deckRef),
           ]);
           return buildSlideSpecPrompt(modules, { effects, themes, fonts: c.fonts, fontDefaults: c.fontDefaults, fontRequirements: c.fontRequirements, aiNotes: c.aiNotes, styleProfile: c.styleProfile, taxonomy, skills, glossaries, audience, paradigms: extras.paradigms, personas: extras.personas }) + `
 

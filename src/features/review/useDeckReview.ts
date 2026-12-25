@@ -123,7 +123,8 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
     void loadStory(true);
     const [rev, personas, skillList, paradigmList] = await Promise.all([
       apiClient.readFileText(reviewPathFor(deck)).then((t: string) => parseReview(t, deck), () => emptyReview(deck)),
-      apiClient.getAudience(dirs).catch(() => []),
+      // the deck's own persona files (its @personas) when it names any, else the folder's
+      apiClient.getAudience(dirs, { path: deck }).catch(() => []),
       apiClient.getSkills(dirs).catch(() => []),
       // a skill moved into a slide paradigm is a guide of the review too
       apiClient.aiCompute<{ paradigms: { name: string }[] }>({ area: 'paradigms', op: 'list', dirs }).then((r) => r.paradigms, () => [] as { name: string }[]),
@@ -131,7 +132,7 @@ export function useDeckReview(deckPath: string | null, slides: Slide[], scopeDir
     if (pathRef.current !== deck) return;   // the deck changed meanwhile
     setLoaded({
       deck, file: rev,
-      audience: personas.map((x) => ({ name: x.name, ...(x.primary ? { primary: true } : {}), configDir: x.configDir })),
+      audience: personas.map((x) => ({ name: x.name, ...(x.primary ? { primary: true } : {}), configDir: x.configDir || '@personas' })),
       skills: skillList.map((x) => x.name),
       paradigms: paradigmList.map((x) => x.name),
     });

@@ -1,8 +1,9 @@
 'use strict';
 // The MCP tools of personas, slide paradigms and the deck's plan (2026-12-17):
 //   list_personas / get_persona / write_persona / patch_persona / delete_persona /
-//   set_persona_icon / migrate_audience — audience and presenter personas
-//   (app/personas.cjs; `.mdp/audience-persona/`, `.mdp/presenter-persona/`)
+//   set_persona_icon / migrate_personas (migrate_audience) — audience and presenter personas
+//   (app/personas.cjs: persona files `<name>.persona.md` anywhere — a deck names them with
+//   `@personas` —, a folder's `.mdp/personas/`, the older `.mdp/audience-persona/` …)
 //   get_slide_plan / set_slide_plan — which personas and paradigms each slide is for
 //   (directives in the deck, app/deckPlan.cjs)
 //   list_paradigms / get_paradigm / write_paradigm / patch_paradigm / delete_paradigm —
@@ -23,7 +24,7 @@ const { aiPathFor } = require('./storyService.cjs');
 const jobsLib = require('./aiJobs.cjs');
 
 const METHODS = new Set([
-  'list_personas', 'get_persona', 'write_persona', 'patch_persona', 'delete_persona', 'set_persona_icon', 'migrate_audience',
+  'list_personas', 'get_persona', 'write_persona', 'patch_persona', 'delete_persona', 'set_persona_icon', 'migrate_personas', 'migrate_audience',
   'get_slide_plan', 'set_slide_plan',
   'list_paradigms', 'get_paradigm', 'write_paradigm', 'patch_paradigm', 'delete_paradigm',
   'start_persona_check', 'record_persona_check', 'get_persona_checks',
@@ -31,6 +32,7 @@ const METHODS = new Set([
 
 // A persona's own scale (app/personaScales.cjs) — what its numbers and its target mean.
 const SCALE_NOTE = 'A persona file may define the scales a persona check judges it on — sections "## 満足度の尺度" (audience, each slide; "## Satisfaction scale"), "## 全体の満足度の尺度" (audience, the talk as a whole — judged at the end from the picture the talk left in their head and the clarity and consideration of its slides, never the mean of the slides; "## Overall satisfaction scale"), "## 話しやすさの尺度" / "## 習熟度の尺度" (presenter: comfort / mastery; "## Comfort scale", "## Mastery scale"), one line per anchor: "- 80: わかって納得した．聞く価値があった" (at least two, values 0–100). Without one, MDP\'s default applies (`scales` shows the ones in effect). patch_persona {scale: {satisfaction: [{value, words}, …], overall: […]}} writes them (null = back to the default). Its `target` is on the slides\' scale.';
+const SOURCES_NOTE = 'Where a deck\'s personas come from: persona FILES `<name>.persona.md` (anywhere in the workspace, a git repository read through a git link too; `kind: audience` or `kind: presenter` in the frontmatter) that the deck names on its meta page — `<!-- @personas ../聴衆/, /共有/兒島.persona.md -->` (files, or folders: every *.persona.md in it and below; from the deck\'s folder, /… from the workspace root) — and its folders\' `.mdp/personas/` (root → nearest; the older `.mdp/audience-persona/`, `presenter-persona/`, `audience/` are read too). The deck\'s own replace a folder\'s persona of the same name; a nearer `.mdp`\'s replaces a parent\'s. A persona inside a git link is read only (`readOnly`): change it on its page (`web`) or in a clone of the repository.';
 const PLAN_NOTE = 'The plan is written IN the deck as directives: `<!-- @audience 香川太郎: 80, 山田花子: 30 -->` (the audience personas a slide is for and the satisfaction 0–100 it should EXCEED for each; `none` = no audience check there), `<!-- @presenter-persona 兒島: 80 -->` (one presenter and the comfort to exceed), `<!-- @paradigm a, b -->` (the slide paradigms it follows). On the meta page they are the deck\'s default; on a slide they REPLACE the default for that slide. A name without a number takes the persona\'s own `target` (else 80). A low number is deliberate — that persona may be in the room but the slide does not aim at them.';
 
 function createAiTools(h) {
@@ -55,41 +57,59 @@ function createAiTools(h) {
   const slim = (p) => ({
     name: p.name, ...(p.title !== p.name ? { title: p.title } : {}), summary: p.summary,
     color: p.color, ...(p.iconPath ? { icon: p.iconPath } : {}), ...(p.target != null ? { target: p.target } : {}),
-    ...(p.primary ? { primary: true } : {}), from: p.configDir, path: p.path,
-    ...(p.overrides ? { overrides: p.overrides } : {}), ...(p.legacy ? { legacy: 'in the old audience/ folder — migrate_audience copies it to audience-persona/' } : {}),
+    ...(p.primary ? { primary: true } : {}), from: p.from || p.configDir || null, ...(p.source ? { source: p.source } : {}), path: p.path,
+    ...(p.overrides ? { overrides: p.overrides } : {}),
+    ...(p.legacy ? { legacy: 'in the old audience/ folder — migrate_personas copies it to .mdp/personas/' } : p.layout === 'folder' ? { olderFolder: 'in an older folder of its .mdp — migrate_personas copies it to .mdp/personas/ as a persona file' } : {}),
+    ...(p.readOnly ? { readOnly: p.readOnly, ...(p.web ? { web: p.web } : {}) } : {}),
+    ...(p.oldCopy ? { oldCopy: p.oldCopy.note } : {}),
     ...(p.scales ? { ownScale: Object.keys(p.scales) } : {}),
     ...(p.incomplete ? { incomplete: p.incomplete.map((s) => s.section) } : {}),
     ...(p.problem ? { problem: p.problem } : {}),
   });
+  // The deck's text for its @personas (the editor's when it is open), or null.
+  const deckTextFor = async (baseDir, deckPath) => {
+    if (!deckPath) return null;
+    try { const cur = await currentDeckText(baseDir, deckPath); return cur.missing ? null : cur.text; } catch { return null; }
+  };
+  const poolOf = async (svc, baseDir, chain, deckPath) => svc.listAll(chain, deckPath ? { path: deckPath, text: await deckTextFor(baseDir, deckPath) } : null);
   async function personaIn(baseDir, p) {
-    // `file` = the persona's own file (what a panel or a job knows): the chain of its
-    // folder, its kind and its name come from the path
+    // `file` = the persona's own file (what a panel or a job knows): its name comes from the
+    // path, its kind from the file (an older folder: from the folder), the chain from its folder
     if (p.file) {
       const svc = serviceFor(baseDir);
-      const file = String(p.file).replace(/\\/g, '/');
+      const file = String(p.file).replace(/\\/g, '/').replace(/^\/+/, '');
       const parts = svc.personaPathParts(file);
-      const folder = parts.cdir.replace(/\/?\.mdp$/, '');
+      const full = await svc.compute({ area: 'personas', op: 'get', path: file });
+      const folder = parts.cdir ? parts.cdir.replace(/\/?\.mdp$/, '') : parts.dir;
       const chain = await chainOf(baseDir, folder ? `${folder}/_.slide.md` : '_.slide.md');
       const all = await svc.listAll(chain);
-      const found = all[parts.kind].find((x) => x.path === file) || null;
-      return { deckPath: '', chain, svc, all, kind: parts.kind, name: parts.name, found };
+      const found = { ...((all[full.kind] || []).find((x) => x.path === file) || {}), ...full, path: file };
+      return { deckPath: '', chain, svc, all, kind: full.kind, name: parts.name, found };
     }
     const deckPath = await deckOf(p, baseDir);
     const chain = await chainOf(baseDir, deckPath);
     const svc = serviceFor(baseDir);
-    const all = await svc.listAll(chain);
+    const all = await poolOf(svc, baseDir, chain, deckPath);
     const kind = personas.kindOf(p.kind || 'audience');
     const name = personas.checkName(p.name);
     const found = personas.findPersona(all[kind], name);
     return { deckPath, chain, svc, all, kind, name, found };
   }
-  // Where a new persona goes: `dir`, else where personas of its kind already live
-  // (the nearest .mdp of the chain that has any), else the deck's nearest .mdp.
-  function homeFor(t, p) {
-    if (typeof p.dir === 'string') return cdirOf(p.dir);
-    if (t.found && !t.found.legacy) return t.found.configDir;
-    for (let i = t.chain.length - 1; i >= 0; i--) if (t.all[t.kind].some((x) => x.configDir === t.chain[i])) return t.chain[i];
-    return t.chain[t.chain.length - 1] || '.mdp';
+  // Where a NEW persona file goes (`<place>/<name>.persona.md`): `place` (a folder), else
+  // `dir` (a folder whose .mdp/personas/ gets it), else the first folder the deck's
+  // @personas names that can be written, else the nearest .mdp of the chain that has
+  // personas of this kind (its personas/), else the deck's nearest .mdp's personas/.
+  function placeFor(t, p) {
+    if (typeof p.place === 'string') {
+      const d = String(p.place).trim().replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '');
+      if (d) requireDeckPath(`${d}/x`);
+      return d;
+    }
+    if (typeof p.dir === 'string') return `${cdirOf(p.dir)}/${personas.PERSONAS_DIR}`;
+    const src = (t.all.sources || []).find((x) => x.type === 'folder' && x.path != null && !x.readOnly && !x.problem);
+    if (src) return src.path;
+    for (let i = t.chain.length - 1; i >= 0; i--) if (t.all[t.kind].some((x) => x.configDir === t.chain[i] && x.from !== 'deck')) return `${t.chain[i]}/${personas.PERSONAS_DIR}`;
+    return `${t.chain[t.chain.length - 1] || '.mdp'}/${personas.PERSONAS_DIR}`;
   }
   const FIELD_KEYS = ['title', 'summary', 'color', 'target', 'primary'];
   const fieldsOf = (p) => {
@@ -121,15 +141,17 @@ function createAiTools(h) {
       case 'list_personas': {
         const deckPath = await deckOf(p, baseDir);
         const chain = await chainOf(baseDir, deckPath);
-        const all = await serviceFor(baseDir).listAll(chain);
+        const all = await poolOf(serviceFor(baseDir), baseDir, chain, deckPath);
         const want = p.kind ? [personas.kindOf(p.kind)] : ['audience', 'presenter'];
         return {
           deck: deckPath || null, scope: chain,
+          ...(all.sources ? { sources: all.sources } : {}),
           ...(want.includes('audience') ? { audience: all.audience.map(slim) } : {}),
           ...(want.includes('presenter') ? { presenter: all.presenter.map(slim) } : {}),
           defaults: all.defaults,
-          ...(all.legacy.length ? { legacy: all.legacy } : {}),
-          note: 'AUDIENCE personas are who a deck is for; PRESENTER personas who gives it. They cascade root→nearest .mdp, a nearer file of the same name replacing a parent\'s. `defaults` = what a deck without @audience / @presenter-persona directives gets (the primary personas of the nearest .mdp that has any). get_persona(name, kind) reads one in full; get_slide_plan shows which ones each slide of a deck is for. ' + PLAN_NOTE,
+          ...(all.oldFolders.length ? { olderFolders: all.oldFolders, olderFoldersNote: 'These personas are in the older folders of their .mdp (audience-persona/, presenter-persona/, audience/): migrate_personas copies them to .mdp/personas/ as persona files (the old files are kept for an older MDP).' } : {}),
+          ...(all.problems ? { problems: all.problems } : {}),
+          note: `AUDIENCE personas are who a deck is for; PRESENTER personas who gives it. ${SOURCES_NOTE} \`defaults\` = what a deck without @audience / @presenter-persona directives gets (the primary ones among those its @personas brings; else the primary personas of the nearest .mdp that has any). get_persona(name, kind) reads one in full; get_slide_plan shows which ones each slide of a deck is for. ${PLAN_NOTE}`,
         };
       }
       case 'get_persona': {
@@ -142,6 +164,7 @@ function createAiTools(h) {
           // the scale(s) a persona check judges them on: their own, else MDP's default
           scales: Object.fromEntries((full.scaleInfo || []).map((s) => [s.measure, { from: s.own ? 'this persona' : 'MDP\'s default', anchors: s.anchors }])),
           ...(full.incomplete ? { incomplete: full.incomplete, incompleteNote: 'Sections still to fill — a check reads this persona mostly by what they cannot do until they are written (ask the person, or write what the decks and their remarks show, marked （想定）).' } : {}),
+          ...(full.readOnly ? { readOnly: full.readOnly, ...(full.web ? { web: full.web } : {}), readOnlyNote: 'Read only here (inside a git link): MDP never changes it. It is changed on its page or in a clone of the repository; write_persona with `place` makes a copy in this workspace to change instead.' } : {}),
           scaleNote: SCALE_NOTE,
           note: t.kind === 'presenter'
             ? 'Write the slides and the script so that THIS person can give them comfortably and in their own voice; what they do not know well must be explained to them before the talk (a presenter check / briefing).'
@@ -150,26 +173,41 @@ function createAiTools(h) {
       }
       case 'write_persona': {
         const t = await personaIn(baseDir, p);
-        const cdir = homeFor(t, p);
-        const sub = personas.KINDS[t.kind].dir;
-        const path = `${cdir}/${sub}/${t.name}.md`;
+        // an existing persona is replaced where it is — unless it is read only (in a git link)
+        // or `place` / `dir` asks for another folder: then a new persona file is made there
+        const elsewhere = typeof p.place === 'string' || typeof p.dir === 'string';
+        const here = t.found && !t.found.legacy && !elsewhere ? t.found : null;
+        if (here && here.readOnly) throw Object.assign(new Error(`"${here.name}" is ${here.readOnly} (${here.path}): MDP reads it but never changes it. Change it ${here.web ? `on its page (${here.web}) or ` : ''}in a clone of the repository — or give \`place\` (a folder of this workspace) to make your own copy there.`), { code: 'READ_ONLY' });
+        const path = here ? here.path : (() => { const d = placeFor(t, p); return d ? `${d}/${t.name}.persona.md` : `${t.name}.persona.md`; })();
+        const isFile = personas.PERSONA_FILE_RE.test(path);
         return withDeckLock(`${wsKeyOf(baseDir)}\u0000persona:${path}`, async () => {
           const exists = await mdplink.vfsExists(vres(baseDir, path)).catch(() => false);
           const fields = fieldsOf(p);
           let text;
           if (typeof p.content === 'string' && p.content.trim()) text = p.content;
           else if (exists) text = String(await mdplink.vfsReadText(vres(baseDir, path)));
+          else if (t.found && t.found.text) text = t.found.text;
+          else if (t.found) text = String(await mdplink.vfsReadText(vres(baseDir, t.found.path)));
           else text = personas.personaTemplate(t.kind, { name: t.name, title: p.title, summary: p.summary, color: p.color, target: p.target, primary: p.primary });
+          text = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+          if (isFile) {
+            const said = personas.kindWord(skills.parseFrontmatter(text).data.kind);
+            if (said && said !== t.kind) throw new Error(`The content says kind: ${said}, but this is ${t.kind === 'presenter' ? 'a presenter' : 'an audience'} persona (kind) — make them agree.`);
+            if (!said) fields.kind = t.kind;
+          }
           if (Object.keys(fields).length) text = personas.setPersonaFields(text, fields);
-          const parsed = personas.checkPersonaText(text, t.name, t.kind);
+          const parsed = personas.checkPersonaText(text, t.name, isFile ? null : t.kind);
           const r = exists
             ? await t.svc.compute({ area: 'personas', op: 'save', path, text })
-            : await t.svc.compute({ area: 'personas', op: 'create', kind: t.kind, name: t.name, cdir, text });
+            : await t.svc.compute({ area: 'personas', op: 'create', kind: t.kind, name: t.name, place: path.split('/').slice(0, -1).join('/'), text });
+          const deckNames = t.deckPath && (t.all.sources || []).some((x) => x.path != null && (x.type === 'file' ? x.path === path : path.startsWith(x.path ? `${x.path}/` : '')));
+          const inMdp = /(^|\/)\.mdp\/personas\//.test(path);
           return {
             saved: path, action: exists ? 'replaced' : 'created', ...(r.backup ? { backup: r.backup } : {}),
-            persona: slim(r),
+            persona: slim({ ...r, from: inMdp ? r.configDir : deckNames ? 'deck' : null }),
             ...(parsed.summary ? {} : { warning: 'No `summary` (one line: who this is, e.g. 香川大学創造工学部情報コース 2 年前期・まじめ) — the panels and get_slide_plan show personas by it.' }),
-            ...(t.found && t.found.configDir !== cdir ? { alsoIn: `A persona "${t.found.name}" is also in ${t.found.configDir}; for each deck the nearer .mdp's file wins.` } : {}),
+            ...(t.found && t.found.path !== path ? { alsoIn: `A ${t.kind} persona "${t.found.name}" is also at ${t.found.path}${t.found.readOnly ? ` (${t.found.readOnly})` : ''}; for this deck ${deckNames ? 'the deck\'s @personas' : 'the nearer one'} wins.` } : {}),
+            ...(!exists && !inMdp && t.deckPath && !deckNames ? { notInDeck: `The deck does not name this file yet: set_slide_plan {path, personas: {add: ["${path}"]}} adds it to its @personas.` } : {}),
             note: 'Assign it to slides with set_slide_plan (or the deck\'s default on slide 0).',
           };
         });
@@ -177,7 +215,8 @@ function createAiTools(h) {
       case 'patch_persona': {
         const t = await personaIn(baseDir, p);
         if (!t.found) throw new Error(`No ${t.kind} persona "${t.name}" — write_persona creates one.`);
-        if (t.found.legacy) throw new Error(`"${t.name}" is in the old audience/ folder — migrate_audience copies it to audience-persona/ first.`);
+        if (t.found.legacy) throw new Error(`"${t.name}" is in the old audience/ folder — migrate_personas copies it to .mdp/personas/ first.`);
+        if (t.found.readOnly) throw Object.assign(new Error(`"${t.name}" is ${t.found.readOnly} (${t.found.path}): MDP reads it but never changes it. Change it ${t.found.web ? `on its page (${t.found.web}) or ` : ''}in a clone of the repository — or write_persona with \`place\` to make your own copy.`), { code: 'READ_ONLY' });
         const path = t.found.path;
         return withDeckLock(`${wsKeyOf(baseDir)}\u0000persona:${path}`, async () => {
           const raw = String(await mdplink.vfsReadText(vres(baseDir, path))).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
@@ -215,20 +254,21 @@ function createAiTools(h) {
         const t = await personaIn(baseDir, p);
         if (!t.found) throw new Error(`No ${t.kind} persona "${t.name}".`);
         const r = await t.svc.compute({ area: 'personas', op: 'remove', path: t.found.path });
-        const after = await t.svc.listAll(t.chain);
+        const after = await poolOf(t.svc, baseDir, t.chain, t.deckPath);
         const fallback = personas.findPersona(after[t.kind], t.name);
         return { ...r, ...(fallback ? { nowInEffect: `${fallback.configDir}'s "${fallback.name}" applies again to these decks` } : {}), note: 'Slides that still name it in @audience / @presenter-persona are reported by get_slide_plan.' };
       }
       case 'set_persona_icon': {
         const t = await personaIn(baseDir, p);
         if (!t.found) throw new Error(`No ${t.kind} persona "${t.name}".`);
-        if (t.found.legacy) throw new Error(`"${t.name}" is in the old audience/ folder — migrate_audience copies it to audience-persona/ first.`);
+        if (t.found.legacy) throw new Error(`"${t.name}" is in the old audience/ folder — migrate_personas copies it to .mdp/personas/ first.`);
         const r = await t.svc.compute({ area: 'personas', op: 'icon', path: t.found.path, svg: p.svg, base64: p.base64, from: p.from, color: p.color, clear: !!p.clear });
         return {
           persona: slim(r), ...(r.iconWritten ? { icon: r.iconWritten } : {}),
           note: p.clear ? 'Back to the default silhouette in its colour.' : 'The panels show it at once (a round avatar: keep the subject in the middle, a plain background).',
         };
       }
+      case 'migrate_personas':
       case 'migrate_audience': {
         const deckPath = await deckOf(p, baseDir);
         const chain = typeof p.dir === 'string' ? [cdirOf(p.dir)] : await chainOf(baseDir, deckPath);
@@ -238,7 +278,7 @@ function createAiTools(h) {
           const r = await svc.compute({ area: 'personas', op: 'migrate', cdir });
           if (r.copied.length || r.skipped.length) results.push(r);
         }
-        return { results, note: results.length ? results[0].note : 'No old audience/ personas in this chain.' };
+        return { results, note: results.length ? results.find((r) => r.copied.length) ? results.find((r) => r.copied.length).note : results[0].note : 'No personas in the older folders (audience-persona/, presenter-persona/, audience/) of this chain.' };
       }
 
       case 'get_slide_plan': {
@@ -246,10 +286,11 @@ function createAiTools(h) {
         const chain = await chainOf(baseDir, deckPath);
         const cur = await currentDeckText(baseDir, deckPath);
         if (cur.missing) throw new Error(`No deck at ${deckPath}.`);
-        const r = await serviceFor(baseDir).compute({ area: 'plan', op: 'view', text: cur.text, dirs: chain });
+        const r = await serviceFor(baseDir).compute({ area: 'plan', op: 'view', deck: deckPath, text: cur.text, dirs: chain });
         return {
           path: deckPath,
           deck: { ...r.deck.effective, written: { audience: r.deck.audience, presenter: r.deck.presenter, paradigms: r.deck.paradigms } },
+          personaSources: r.personas.sources.map((x) => ({ entry: x.entry, ...(x.path != null ? { path: x.path } : {}), ...(x.type ? { type: x.type } : {}), ...(x.personas ? { personas: x.personas.map((y) => `${y.name} (${y.kind})`) } : {}), ...(x.readOnly ? { readOnly: x.readOnly } : {}), ...(x.problem ? { problem: x.problem } : {}) })),
           slides: r.slides.map((s) => ({
             slide: s.slide, ...(s.page ? { page: s.page } : {}), ...(s.id ? { id: s.id } : {}), heading: s.heading,
             ...(s.hidden ? { hidden: true } : {}), ...(s.cover ? { cover: true } : {}),
@@ -259,20 +300,29 @@ function createAiTools(h) {
             ...(Object.keys(s.own).length ? { own: s.own } : {}),
           })),
           ...(r.always.length ? { alwaysParadigms: r.always } : {}),
-          personas: { audience: r.personas.audience.map((x) => ({ name: x.name, summary: x.summary, ...(x.target != null ? { target: x.target } : {}), ...(x.primary ? { primary: true } : {}) })), presenter: r.personas.presenter.map((x) => ({ name: x.name, summary: x.summary, ...(x.target != null ? { target: x.target } : {}) })), defaults: r.personas.defaults },
+          personas: { audience: r.personas.audience.map((x) => ({ name: x.name, summary: x.summary, ...(x.target != null ? { target: x.target } : {}), ...(x.primary ? { primary: true } : {}), from: x.from })), presenter: r.personas.presenter.map((x) => ({ name: x.name, summary: x.summary, ...(x.target != null ? { target: x.target } : {}), from: x.from })), defaults: r.personas.defaults },
+          ...(r.personas.problems ? { personaProblems: r.personas.problems } : {}),
           paradigms: r.paradigms.map((x) => ({ name: x.name, description: x.description, ...(x.always ? { always: true } : {}) })),
           ...(r.problems.length ? { problems: r.problems } : {}),
-          note: `${PLAN_NOTE} Change it with set_slide_plan.`,
+          note: `${PLAN_NOTE} ${SOURCES_NOTE} Change it with set_slide_plan (\`personas\` = the deck's @personas).`,
         };
       }
       case 'set_slide_plan': {
         const deckPath = requireDeckPath(p.path);
-        const edits = Array.isArray(p.edits) && p.edits.length ? p.edits : [{ slide: p.slide ?? 0, audience: p.audience, presenter: p.presenter, paradigms: p.paradigms }];
+        const hasPlan = p.audience !== undefined || p.presenter !== undefined || p.paradigms !== undefined;
+        const edits = Array.isArray(p.edits) && p.edits.length ? p.edits : hasPlan || p.personas === undefined ? [{ slide: p.slide ?? 0, audience: p.audience, presenter: p.presenter, paradigms: p.paradigms }] : [];
         return withDeckLock(`${wsKeyOf(baseDir)}\u0000${deckPath}`, async () => {
           const cur = await currentDeckText(baseDir, deckPath);
           assertUtf8Writable(cur, deckPath);
           let text = cur.text;
           const n = splitBlocks(text).length;
+          // the deck's persona sources (@personas on the meta page): a list of entries as
+          // written, or {add, remove} — workspace paths of persona files or folders of them
+          if (p.personas !== undefined) {
+            const ps = p.personas;
+            const req = ps === null ? { sources: [] } : Array.isArray(ps) ? { sources: ps.map(String) } : typeof ps === 'string' ? { sources: ps.split(/[,，、;\n]/).map((x) => x.trim()).filter(Boolean) } : { add: ps.add, remove: ps.remove };
+            text = (await serviceFor(baseDir).compute({ area: 'plan', op: 'sources', deck: deckPath, text, ...req })).text;
+          }
           for (const [i, ed] of edits.entries()) {
             const slide = Number(ed.slide ?? 0);
             if (!Number.isInteger(slide) || slide < 0 || slide >= n) throw new Error(`edits[${i}].slide must be 0 (the deck's default) … ${n - 1}.`);
@@ -282,9 +332,13 @@ function createAiTools(h) {
           if (text === cur.text) return { path: deckPath, changed: false, note: 'The deck already says that.' };
           const res = await writeDeckBack(baseDir, deckPath, text, cur.open, cur);
           const chain = await chainOf(baseDir, deckPath);
-          const view = await serviceFor(baseDir).compute({ area: 'plan', op: 'view', text, dirs: chain });
+          const view = await serviceFor(baseDir).compute({ area: 'plan', op: 'view', deck: deckPath, text, dirs: chain });
           rly(baseDir, 'aiChanged', { paths: [deckPath] }, 5000).catch(() => {});
-          return { path: deckPath, changed: true, edits: edits.length, ...res, ...(view.problems.length ? { problems: view.problems } : {}) };
+          return {
+            path: deckPath, changed: true, edits: edits.length, ...res,
+            ...(p.personas !== undefined ? { personaSources: view.personas.sources.map((x) => ({ entry: x.entry, ...(x.personas ? { personas: x.personas.map((y) => `${y.name} (${y.kind})`) } : {}), ...(x.problem ? { problem: x.problem } : {}) })) } : {}),
+            ...(view.problems.length ? { problems: view.problems } : {}),
+          };
         });
       }
 
@@ -458,7 +512,7 @@ function createAiTools(h) {
             // one persona's part: what a (re)started subagent needs
             const name = Object.keys(v.personas).find((n) => n.toLowerCase() === String(p.persona).toLowerCase());
             if (!name) throw new Error(`This check reads ${Object.keys(v.personas).map((n) => `"${n}"`).join(', ')} — not "${p.persona}".`);
-            const all = await svc.listAll(await chainOf(baseDir, deckPath));
+            const all = await poolOf(svc, baseDir, await chainOf(baseDir, deckPath), deckPath);
             const pp = (v.kind === 'audience' ? all.audience : all.presenter).find((x) => x.name.toLowerCase() === name.toLowerCase());
             // the reader's own records only: what an earlier check said (carried slides) and
             // what the deck aims at (targets) stay out of its sight
@@ -536,7 +590,7 @@ function createAiTools(h) {
   async function planReview(baseDir, deckPath, text) {
     const chain = await chainOf(baseDir, deckPath);
     const svc = serviceFor(baseDir);
-    const [v, pars] = await Promise.all([svc.compute({ area: 'plan', op: 'view', text, dirs: chain }), svc.listParadigms(chain)]);
+    const [v, pars] = await Promise.all([svc.compute({ area: 'plan', op: 'view', deck: deckPath, text, dirs: chain }), svc.listParadigms(chain)]);
     const lc = (s) => String(s).toLowerCase();
     const slidesOf = (name) => v.slides.filter((s) => s.paradigms.some((n) => lc(n) === lc(name))).map((s) => s.slide);
     // a paradigm the AI read this session counts too (a skill moved into a paradigm was
@@ -544,14 +598,15 @@ function createAiTools(h) {
     const inPlay = pars.filter((p) => p.always || slidesOf(p.name).length || skillWasRead(baseDir, p));
     const checklist = inPlay.filter((p) => p.checklist.length).map((p) => ({ paradigm: p.name, slides: p.always ? 'all' : slidesOf(p.name).length ? slidesOf(p.name) : 'read, not named by the deck', items: p.checklist }));
     const unread = pars.filter((p) => !inPlay.includes(p)).map((p) => p.name);
-    const written = v.deck.audience != null || v.deck.presenter != null || v.deck.paradigms != null || v.slides.some((s) => Object.keys(s.own).length);
+    const written = v.deck.audience != null || v.deck.presenter != null || v.deck.paradigms != null || v.slides.some((s) => Object.keys(s.own).length) || v.personas.sourcesWritten;
     if (!checklist.length && !v.problems.length && !written && !unread.length) return null;
     return {
       ...(v.problems.length ? { problems: v.problems } : {}),
+      ...(v.personas.sourcesWritten ? { personaSources: v.personas.sources.map((x) => ({ entry: x.entry, ...(x.personas ? { personas: x.personas.length } : {}), ...(x.problem ? { problem: x.problem } : {}) })) } : {}),
       audience: v.deck.effective.audience, presenter: v.deck.effective.presenter,
       ...(checklist.length ? { checklist } : {}),
       ...(unread.length ? { unreadParadigms: unread, unreadNote: 'Slide paradigms of this folder that this deck does not name and you have not read — get_paradigm(name) and check whether they apply; one that does is named on the meta page (set_slide_plan).' } : {}),
-      note: 'plan = the deck\'s @audience / @presenter-persona / @paradigm directives (get_slide_plan has every slide); review each slide against the checklists of the paradigms it follows.',
+      note: 'plan = the deck\'s @personas / @audience / @presenter-persona / @paradigm directives (get_slide_plan has every slide); review each slide against the checklists of the paradigms it follows.',
     };
   }
 

@@ -147,6 +147,24 @@ function normalizeChange(key, v) {
   return out.length ? out : null;
 }
 
+// A directive taken out of a block: the directive and, when it stood alone on its line,
+// that line (the last line: its line break before goes too).
+function dropSpan(text, span) {
+  const lineStart = text.lastIndexOf('\n', span[0] - 1) + 1;
+  const lineEndIdx = text.indexOf('\n', span[1]);
+  const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+  const alone = !text.slice(lineStart, span[0]).trim() && !text.slice(span[1], lineEnd).trim();
+  if (!alone) return text.slice(0, span[0]) + text.slice(span[1]);
+  if (lineEnd < text.length) return text.slice(0, lineStart) + text.slice(lineEnd + 1);
+  return text.slice(0, Math.max(0, lineStart - 1)) + text.slice(lineEnd);
+}
+// A new directive after the block's last line (like @time); the `---` joiner adds the line end.
+function appendLine(text, line) {
+  const trail = /\n*$/.exec(text)[0];
+  const bodyEnd = text.length - trail.length;
+  return `${text.slice(0, bodyEnd)}${bodyEnd ? '\n' : ''}${line}${trail}`;
+}
+
 /** One block with its plan directives changed. `change` = {audience?, presenter?,
  *  paradigms?}: undefined = leave it, null = remove the directive (inherit), 'none',
  *  or the new value. A directive already there is replaced IN PLACE; a new one goes
@@ -159,26 +177,81 @@ function setBlockPlan(block, change) {
     const cur = parseBlockPlan(text);
     const span = cur.spans[key];
     if (v === null) {
-      if (!span) continue;
-      // the directive and, when it stood alone on its line, that line
-      const lineStart = text.lastIndexOf('\n', span[0] - 1) + 1;
-      const lineEndIdx = text.indexOf('\n', span[1]);
-      const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
-      const alone = !text.slice(lineStart, span[0]).trim() && !text.slice(span[1], lineEnd).trim();
-      if (!alone) text = text.slice(0, span[0]) + text.slice(span[1]);
-      else if (lineEnd < text.length) text = text.slice(0, lineStart) + text.slice(lineEnd + 1);
-      else text = text.slice(0, Math.max(0, lineStart - 1)) + text.slice(lineEnd);   // the last line: its line break before goes too
+      if (span) text = dropSpan(text, span);
       continue;
     }
     const line = LINE[key](v);
     if (span) text = text.slice(0, span[0]) + line + text.slice(span[1]);
-    else {
-      const trail = /\n*$/.exec(text)[0];
-      const bodyEnd = text.length - trail.length;
-      text = `${text.slice(0, bodyEnd)}${bodyEnd ? '\n' : ''}${line}${trail}`;   // the `---` joiner adds the line end
-    }
+    else text = appendLine(text, line);
   }
   return text;
+}
+
+// ---- the deck's persona SOURCES (2026-12-25) -----------------------------------------
+// `<!-- @personas ../聴衆/, /共有/兒島.persona.md -->` on the META page: the persona files
+// (`<name>.persona.md`, app/personas.cjs) and the folders of them the deck uses — paths
+// from the deck's folder, `/x` = the workspace root; a folder brings every persona file
+// in it and its subfolders (a link inside it too: a KJNAS link, a git link). Several
+// @personas on the meta page add up; one on a slide is ignored (a problem). @audience /
+// @presenter-persona then pick among them by name, as before.
+// (the author, 2026-12-25: 「persona.mdのようなファイルにして、どこにでも置けるようにして。
+// そうすると、gitリポジトリでペルソナを管理できる。」)
+const SOURCES_RE = /<!--[ \t]*@personas(?=[\s:]|-->)([\s\S]*?)-->/g;
+const SOURCE_SEP_RE = /[,，、;\n]/;
+const sourceList = (args) => String(args == null ? '' : args).replace(/^\s*:/, '').split(SOURCE_SEP_RE)
+  .map((x) => x.trim().replace(/^[-*・]\s+/, '').trim())
+  .filter(Boolean);
+const sourceSpans = (block) => {
+  const masked = maskFences(block);
+  const out = [];
+  SOURCES_RE.lastIndex = 0;
+  let m;
+  while ((m = SOURCES_RE.exec(masked))) out.push({ start: m.index, end: m.index + m[0].length, args: block.slice(m.index, m.index + m[0].length).replace(/^<!--[ \t]*@personas/, '').replace(/-->$/, '') });
+  return out;
+};
+
+/** The deck's persona sources as written → {entries: [text], written, problems: [{slide,
+ *  message}]}. The paths are not resolved here (app/personas.cjs resolveSource). */
+function parseSources(deckText) {
+  const blocks = splitBlocks(String(deckText == null ? '' : deckText).replace(/\r\n/g, '\n'));
+  const out = { entries: [], written: false, problems: [] };
+  blocks.forEach((block, i) => {
+    for (const s of sourceSpans(block)) {
+      if (i > 0) { out.problems.push({ slide: i, message: '@personas belongs on the meta page (it names the persona files of the whole deck) — ignored here' }); continue; }
+      out.written = true;
+      const list = sourceList(s.args);
+      if (!list.length) out.problems.push({ slide: 0, message: '@personas names nothing' });
+      for (const e of list) {
+        if (out.entries.includes(e)) out.problems.push({ slide: 0, message: `@personas: ${e} is named twice` });
+        else out.entries.push(e);
+      }
+    }
+  });
+  return out;
+}
+
+/** The deck's text with its persona sources set to `entries` (a list, or a text of them;
+ *  null / [] = none): the meta page's first @personas is rewritten, the others go, a new
+ *  one goes after the meta page's last line. → {text, changed, edit} like setPlan. */
+function setSources(deckText, entries) {
+  const src = String(deckText == null ? '' : deckText);
+  const crlf = /\r\n/.test(src);
+  const lf = src.replace(/\r\n/g, '\n');
+  const blocks = splitBlocks(lf);
+  const list = entries == null ? [] : (Array.isArray(entries) ? entries.map((x) => String(x == null ? '' : x).trim()) : sourceList(entries)).filter(Boolean);
+  for (const e of list) if (/-->|[\n,，、;]/.test(e)) throw new Error(`"${e}" cannot be a persona source — a path (from the deck's folder, or /… from the workspace root) without commas.`);
+  const uniq = [...new Set(list)];
+  let meta = blocks[0] || '';
+  const spans = sourceSpans(meta);
+  const line = uniq.length ? `<!-- @personas ${uniq.join(', ')} -->` : null;
+  for (const s of spans.slice(1).reverse()) meta = dropSpan(meta, [s.start, s.end]);
+  if (spans.length) meta = line ? meta.slice(0, spans[0].start) + line + meta.slice(spans[0].end) : dropSpan(meta, [spans[0].start, spans[0].end]);
+  else if (line) meta = appendLine(meta, line);
+  if (meta === (blocks[0] || '')) return { text: src, changed: false, edit: null };
+  blocks[0] = meta;
+  let out = blocks.join('\n---\n');
+  if (crlf) out = out.replace(/\n/g, '\r\n');
+  return { text: out, changed: true, edit: diffEdit(src, out) };
 }
 
 /** The deck's text with one page's plan changed (slide 0 = the meta page = the deck's
@@ -230,9 +303,9 @@ function deckPlan(deckText, ctx = {}) {
     return p && p.target != null ? p.target : DEFAULT_TARGET;
   };
   const checkNames = (slide, own) => {
-    if (aud && Array.isArray(own.audience)) for (const a of own.audience) if (!findIn(aud, a.name)) problems.push({ slide, message: `@audience: no audience persona "${a.name}" for this folder` });
-    if (pres && own.presenter && own.presenter !== 'none' && !findIn(pres, own.presenter.name)) problems.push({ slide, message: `@presenter-persona: no presenter persona "${own.presenter.name}" for this folder` });
-    if (pars && Array.isArray(own.paradigms)) for (const n of own.paradigms) if (!findIn(pars, n)) problems.push({ slide, message: `@paradigm: no slide paradigm "${n}" for this folder` });
+    if (aud && Array.isArray(own.audience)) for (const a of own.audience) if (!findIn(aud, a.name)) problems.push({ slide, message: `@audience: no audience persona "${a.name}" for this deck (its folders' .mdp, its @personas)` });
+    if (pres && own.presenter && own.presenter !== 'none' && !findIn(pres, own.presenter.name)) problems.push({ slide, message: `@presenter-persona: no presenter persona "${own.presenter.name}" for this deck (its folders' .mdp, its @personas)` });
+    if (pars && Array.isArray(own.paradigms)) for (const n of own.paradigms) if (!findIn(pars, n)) problems.push({ slide, message: `@paradigm: no slide paradigm "${n}" for this deck's folders` });
   };
   checkNames(0, meta);
   const defaults = ctx.defaults || {};
@@ -286,4 +359,4 @@ function deckPlan(deckText, ctx = {}) {
   };
 }
 
-module.exports = { parseBlockPlan, setBlockPlan, setPlan, deckPlan, diffEdit, DEFAULT_TARGET, PERSONA_NAME_RE, GUIDE_NAME_RE };
+module.exports = { parseBlockPlan, setBlockPlan, setPlan, deckPlan, diffEdit, parseSources, setSources, DEFAULT_TARGET, PERSONA_NAME_RE, GUIDE_NAME_RE };

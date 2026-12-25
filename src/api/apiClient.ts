@@ -504,8 +504,10 @@ export const apiClient = {
     return () => {};
   },
 
-  // The audience of the chain (`.mdp/audience/*.md` of its nearest `.mdp` that has any).
-  getAudience: async (dirs?: string[]): Promise<AudiencePersona[]> => {
+  // The audience of the chain (the personas of its nearest `.mdp` that has any); with `deck`
+  // ({path, text?}), the audience personas the deck's @personas brings when it brings any.
+  getAudience: async (dirs?: string[], deck?: { path: string; text?: string } | null): Promise<AudiencePersona[]> => {
+    if (deck && deck.path) return await apiClient.aiCompute<AudiencePersona[]>({ area: 'personas', op: 'audience', dirs: dirs || [], deck: deck.path, text: deck.text });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (isElectron()) return await (window as any).electronAPI.getAudience(dirs);
     const qs = dirs && dirs.length ? `?dirs=${encodeURIComponent(dirs.join(','))}` : '';
