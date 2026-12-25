@@ -15,4 +15,7 @@ export interface SlideSkill {
   configDir: string;     // the `.mdp` that holds it
   truncated?: boolean;
   problem?: string;      // e.g. missing frontmatter
+  link?: string;         // read through this git link (`<cdir>/skills/<x>.mdpgitrepos`): read only
+  readOnly?: string;     // why it cannot be changed here
+  web?: string;          // its page on the repository's host, when MDP knows the host's pages
 }

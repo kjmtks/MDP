@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Box, Button, CircularProgress, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { apiClient } from '../../api/apiClient';
 import { notify, reportError } from '../../components/error/errorReporter';
 import type { SlideSkill } from './skillTypes';
-import { SKILL_NAME_RE, setFrontmatterScalar, skillSlug, skillTemplate, type SkillTemplateKind } from './skillTemplates';
+import { SKILL_NAME_RE, gitLinkName, setFrontmatterScalar, skillSlug, skillTemplate, type SkillTemplateKind } from './skillTemplates';
 import { refreshTreeFor } from '../fileTree/treeEvents';
+import { readOnlyWhy } from '../aiSupport/story/storyText';
 import { t, tRich, useLang } from '../../i18n';
 
 // "Slide skills (this folder)" in the Configure (.mdp) dialog: the author's guides
@@ -31,7 +34,7 @@ const selectStyle: React.CSSProperties = {
   background: 'var(--app-bg-elevated)', color: 'var(--app-text)', border: '1px solid var(--app-border-subtle)',
 };
 const hintSx = { fontSize: '0.72rem', color: 'var(--app-text-disabled)' };
-const linkBtnSx = { textTransform: 'none' as const, minWidth: 0, color: 'var(--app-text-muted)' };
+const linkBtnSx = { textTransform: 'none' as const, minWidth: 0, color: 'var(--app-text-muted)', whiteSpace: 'nowrap' as const, flexShrink: 0 };
 
 interface Draft { name: string; kind: SkillTemplateKind; always: boolean }
 
@@ -118,13 +121,19 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
             {t('No skills yet — AIs follow only the generic slide spec here. Start from the expression guide below.')}
           </Typography>
         ) : skills.map((s) => {
-          const mine = s.configDir === configDir;
-          const where = mine ? t('this folder') : t('from {configDir}', { configDir: s.configDir });
+          // one read through a git link is read only: no "always" switch, no Remove
+          const mine = s.configDir === configDir && !s.link;
+          const where = s.link
+            ? [t('from the git link {name}', { name: gitLinkName(s.link) }), s.configDir === configDir ? '' : t('from {configDir}', { configDir: s.configDir })].filter(Boolean).join(' · ')
+            : mine ? t('this folder') : t('from {configDir}', { configDir: s.configDir });
           const items = s.checklist.length;
           return (
             <Box key={s.path} sx={{ px: 1.5, py: 0.75, borderBottom: '1px solid var(--app-border-subtle)' }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-                <span style={{ fontWeight: 600, color: 'var(--app-text-strong)', minWidth: 120 }}>{s.name}</span>
+                <span style={{ fontWeight: 600, color: 'var(--app-text-strong)', minWidth: 120, display: 'inline-flex', alignItems: 'center', gap: 4 }} data-skill={s.name}>
+                  {s.name}
+                  {s.link && <Tooltip title={t('Read only here: {why}', { why: readOnlyWhy(s.readOnly || '') })}><LockOutlinedIcon sx={{ fontSize: 13, color: 'var(--app-text-muted)' }} data-chip="read-only" /></Tooltip>}
+                </span>
                 {mine ? (
                   <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ...hintSx, cursor: 'pointer', minWidth: 70 }}>
                     <input type="checkbox" checked={s.always} disabled={busy} onChange={(e) => setAlways(s, e.target.checked)} />
@@ -138,6 +147,7 @@ export const SkillsSection: React.FC<Props> = ({ configDir, chain, onOpenFile })
                     : items > 1 ? t('{where} — {n} checklist items', { where, n: items }) : t('{where} — {n} checklist item', { where, n: items })}
                 </span>
                 {onOpenFile && <Button size="small" onClick={() => onOpenFile(s.path)} sx={linkBtnSx}>{t('Open')}</Button>}
+                {s.web && <Tooltip title={t('Open on the web')}><IconButton size="small" component="a" href={s.web} target="_blank" rel="noopener noreferrer" aria-label={t('Open on the web')} sx={{ color: 'var(--app-text-muted)' }} data-act="web"><OpenInNewIcon sx={{ fontSize: 15 }} /></IconButton></Tooltip>}
                 {mine && <Button size="small" onClick={() => remove(s)} disabled={busy} sx={linkBtnSx}>{t('Remove')}</Button>}
               </Box>
               <Typography sx={{ ...hintSx, mt: 0.25, color: s.problem || !s.description ? 'var(--app-danger, #e57373)' : hintSx.color }}>

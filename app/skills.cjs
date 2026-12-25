@@ -242,29 +242,85 @@ async function listFilesUnder(vfs, resolveTarget, dir, prefix = '', depth = 0, o
 // A GUIDE is a folder `<cdir>/<sub>/<name>/` with a main Markdown file and optional
 // reference files: a slide skill (`skills/<name>/SKILL.md`) or a slide paradigm
 // (`paradigm/<name>/PARADIGM.md`, app/paradigms.cjs) — the same format and cascade.
-async function listGuides(chain, resolveTarget, vfs, { withFiles = false, sub = 'skills', file = SKILL_FILE } = {}) {
+//
+// A GIT LINK in that folder (`<cdir>/<sub>/<x>.mdpgitrepos`, app/gitLink.cjs) adds the guide
+// folders at the top of what it shows — a repository of skills such as a KJPortal project's
+// skill library, `<name>/SKILL.md` at its root (2026-12-25, the author: the lab's skills taken
+// into MDP as a git repository). Such a guide is READ ONLY: `link` = the link's path,
+// `readOnly` = why, `web` = its page on the host when known; it is changed where the
+// repository is kept. In one `.mdp` its own folders win over its links' on a name clash (a
+// link earlier in name order over a later one); a nearer `.mdp` wins over a parent as before.
+// A link inside a git link is not followed. `links` (an array) gets one entry per link read:
+// {link, configDir, guides} or {link, configDir, error}.
+const GITLINK_RE = /\.mdpgitrepos$/i;
+const byEntryName = (a, b) => a.name.localeCompare(b.name);
+
+async function readGuide(vfs, resolveTarget, { cdir, dir, name, file, withFiles, link }) {
+  let text;
+  try { text = String(await vfs.vfsReadText(resolveTarget(`${dir}/${file}`))); }
+  catch { return null; }                      // a folder without its main file is not a guide
+  const guide = {
+    ...parseSkill(text.slice(0, MAX_SKILL), name),
+    path: `${dir}/${file}`,
+    dir,
+    configDir: cdir,
+    ...(text.length > MAX_SKILL ? { truncated: true } : {}),
+  };
+  if (link) {
+    const t = resolveTarget(dir);
+    const [why, web] = await Promise.all([
+      typeof vfs.readOnlyReasonOf === 'function' ? Promise.resolve(vfs.readOnlyReasonOf(t)).catch(() => null) : null,
+      typeof vfs.webUrlOf === 'function' ? Promise.resolve(vfs.webUrlOf(t)).catch(() => null) : null,
+    ]);
+    guide.link = link;
+    guide.readOnly = why || 'read through a git link';
+    if (web) guide.web = web;
+  }
+  if (withFiles) guide.files = await listFilesUnder(vfs, resolveTarget, dir, '', 0, [], file);
+  return guide;
+}
+
+async function listGuides(chain, resolveTarget, vfs, { withFiles = false, sub = 'skills', file = SKILL_FILE, links = null } = {}) {
   const byName = new Map();
   for (const cdir of chain) {
-    let dirs = [];
-    try { dirs = (await vfs.vfsList(resolveTarget(`${cdir}/${sub}`))).filter((e) => e.isDir && NAME_RE.test(e.name)); }
+    const base = `${cdir}/${sub}`;
+    let entries;
+    let baseTarget;
+    try { baseTarget = resolveTarget(base); entries = await vfs.vfsList(baseTarget); }
     catch { continue; }                       // no such folder in this `.mdp`
-    for (const d of dirs.sort((a, b) => a.name.localeCompare(b.name))) {
-      const dir = `${cdir}/${sub}/${d.name}`;
-      let text;
-      try { text = String(await vfs.vfsReadText(resolveTarget(`${dir}/${file}`))); }
-      catch { continue; }                     // a folder without its main file is not a guide
-      const guide = {
-        ...parseSkill(text.slice(0, MAX_SKILL), d.name),
-        path: `${dir}/${file}`,
-        dir,
-        configDir: cdir,
-        ...(text.length > MAX_SKILL ? { truncated: true } : {}),
-      };
-      if (withFiles) guide.files = await listFilesUnder(vfs, resolveTarget, dir, '', 0, [], file);
-      byName.set(d.name.toLowerCase(), guide);
+    const here = new Map();
+    const gitLinks = baseTarget && baseTarget.kind === 'git' ? [] : entries.filter((e) => !e.isDir && GITLINK_RE.test(e.name)).sort(byEntryName);
+    for (const l of gitLinks) {
+      const linkPath = `${base}/${l.name}`;
+      let inside;
+      try { inside = (await vfs.vfsList(resolveTarget(linkPath))).filter((e) => e.isDir && NAME_RE.test(e.name)).sort(byEntryName); }
+      catch (err) {
+        if (links) links.push({ link: linkPath, configDir: cdir, error: String((err && err.message) || err).slice(0, 300) });
+        continue;
+      }
+      const got = await Promise.all(inside.map((d) => readGuide(vfs, resolveTarget, { cdir, dir: `${linkPath}/${d.name}`, name: d.name, file, withFiles, link: linkPath })));
+      let n = 0;
+      for (const g of got) {
+        if (!g || here.has(g.name.toLowerCase())) continue;
+        here.set(g.name.toLowerCase(), g);
+        n++;
+      }
+      if (links) links.push({ link: linkPath, configDir: cdir, guides: n });
     }
+    const dirs = entries.filter((e) => e.isDir && NAME_RE.test(e.name)).sort(byEntryName);
+    const own = await Promise.all(dirs.map((d) => readGuide(vfs, resolveTarget, { cdir, dir: `${base}/${d.name}`, name: d.name, file, withFiles, link: null })));
+    for (const g of own) if (g) here.set(g.name.toLowerCase(), g);     // the .mdp's own over its links'
+    for (const [k, g] of here) byName.set(k, g);                         // a nearer .mdp over a parent
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Why a guide cannot be changed here — it is read through a git link —, else null. `what` =
+ *  'skill' or 'paradigm'; the words say where it is changed and how to make one's own copy. */
+function linkedGuideRefusal(g, what = 'skill') {
+  if (!g || !g.link) return null;
+  const tool = what === 'paradigm' ? 'write_paradigm' : 'write_skill';
+  return `The ${what} "${g.name}" is read through the git link ${g.link} (${g.readOnly || 'read only'}): MDP never changes it. Change it where the repository is kept${g.web ? ` (its page: ${g.web})` : ''} — e.g. the KJPortal skill library, or a clone of the repository pushed with your git tool. To change it for these decks only, ${tool} with "dir" (the folder whose .mdp holds the link, or a nearer one) writes your own copy, which replaces the linked one of the same name.`;
 }
 
 /** Every skill available to a deck whose `.mdp` chain is `chain` (root→nearest),
@@ -275,8 +331,8 @@ async function listGuides(chain, resolveTarget, vfs, { withFiles = false, sub = 
  *  the author's skills were moved into paradigms under the same names, and the old
  *  copies stay for older MDPs — read twice, every rule would count double);
  *  `withShadowed` keeps them, marked `shadowedBy` (the paradigm's path). */
-async function listSkills(chain, resolveTarget, vfs, { withFiles = false, withShadowed = false } = {}) {
-  const skills = await listGuides(chain, resolveTarget, vfs, { withFiles, sub: 'skills', file: SKILL_FILE });
+async function listSkills(chain, resolveTarget, vfs, { withFiles = false, withShadowed = false, links = null } = {}) {
+  const skills = await listGuides(chain, resolveTarget, vfs, { withFiles, sub: 'skills', file: SKILL_FILE, links });
   if (!skills.length) return skills;
   const paradigms = await listGuides(chain, resolveTarget, vfs, { sub: PARADIGM_DIR, file: PARADIGM_FILE });
   if (!paradigms.length) return skills;
@@ -334,8 +390,9 @@ async function movedSkillsChanged(chain, resolveTarget, vfs) {
   ]);
   const out = [];
   for (const sk of olds) {
+    if (sk.link) continue;                     // read through a git link: no old copy of anything
     const par = findSkill(pars, sk.name);
-    if (!par) continue;
+    if (!par || par.link) continue;
     const changed = await movedSkillChanges(vfs, resolveTarget, sk.dir, par.dir);
     if (changed.length) out.push({ name: sk.name, paradigm: par.path, skill: sk.dir, changed });
   }
@@ -381,6 +438,7 @@ async function readSkillFile(skill, file, resolveTarget, vfs) {
 
 module.exports = {
   listSkills, listGuides, listSkillFiles, findSkill, readSkillFile, checkSkillFilePath, isSkillTextFile, PARADIGM_DIR, PARADIGM_FILE,
+  linkedGuideRefusal,
   movedSkillChanges, movedSkillsChanged, movedSkillNote,
   parseSkill, parseFrontmatter, extractChecklist, isChecklistHeading, SKILL_FILE, NAME_RE,
   splitFrontmatter, strayFrontmatter, strayProblem, setFrontmatterLine, yamlScalar,

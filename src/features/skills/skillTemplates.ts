@@ -128,3 +128,6 @@ export function setFrontmatterScalar(text: string, key: string, value: string | 
   }
   return (bom ? '\uFEFF' : '') + (crlf ? out.replace(/\n/g, '\r\n') : out);
 }
+
+/** A git link's name as the file tree shows it (no `.mdpgitrepos`): a skill or paradigm read through one. */
+export const gitLinkName = (link: string) => (link.split('/').pop() || link).replace(/\.mdpgitrepos$/i, '');

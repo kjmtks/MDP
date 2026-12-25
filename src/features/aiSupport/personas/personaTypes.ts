@@ -86,6 +86,10 @@ export interface Paradigm {
   text?: string;
   /** the skill it was moved from still has files changed after the move (an older MDP wrote them) */
   oldSkillChanged?: { skill: string; changed: string[]; note: string };
+  /** read through this git link (`<cdir>/paradigm/<x>.mdpgitrepos`): read only */
+  link?: string;
+  readOnly?: string;
+  web?: string;
 }
 
 export interface PlanTarget { name: string; target: number; targetFrom?: 'persona' }

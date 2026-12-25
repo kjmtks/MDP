@@ -131,7 +131,12 @@ function createAiTools(h) {
     if (typeof p.dir === 'string') cdir = cdirOf(p.dir);
     else cdir = found ? found.configDir : chain[chain.length - 1] || '.mdp';
     let current = found && found.configDir === cdir ? found : null;
-    if (!current && typeof p.dir === 'string' && !chain.includes(cdir)) current = skills.findSkill(await svc.listParadigms([cdir], true), name) || null;
+    // one read through a git link is never changed in place; `dir` writes the .mdp's own copy
+    if (current && current.link && typeof p.dir === 'string') current = null;
+    if (!current && typeof p.dir === 'string' && !chain.includes(cdir)) {
+      current = skills.findSkill(await svc.listParadigms([cdir], true), name) || null;
+      if (current && current.link) current = null;
+    }
     const folder = current ? current.name : name;
     return { deckPath, chain, svc, name: folder, cdir, dir: `${cdir}/${skills.PARADIGM_DIR}/${folder}`, current, other: found && !current ? found : null };
   }
@@ -352,7 +357,7 @@ function createAiTools(h) {
         const movedOf = (x) => moved.find((m) => m.paradigm === x.path);
         return {
           scope: chain,
-          paradigms: list.map((x) => ({ name: x.name, ...(x.title ? { title: x.title } : {}), description: x.description, ...(x.always ? { always: true } : {}), path: x.path, ...(x.files.length ? { files: x.files } : {}), ...(x.problem ? { problem: x.problem } : {}), ...(movedOf(x) ? { warning: skills.movedSkillNote(movedOf(x)) } : {}) })),
+          paradigms: list.map((x) => ({ name: x.name, ...(x.title ? { title: x.title } : {}), description: x.description, ...(x.always ? { always: true } : {}), path: x.path, ...(x.link ? { link: x.link, readOnly: true } : {}), ...(x.files.length ? { files: x.files } : {}), ...(x.problem ? { problem: x.problem } : {}), ...(movedOf(x) ? { warning: skills.movedSkillNote(movedOf(x)) } : {}) })),
           note: list.length
             ? 'SLIDE PARADIGMS are the author\'s ways of making a kind of slide (a derivation, an exercise, a case, a conference talk …). `always` ones apply to every slide of these decks (their text is in the slide spec); the others apply where the deck names them (`<!-- @paradigm a, b -->` on the meta page for the whole deck, on a slide for that slide — set_slide_plan). Read one with get_paradigm before writing the slides it applies to.'
             : 'This folder has no slide paradigms (.mdp/paradigm/<name>/PARADIGM.md). Its slide skills (get_skill) are the guides.',
@@ -369,12 +374,14 @@ function createAiTools(h) {
         return {
           name: s.name, ...(s.title ? { title: s.title } : {}), description: s.description, ...(s.always ? { always: true } : {}),
           path: s.path, from: s.configDir, ...(s.problem ? { problem: s.problem } : {}), ...(moved ? { warning: skills.movedSkillNote(moved) } : {}),
+          ...(s.link ? { link: s.link, readOnly: s.readOnly, ...(s.web ? { web: s.web } : {}), readOnlyNote: 'Read through a git link (a repository): MDP never changes it; write_paradigm with "dir" writes a copy of your own that replaces it for the decks beneath.' } : {}),
           content: s.body, ...(s.checklist.length ? { checklist: s.checklist } : {}), ...(files.length ? { files } : {}),
           note: `The author's way of making these slides — follow it on every slide it applies to (where it disagrees with the generic spec, it wins; the file format does not change).${files.length ? ' Reference files: get_paradigm(name, file).' : ''}`,
         };
       }
       case 'write_paradigm': {
         const t = await paradigmIn(baseDir, p);
+        if (t.current && t.current.link) throw new Error(skills.linkedGuideRefusal(t.current, 'paradigm'));
         const content = String(p.content ?? '').replace(/\r\n?/g, '\n');
         if (!content.trim()) throw new Error('"content" is required.');
         return withDeckLock(`${wsKeyOf(baseDir)}\u0000paradigm:${t.dir}`, async () => {
@@ -412,6 +419,8 @@ function createAiTools(h) {
       }
       case 'patch_paradigm': {
         const t = await paradigmIn(baseDir, p);
+        if (t.current && t.current.link) throw new Error(skills.linkedGuideRefusal(t.current, 'paradigm'));
+        if (!t.current && t.other && t.other.link) throw new Error(`No paradigm "${p.name}" of ${t.cdir}'s own — the one there is read through the git link ${t.other.link} and cannot be changed here. write_paradigm with this "dir" makes a copy of your own to change.`);
         if (!t.current) throw new Error(`No paradigm "${p.name}" in ${t.cdir}${t.other ? ` (there is one in ${t.other.configDir} — omit "dir" to edit that one)` : ''}. Create it with write_paradigm.`);
         const file = p.file && String(p.file) !== skills.PARADIGM_FILE ? skills.checkSkillFilePath(p.file) : skills.PARADIGM_FILE;
         const isMain = file === skills.PARADIGM_FILE;
@@ -444,6 +453,7 @@ function createAiTools(h) {
       }
       case 'delete_paradigm': {
         const t = await paradigmIn(baseDir, p);
+        if (t.current && t.current.link) throw new Error(`${skills.linkedGuideRefusal(t.current, 'paradigm')} To stop reading the repository's paradigms here, the link file ${t.current.link} is removed — the person's to do in MDP.`);
         if (!t.current) throw new Error(`No paradigm "${p.name}" in ${t.cdir}.`);
         if (p.file && String(p.file) !== skills.PARADIGM_FILE) {
           const rel = skills.checkSkillFilePath(p.file);

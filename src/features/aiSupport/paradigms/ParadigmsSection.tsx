@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
-import { Button, Checkbox, CircularProgress, FormControlLabel, TextField } from '@mui/material';
+import { Button, Checkbox, CircularProgress, FormControlLabel, IconButton, TextField, Tooltip } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { apiClient } from '../../../api/apiClient';
 import { notify, reportError } from '../../../components/error/errorReporter';
 import { setFrontmatterScalar } from '../../skills/skillTemplates';
 import { announceAiChange } from '../aiEvents';
 import { useParadigmList } from '../personas/usePersonas';
 import type { Paradigm } from '../personas/personaTypes';
+import { readOnlyWhy } from '../story/storyText';
+import { gitLinkName } from '../../skills/skillTemplates';
 import { t, tRich, useLang } from '../../../i18n';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -15,7 +19,7 @@ const fieldSx = {
   '& .MuiInputLabel-root': { color: 'var(--app-text-muted)', fontSize: '0.8rem' },
   '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--app-border-subtle)' },
 };
-const linkBtn = { textTransform: 'none' as const, minWidth: 0, color: 'var(--app-text-muted)', fontSize: 12 };
+const linkBtn = { textTransform: 'none' as const, minWidth: 0, color: 'var(--app-text-muted)', fontSize: 12, whiteSpace: 'nowrap' as const, flexShrink: 0 };
 
 /** "Slide paradigms (this folder)" in the AI Folder panel: the ways of making slides
  *  (a lecture's, a conference talk's, a derivation's…) that a deck assigns to its
@@ -67,11 +71,15 @@ export const ParadigmsSection: React.FC<{ configDir: string; chain: string[]; on
       ) : (
         <div className="mdp-ai-card" style={{ padding: 0 }}>
           {paradigms.map((p) => {
-            const mine = p.configDir === configDir;
+            // one read through a git link is read only: no "always" switch, no Remove
+            const mine = p.configDir === configDir && !p.link;
             return (
               <div key={p.path} style={{ padding: '5px 9px', borderBottom: '1px solid var(--app-border-subtle)' }} data-paradigm={p.name}>
                 <div className="mdp-ai-row" style={{ gap: 8 }}>
-                  <span style={{ fontWeight: 700, minWidth: 110 }}>{p.name}</span>
+                  <span style={{ fontWeight: 700, minWidth: 110, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    {p.name}
+                    {p.link && <Tooltip title={t('Read only here: {why}', { why: readOnlyWhy(p.readOnly || '') })}><LockOutlinedIcon sx={{ fontSize: 13 }} data-chip="read-only" /></Tooltip>}
+                  </span>
                   {mine ? (
                     <label className="mdp-ai-hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, cursor: 'pointer' }}>
                       <input type="checkbox" checked={p.always} disabled={busy} onChange={(e) => void setAlways(p, e.target.checked)} data-act="always" /> {t('always')}
@@ -79,12 +87,14 @@ export const ParadigmsSection: React.FC<{ configDir: string; chain: string[]; on
                   ) : <span className="mdp-ai-hint">{p.always ? t('always') : ''}</span>}
                   <span className="mdp-ai-hint" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {[
-                      mine ? t('this folder') : t('from {configDir}', { configDir: p.configDir }),
+                      p.link ? t('from the git link {name}', { name: gitLinkName(p.link) }) : '',
+                      mine ? t('this folder') : p.link && p.configDir === configDir ? '' : t('from {configDir}', { configDir: p.configDir }),
                       p.checklist ? (p.checklist > 1 ? t('{n} checklist items', { n: p.checklist }) : t('{n} checklist item', { n: p.checklist })) : '',
                       p.files && p.files.length ? (p.files.length > 1 ? t('{n} files', { n: p.files.length }) : t('{n} file', { n: p.files.length })) : '',
                     ].filter(Boolean).join(' — ')}
                   </span>
                   {onOpenFile && <Button size="small" onClick={() => onOpenFile(p.path)} sx={linkBtn}>{t('Open')}</Button>}
+                  {p.web && <Tooltip title={t('Open on the web')}><IconButton size="small" component="a" href={p.web} target="_blank" rel="noopener noreferrer" aria-label={t('Open on the web')} sx={{ color: 'var(--app-text-muted)' }} data-act="web"><OpenInNewIcon sx={{ fontSize: 15 }} /></IconButton></Tooltip>}
                   {mine && <Button size="small" disabled={busy} onClick={() => void remove(p)} sx={linkBtn}>{t('Remove')}</Button>}
                 </div>
                 <div className="mdp-ai-hint" style={{ color: p.problem || !p.description ? 'var(--app-danger, #e57373)' : undefined }}>

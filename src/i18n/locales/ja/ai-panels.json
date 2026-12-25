@@ -1279,5 +1279,6 @@
   "A copy in {nearest}/personas/ to change; this deck still uses the file its @personas names until that is changed": "{nearest}/personas/ に変更用のコピーを作ります．@personas を変えるまで，このデッキは名指したファイルを使います",
   "This deck has no personas yet. <0>Make them or add persona files in Personas</0>.": "このデッキにはまだペルソナがありません．<0>ペルソナのパネルで作るか，ペルソナのファイルを足す</0>",
   "Personas from <0>@personas</0>: {entries}": "<0>@personas</0> からのペルソナ：{entries}",
-  "Read only here: {why}.": "ここでは読むだけです：{why}．"
+  "Read only here: {why}.": "ここでは読むだけです：{why}．",
+  "from the git link {name}": "git リンク {name} から"
 }

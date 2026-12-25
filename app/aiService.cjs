@@ -399,9 +399,13 @@ function createAiService(io) {
   const listParadigms = (dirs, withFiles) => skills.listGuides(Array.isArray(dirs) && dirs.length ? dirs : ['.mdp'], R, vfs, { withFiles: !!withFiles, sub: PARADIGM_DIR, file: PARADIGM_FILE });
   function paradigmDirOf(path) {
     const m = /^(.*?\.mdp)\/paradigm\/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?:\/PARADIGM\.md)?$/.exec(String(path || ''));
-    if (!m) throw new Error('Not a paradigm: <folder>/.mdp/paradigm/<name>[/PARADIGM.md].');
-    return { cdir: m[1], name: m[2], dir: `${m[1]}/paradigm/${m[2]}` };
+    if (m) return { cdir: m[1], name: m[2], dir: `${m[1]}/paradigm/${m[2]}` };
+    // one read through a git link in the paradigm folder (skills.cjs listGuides): read only
+    const g = /^(.*?\.mdp)\/paradigm\/([^/]+\.mdpgitrepos)\/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?:\/PARADIGM\.md)?$/i.exec(String(path || ''));
+    if (g) return { cdir: g[1], name: g[3], dir: `${g[1]}/paradigm/${g[2]}/${g[3]}`, link: `${g[1]}/paradigm/${g[2]}` };
+    throw new Error('Not a paradigm: <folder>/.mdp/paradigm/<name>[/PARADIGM.md].');
   }
+  const linkedOf = (p) => (p.link ? { link: p.link, readOnly: p.readOnly || 'read through a git link', ...(p.web ? { web: p.web } : {}) } : {});
   const paradigmOps = {
     async list(req) {
       const dirs = Array.isArray(req.dirs) && req.dirs.length ? req.dirs : ['.mdp'];
@@ -411,7 +415,7 @@ function createAiService(io) {
         req.moved ? skills.movedSkillsChanged(dirs, R, vfs).catch(() => []) : Promise.resolve([]),
       ]);
       const movedOf = (p) => moved.find((m) => m.paradigm === p.path);
-      return { paradigms: list.map((p) => ({ name: p.name, ...(p.title ? { title: p.title } : {}), description: p.description, always: p.always, path: p.path, dir: p.dir, configDir: p.configDir, ...(p.files ? { files: p.files } : {}), ...(p.problem ? { problem: p.problem } : {}), checklist: p.checklist.length, ...(movedOf(p) ? { oldSkillChanged: { skill: movedOf(p).skill, changed: movedOf(p).changed, note: skills.movedSkillNote(movedOf(p)) } } : {}), ...(req.withBody === 'all' || (req.withBody && p.always) ? { body: p.body } : {}) })) };
+      return { paradigms: list.map((p) => ({ name: p.name, ...(p.title ? { title: p.title } : {}), description: p.description, always: p.always, path: p.path, dir: p.dir, configDir: p.configDir, ...linkedOf(p), ...(p.files ? { files: p.files } : {}), ...(p.problem ? { problem: p.problem } : {}), checklist: p.checklist.length, ...(movedOf(p) ? { oldSkillChanged: { skill: movedOf(p).skill, changed: movedOf(p).changed, note: skills.movedSkillNote(movedOf(p)) } } : {}), ...(req.withBody === 'all' || (req.withBody && p.always) ? { body: p.body } : {}) })) };
     },
     async get(req) {
       let p;
@@ -419,6 +423,12 @@ function createAiService(io) {
         const d = paradigmDirOf(req.path);
         const text = await readText(`${d.dir}/${PARADIGM_FILE}`);
         p = { ...skills.parseSkill(text, d.name), path: `${d.dir}/${PARADIGM_FILE}`, dir: d.dir, configDir: d.cdir };
+        if (d.link) {
+          const t = R(d.dir);
+          const why = typeof vfs.readOnlyReasonOf === 'function' ? await Promise.resolve(vfs.readOnlyReasonOf(t)).catch(() => null) : null;
+          const web = typeof vfs.webUrlOf === 'function' ? await Promise.resolve(vfs.webUrlOf(t)).catch(() => null) : null;
+          Object.assign(p, { link: d.link, readOnly: why || 'read through a git link', ...(web ? { web } : {}) });
+        }
       } else {
         p = skills.findSkill(await listParadigms(req.dirs), req.name);
         if (!p) throw new Error(`No slide paradigm "${req.name}" for this folder.`);
@@ -443,6 +453,7 @@ function createAiService(io) {
     },
     async save(req) {
       const d = paradigmDirOf(req.path);
+      if (d.link) throw new Error(skills.linkedGuideRefusal({ name: d.name, link: d.link }, 'paradigm'));
       const path = `${d.dir}/${PARADIGM_FILE}`;
       const text = String(req.text == null ? '' : req.text);
       const parsed = skills.parseSkill(text, d.name);
@@ -457,6 +468,7 @@ function createAiService(io) {
     },
     async remove(req) {
       const d = paradigmDirOf(req.path);
+      if (d.link) throw new Error(skills.linkedGuideRefusal({ name: d.name, link: d.link }, 'paradigm'));
       const p = await paradigmOps.get({ path: d.dir });
       const files = [PARADIGM_FILE, ...p.files].map((f) => `${d.dir}/${f}`);
       const backups = await backup(files, true);

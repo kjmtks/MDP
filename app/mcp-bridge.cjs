@@ -219,12 +219,17 @@ async function skillTarget(baseDir, p, { withShadowed = false } = {}) {
     configDir = found ? found.configDir : chain[chain.length - 1];
   }
   let current = found && found.configDir === configDir ? found : null;
+  // A skill read through a git link (skills.cjs listGuides) is never changed in place: the
+  // writers refuse it — unless `dir` is given, which writes the .mdp's OWN copy (it replaces
+  // the linked one of the same name for the decks beneath).
+  if (current && current.link && typeof p.dir === 'string') current = null;
   // `dir` may name a .mdp that is NOT in the active deck's chain: the skill is then looked up
   // in that .mdp itself (2026-11-13: with a trial deck under @homes active, a reference file
   // for lectures/.mdp's lecture-exemplar was refused — "does not exist … write its SKILL.md
   // first" — although its SKILL.md had just been written there with the same `dir`).
   if (!current && typeof p.dir === 'string' && !chain.includes(configDir)) {
     current = skillsLib.findSkill(withShadowed ? await skillsLib.listSkills([configDir], readerOf(baseDir), mdplink, { withShadowed: true }).catch(() => []) : await skillsForChain(baseDir, [configDir]), name) || null;
+    if (current && current.link) current = null;
   }
   const folder = current ? current.name : name;
   return { name: folder, dir: `${configDir}/skills/${folder}`, configDir, chain, current, other: found && !current ? found : null };
@@ -2013,14 +2018,16 @@ async function callToolInner(method, p, baseDir) {
       // → that skill's guide + checklist + reference files; name + file → one file.
       const deckPath = p.deck ? requireDeckPath(p.deck) : await activeDeckPath(baseDir).catch(() => '');
       const chain = await mdpChainDirs(baseDir, deckPath);
-      const skills = await skillsLib.listSkills(chain, readerOf(baseDir), mdplink);
+      const links = [];
+      const skills = await skillsLib.listSkills(chain, readerOf(baseDir), mdplink, { links });
       if (!p.name) {
-        const pars = await paradigmsForChain(baseDir, chain);
-        const line = (s) => ({ name: s.name, ...(s.title ? { title: s.title } : {}), description: s.description, ...(s.always ? { always: true } : {}), path: s.path, ...(s.problem ? { problem: s.problem } : {}) });
+        const pars = await skillsLib.listGuides(chain, readerOf(baseDir), mdplink, { sub: skillsLib.PARADIGM_DIR, file: skillsLib.PARADIGM_FILE, links }).catch(() => []);
+        const line = (s) => ({ name: s.name, ...(s.title ? { title: s.title } : {}), description: s.description, ...(s.always ? { always: true } : {}), path: s.path, ...(s.link ? { link: s.link, readOnly: true } : {}), ...(s.problem ? { problem: s.problem } : {}) });
         return {
           scope: chain,
           skills: skills.map(line),
           ...(pars.length ? { paradigms: pars.map(line) } : {}),
+          ...(links.length ? { gitLinks: links, gitLinksNote: 'Skills (and paradigms) with `link` are read through a git link in the .mdp (a repository, e.g. a KJPortal project\'s skill library): read them like any other; they are changed where the repository is kept, never here. A link with `error` could not be read now — its skills are missing from this list.' } : {}),
           note: skills.length || pars.length
             ? `Read the ${pars.length ? 'skills and slide paradigms' : 'skills'} that fit the task with get_skill(name) before writing; \`always\` ones are already in get_slide_spec.${pars.length ? ' A SLIDE PARADIGM is the author\'s way of making a kind of slide (get_skill(name) reads it as well as get_paradigm(name)): `always` ones apply to every slide, the others where the deck\'s @paradigm names them — one that fits a deck without being named still applies: read it, and name it on the meta page (set_slide_plan).' : ''}`
             : 'This folder has no slide skills (.mdp/skills/<name>/SKILL.md) and no slide paradigms (.mdp/paradigm/<name>/PARADIGM.md). The generic rules of get_slide_spec apply.',
@@ -2053,6 +2060,7 @@ async function callToolInner(method, p, baseDir) {
         name: s.name, ...(s.title ? { title: s.title } : {}),
         description: s.description, ...(s.always ? { always: true } : {}),
         path: s.path, from: s.configDir,
+        ...(s.link ? { link: s.link, readOnly: s.readOnly, ...(s.web ? { web: s.web } : {}), readOnlyNote: 'Read through a git link (a repository): MDP never changes it — patch_skill / write_skill refuse it; it is changed where the repository is kept. write_skill with "dir" writes a copy of your own that replaces it for the decks beneath.' } : {}),
         ...(s.problem ? { problem: s.problem } : {}),
         content: s.body,
         ...(s.checklist.length ? { checklist: s.checklist } : {}),
@@ -2065,8 +2073,11 @@ async function callToolInner(method, p, baseDir) {
       // Create or replace a skill's SKILL.md (or, with `file`, one of its reference
       // files). `content` is the Markdown body — or a whole SKILL.md with frontmatter.
       const moved = await paradigmOfSkill(baseDir, p);
+      // a paradigm read through a git link is not written in place ("dir" writes one's own copy)
+      if (moved && moved.link && typeof p.dir !== 'string') throw new Error(skillsLib.linkedGuideRefusal(moved, 'paradigm'));
       if (moved) return await skillViaParadigm(baseDir, 'write_paradigm', p, moved);
       const t = await skillTarget(baseDir, p);
+      if (t.current && t.current.link) throw new Error(skillsLib.linkedGuideRefusal(t.current));
       const content = String(p.content ?? '').replace(/\r\n?/g, '\n');
       if (!content.trim()) throw new Error('"content" is required.');
       return await withDeckLock(`${wsKeyOf(baseDir)}\u0000skill:${t.dir}`, async () => {
@@ -2107,7 +2118,9 @@ async function callToolInner(method, p, baseDir) {
           ...(backups[0] ? { backup: backups[0] } : {}),
           ...(renamed ? { renamed: `frontmatter name set to the folder name "${t.name}"` } : {}),
           ...(parsed.checklist.length ? {} : { hint: 'Add a "## Checklist" section of yes/no items — check_deck / verify:true hand it back for review.' }),
-          ...(t.other ? { alsoIn: `A skill "${t.other.name}" also exists in ${t.other.configDir}; for each deck the nearer .mdp's copy wins.` } : {}),
+          ...(t.other ? { alsoIn: t.other.link && t.other.configDir === t.configDir
+            ? `The skill "${t.other.name}" read through the git link ${t.other.link} is replaced by this copy for the decks beneath (the .mdp's own skill wins over its links').`
+            : `A skill "${t.other.name}" also exists in ${t.other.configDir}${t.other.link ? ` (through the git link ${t.other.link})` : ''}; for each deck the nearer .mdp's copy wins.` } : {}),
           note: 'Decks beneath this folder now get it in their slide spec.',
         };
       });
@@ -2117,9 +2130,12 @@ async function callToolInner(method, p, baseDir) {
       // patch_deck), `append` lines under a heading (the way to add a rule), and the
       // frontmatter `description` / `always`.
       const moved = await paradigmOfSkill(baseDir, p);
+      if (moved && moved.link && typeof p.dir !== 'string') throw new Error(skillsLib.linkedGuideRefusal(moved, 'paradigm'));
       if (moved) return await skillViaParadigm(baseDir, 'patch_paradigm', p, moved);
       const t = await skillTarget(baseDir, p);
+      if (t.current && t.current.link) throw new Error(skillsLib.linkedGuideRefusal(t.current));
       if (!t.current) {
+        if (t.other && t.other.link) throw new Error(`No skill "${String(p.name)}" of ${t.configDir}'s own — the one there is read through the git link ${t.other.link} and cannot be changed here. write_skill with this "dir" makes a copy of your own to change.`);
         throw new Error(`No skill "${String(p.name)}" in ${t.configDir}${t.other ? ` (there is one in ${t.other.configDir} — omit "dir" to edit that one)` : ''}. Create it with write_skill.`);
       }
       const file = p.file && String(p.file) !== skillsLib.SKILL_FILE ? skillsLib.checkSkillFilePath(p.file) : skillsLib.SKILL_FILE;
@@ -2164,6 +2180,7 @@ async function callToolInner(method, p, baseDir) {
       // tool never waits for the person); everything removed is backed up first. The old
       // copy of a skill that became a slide paradigm can be removed too (the paradigm stays).
       const t = await skillTarget(baseDir, p, { withShadowed: true });
+      if (t.current && t.current.link) throw new Error(`${skillsLib.linkedGuideRefusal(t.current)} To stop reading the repository's skills here, the link file ${t.current.link} is removed — the person's to do in MDP.`);
       const movedTo = await paradigmOfSkill(baseDir, p);
       if (!t.current) {
         if (movedTo) throw new Error(`"${String(p.name)}" is a SLIDE PARADIGM now (${movedTo.path}) and has no old skill copy here — delete_paradigm removes the paradigm.`);
