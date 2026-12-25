@@ -26,6 +26,7 @@ const personaChecks = require('./personaChecks.cjs');
 const strategy = require('./strategy.cjs');
 const { flowStatus } = require('./storyFlow.cjs');
 const kgSeen = require('./kgSeen.cjs');
+const linkOffer = require('./linkOffer.cjs');
 
 const BOM = '\uFEFF';
 /** A lock key for a resolved target (app/mdplink.cjs resolve): its local path, or the
@@ -581,6 +582,28 @@ function createStoryService(io) {
 
   // ---- knowledge graphs
 
+  /** The knowledge graphs inside the git links a deck's folders can see (2026-12-25, the
+   *  author: どの知識グラフを使うかを UI で選んでデッキに書き込む): the links at the workspace
+   *  root, directly in each `.mdp` of `dirs` and in each such `.mdp`'s folder (app/linkOffer.cjs)
+   *  — the file tree lists a link's contents only once it is opened, so the Story panel's
+   *  Attach asks here. → {libraries: [{link, name, place, files: [workspace paths], web?,
+   *  truncated?} | {link, name, place, error}]} — a link without a graph is left out. */
+  async function kgOffer(dirs) {
+    if (!io.list) return { libraries: [] };
+    const list = (rel) => io.list(rel);
+    const links = await linkOffer.gitLinksIn(linkOffer.linkPlaces(Array.isArray(dirs) ? dirs : []), list);
+    const libraries = [];
+    for (const l of links) {
+      let found;
+      try { found = await linkOffer.filesUnder(l.path, list, /\.kg\.json$/i); }
+      catch (e) { libraries.push({ link: l.path, name: l.name, place: l.place, error: String((e && e.message) || e).slice(0, 300) }); continue; }
+      if (!found.files.length) continue;
+      const web = await webOf(l.path);
+      libraries.push({ link: l.path, name: l.name, place: l.place, files: found.files, ...(web ? { web } : {}), ...(found.truncated ? { truncated: true } : {}) });
+    }
+    return { libraries };
+  }
+
   async function kgView(path0, opts = {}) {
     const path = kgRel(path0);
     const f = typeof opts.text === 'string' ? formatOf(opts.text) : await readFmt(path);
@@ -934,6 +957,7 @@ function createStoryService(io) {
       case 'kgApply': return kgApply(r.path, r.ops, { expect: r.expect, create: !!r.create, label: r.label, lang: r.lang });
       case 'kgWrite': return kgWrite(r.path, r.text, r.expect);
       case 'kgRelative': return { path: story.relativeKgPath(deckRel(r.deckPath), kgRel(r.path)) };
+      case 'kgOffer': return kgOffer(r.dirs);
       case 'kgChecks': return kgChecks(r.path, r.run);
       case 'kgCheckDecide': return kgCheckDecide(r.path, r.run, r.finding, r.status, r.note, 'person');
       case 'kgCheckApply': return kgCheckApply(r.path, r.run, r.finding, 'person');
@@ -943,7 +967,7 @@ function createStoryService(io) {
       case 'graph': return graphView(r.path, { text: r.text });
       case 'kgEdit': return kgEdit(r.path, r.text, r.ops);
       case 'kgCheckEdit': return kgCheckEdit(r.path, r.text, r.run, r.finding, r.act, r.note);
-      default: throw new Error(`storyCompute: unknown fn "${r.fn}" — view, summary, apply, retireFlow, positions, kgView, kgApply, kgWrite, kgRelative, kgChecks, kgCheckDecide, kgCheckApply, kgCheckRemove, kgSeen, graph, kgEdit, kgCheckEdit.`);
+      default: throw new Error(`storyCompute: unknown fn "${r.fn}" — view, summary, apply, retireFlow, positions, kgView, kgApply, kgWrite, kgRelative, kgOffer, kgChecks, kgCheckDecide, kgCheckApply, kgCheckRemove, kgSeen, graph, kgEdit, kgCheckEdit.`);
     }
   }
 

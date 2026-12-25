@@ -10,8 +10,8 @@ import { notify, reportError } from '../../../components/error/errorReporter';
 import { announceAiChange } from '../aiEvents';
 import { requestAiJob } from '../jobs/aiJobRequest';
 import { PersonaAvatar } from './PersonaAvatar';
-import { usePersonaList } from './usePersonas';
-import type { Persona, PersonaKind, PersonaList, PlanSetResult, ScaleMeasure } from './personaTypes';
+import { usePersonaLibraries, usePersonaList } from './usePersonas';
+import type { Persona, PersonaKind, PersonaList, PersonaSource, PlanSetResult, ScaleMeasure } from './personaTypes';
 import type { FileNode } from '../../../types';
 import { readOnlyWhy } from '../story/storyText';
 import './personas.css';
@@ -210,15 +210,20 @@ const OldFoldersNotice: React.FC<{ list: PersonaList }> = ({ list }) => {
 /** The deck's own personas: the persona files and folders its meta page names with
  *  `<!-- @personas … -->` (app/personas.cjs) — each entry with what it brought. Add one (a file
  *  or a folder; a git link is a folder too), or take one away: one change of the deck in the
- *  editor (Ctrl+Z takes it back). */
+ *  editor (Ctrl+Z takes it back). The persona LIBRARIES the deck's folders can see — git links at
+ *  the workspace root, in a `.mdp` of its chain or beside one (2026-12-25) — are offered with a
+ *  tick per folder and per persona (`LibraryPicker`). */
 const SourcesBox: React.FC<{ deck: string; list: PersonaList }> = ({ deck, list }) => {
   useLang();
   const ai = usePreview().aiSupport;
   const [adding, setAdding] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [value, setValue] = useState('');
   const tree = ai?.fileTree;
   const candidates = useMemo(() => personaCandidates(tree || []), [tree]);
   const sources = list.sources || [];
+  // what the deck's @personas itself gets wrong (an entry not found, two personas of one name)
+  const problems = (list.problems || []).filter((x) => !x.slide && /^@personas\b/.test(x.message)).map((x) => x.message);
   const change = async (req: { add?: { path: string; folder: boolean }[]; remove?: string[] }) => {
     const text = ai?.deckText();
     if (text == null) { notify(t('Open the deck in the editor to change its personas.')); return false; }
@@ -236,47 +241,177 @@ const SourcesBox: React.FC<{ deck: string; list: PersonaList }> = ({ deck, list 
     if (/\.md$/i.test(v) && folder) { notify(t('A persona file is named <name>.persona.md — or give a folder of them.')); return; }
     if (await change({ add: [{ path: v.replace(/\/+$/, ''), folder }] })) { setValue(''); setAdding(false); }
   };
-  if (!sources.length && !adding) {
-    return (
-      <div className="mdp-persona-sources empty" data-sources="0">
-        <span className="mdp-ai-hint">{tRich('This deck names no persona files (<0>@personas</0>).', { 0: <code /> })}</span>
-        {' '}<button type="button" className="mdp-ai-link" onClick={() => setAdding(true)} data-act="add-source">{t('Add personas to this deck…')}</button>
-      </div>
-    );
-  }
+  const actions = (
+    <span className="mdp-ai-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+      <button type="button" className="mdp-ai-link" onClick={() => setPicking((x) => !x)} data-act="pick-library" aria-expanded={picking}>
+        {picking ? t('Hide the persona libraries') : t('Choose from the persona libraries…')}
+      </button>
+      {!adding && <button type="button" className="mdp-ai-link" onClick={() => setAdding(true)} data-act="add-source">{t('Add a persona file or folder…')}</button>}
+    </span>
+  );
+  const adder = adding && (
+    <div className="mdp-ai-row" style={{ gap: 6, marginTop: 6, alignItems: 'flex-start' }}>
+      <Autocomplete freeSolo size="small" options={candidates} inputValue={value} onInputChange={(_, v) => setValue(v)} sx={{ flex: 1 }}
+        renderInput={(params) => (
+          <TextField {...params} label={t('A persona file or a folder of them')} placeholder="../聴衆/" sx={fieldSx}
+            helperText={t('A workspace path (a folder ends in /; a git link is a folder). Written from the deck\'s folder.')}
+            inputProps={{ ...params.inputProps, 'data-field': 'source' }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void add(); } }} />
+        )} />
+      <Button size="small" variant="contained" disabled={!value.trim()} onClick={() => void add()} sx={{ textTransform: 'none', mt: 0.3 }} data-act="add-source-ok">{t('Add')}</Button>
+      <Button size="small" onClick={() => { setAdding(false); setValue(''); }} sx={{ textTransform: 'none', mt: 0.3 }}>{t('Cancel')}</Button>
+    </div>
+  );
+  // The picker keeps its place in the tree whether or not the deck names anything yet: the first
+  // folder ticked must not remount it (its list would be read again and its open folders closed).
   return (
-    <div className="mdp-ai-card mdp-persona-sources" data-sources={sources.length}>
-      <div className="mdp-ai-section-title">{tRich('This deck\'s personas (<0>@personas</0>)', { 0: <code /> })}</div>
-      {sources.map((s) => (
-        <div key={s.entry} className={`mdp-persona-source${s.problem ? ' bad' : ''}`} data-source={s.entry}>
-          <div className="mdp-persona-source-head">
-            <code className="mdp-persona-source-entry">{s.entry}</code>
-            {s.readOnly && <Tooltip title={t('Read only here: {why}', { why: readOnlyWhy(s.readOnly) })}><LockOutlinedIcon sx={{ fontSize: 13 }} className="mdp-persona-lock" /></Tooltip>}
-            <div style={{ flex: 1 }} />
-            <Tooltip title={t('Take it out of the deck\'s @personas (the files stay)')}>
-              <IconButton size="small" onClick={() => void change({ remove: [s.entry] })} aria-label={t('Take {entry} out', { entry: s.entry })} data-act="remove-source"><CloseIcon sx={{ fontSize: 14 }} /></IconButton>
-            </Tooltip>
+    <div className={sources.length ? 'mdp-ai-card mdp-persona-sources' : 'mdp-persona-sources empty'} data-sources={sources.length}>
+      {!sources.length ? (
+        <>
+          <span className="mdp-ai-hint">{tRich('This deck names no persona files (<0>@personas</0>).', { 0: <code /> })}</span>
+          {' '}{actions}
+        </>
+      ) : (
+        <>
+        <div className="mdp-ai-section-title">{tRich('This deck\'s personas (<0>@personas</0>)', { 0: <code /> })}</div>
+        {sources.map((s) => (
+          <div key={s.entry} className={`mdp-persona-source${s.problem ? ' bad' : ''}`} data-source={s.entry}>
+            <div className="mdp-persona-source-head">
+              <code className="mdp-persona-source-entry">{s.entry}</code>
+              {s.readOnly && <Tooltip title={t('Read only here: {why}', { why: readOnlyWhy(s.readOnly) })}><LockOutlinedIcon sx={{ fontSize: 13 }} className="mdp-persona-lock" /></Tooltip>}
+              <div style={{ flex: 1 }} />
+              <Tooltip title={t('Take it out of the deck\'s @personas (the files stay)')}>
+                <IconButton size="small" onClick={() => void change({ remove: [s.entry] })} aria-label={t('Take {entry} out', { entry: s.entry })} data-act="remove-source"><CloseIcon sx={{ fontSize: 14 }} /></IconButton>
+              </Tooltip>
+            </div>
+            <div className="mdp-ai-hint mdp-persona-source-names">
+              {s.problem ? s.problem : (s.personas || []).map((x) => x.name).join(tc('list separator', ', ')) || t('none')}
+            </div>
           </div>
-          <div className="mdp-ai-hint mdp-persona-source-names">
-            {s.problem ? s.problem : (s.personas || []).map((x) => x.name).join(tc('list separator', ', ')) || t('none')}
-          </div>
+        ))}
+        {problems.map((m) => <div key={m} className="mdp-ai-hint mdp-persona-source-problem" data-part="sources-problem">⚠ {m}</div>)}
+        <div style={{ marginTop: 4 }}>{actions}</div>
+        </>
+      )}
+      {adder}
+      {picking && <LibraryPicker chain={list.chain} sources={sources} change={change} />}
+    </div>
+  );
+};
+
+/** The persona libraries (git links — a KJPortal project's persona library, a repository of
+ *  persona files) the deck's folders can see, each folder and each persona with a tick: a
+ *  folder ticked = the folder entry (every persona in it, those added later too), a persona
+ *  ticked = its file. A persona inside a ticked folder comes with it. A name two ticked entries
+ *  both bring is marked: the first entry's counts. */
+const LibraryPicker: React.FC<{
+  chain: string[];
+  sources: PersonaSource[];
+  change: (req: { add?: { path: string; folder: boolean }[]; remove?: string[] }) => Promise<boolean>;
+}> = ({ chain, sources, change }) => {
+  useLang();
+  const { libraries, error } = usePersonaLibraries(chain, true);
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const entryAt = (path: string) => sources.find((s) => s.path === path) || null;
+  // a persona of a name two of the deck's entries bring: the one used (`first`) and the one not
+  const twiceOf = new Map<string, 'used' | 'unused'>();
+  for (const s of sources) for (const x of s.shadowed || []) { twiceOf.set(x.path, 'unused'); if (!twiceOf.has(x.first)) twiceOf.set(x.first, 'used'); }
+  const toggle = async (path: string, folder: boolean, on: boolean, inside: string[] = []) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (on) {
+        // a folder ticked takes the place of its personas' own entries (they come with it)
+        const covered = folder ? sources.filter((s) => s.type === 'file' && s.path != null && inside.includes(s.path)).map((s) => s.entry) : [];
+        await change({ add: [{ path, folder }], ...(covered.length ? { remove: covered } : {}) });
+      } else {
+        const s = entryAt(path);
+        if (s) await change({ remove: [s.entry] });
+      }
+    } finally { setBusy(false); }
+  };
+  if (!libraries) return <div className="mdp-persona-libs" data-part="persona-libraries"><CircularProgress size={14} /></div>;
+  const usable = libraries.filter((l) => l.folders && l.folders.length);
+  return (
+    <div className="mdp-persona-libs" data-part="persona-libraries">
+      {error && <div className="mdp-ai-hint" style={{ color: 'var(--app-danger, #d32f2f)' }}>{error}</div>}
+      {!usable.length && !libraries.some((l) => l.error) && (
+        <div className="mdp-ai-hint">
+          {tRich('No persona library here. A git link (<0>name.mdpgitrepos</0>) to a repository of persona files — a KJPortal project\'s persona library — at the workspace root or in a <1>.mdp</1> is offered here.', { 0: <code />, 1: <code /> })}
+        </div>
+      )}
+      {libraries.filter((l) => l.error).map((l) => (
+        <div key={l.link} className="mdp-ai-hint" style={{ color: 'var(--app-warning, #b26a00)' }} data-library={l.link}>
+          {t('{name}: cannot be read now — {error}', { name: l.name, error: l.error || '' })}
         </div>
       ))}
-      {adding ? (
-        <div className="mdp-ai-row" style={{ gap: 6, marginTop: 6, alignItems: 'flex-start' }}>
-          <Autocomplete freeSolo size="small" options={candidates} inputValue={value} onInputChange={(_, v) => setValue(v)} sx={{ flex: 1 }}
-            renderInput={(params) => (
-              <TextField {...params} label={t('A persona file or a folder of them')} placeholder="../聴衆/" sx={fieldSx}
-                helperText={t('A workspace path (a folder ends in /; a git link is a folder). Written from the deck\'s folder.')}
-                inputProps={{ ...params.inputProps, 'data-field': 'source' }}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void add(); } }} />
-            )} />
-          <Button size="small" variant="contained" disabled={!value.trim()} onClick={() => void add()} sx={{ textTransform: 'none', mt: 0.3 }} data-act="add-source-ok">{t('Add')}</Button>
-          <Button size="small" onClick={() => { setAdding(false); setValue(''); }} sx={{ textTransform: 'none', mt: 0.3 }}>{t('Cancel')}</Button>
+      {usable.map((l) => (
+        <div key={l.link} className="mdp-persona-lib" data-library={l.link}>
+          <div className="mdp-persona-lib-head">
+            <LockOutlinedIcon sx={{ fontSize: 13 }} className="mdp-persona-lock" />
+            <span className="mdp-persona-lib-name" title={l.link}>{l.name}</span>
+            <span className="mdp-ai-muted mdp-persona-lib-place" title={l.link}>{l.place ? l.link : t('the workspace root')}</span>
+            <div style={{ flex: 1 }} />
+            {l.web && <a className="mdp-ai-link" href={l.web} target="_blank" rel="noopener noreferrer">{t('Open on the web')}</a>}
+          </div>
+          {(l.folders || []).map((f) => {
+            const folderEntry = entryAt(f.path);
+            const shown = open.has(f.path);
+            const label = f.rel || t('(the repository\'s root)');
+            const inside = f.personas.map((x) => x.path);
+            const audience = f.personas.filter((x) => x.kind === 'audience').length;
+            const presenter = f.personas.length - audience;
+            return (
+              <div key={f.path} className="mdp-persona-lib-folder" data-folder={f.rel}>
+                <div className="mdp-persona-lib-row">
+                  <Checkbox size="small" sx={{ p: 0.25 }} checked={!!folderEntry} disabled={busy}
+                    onChange={(e) => void toggle(f.path, true, e.target.checked, inside)}
+                    inputProps={{ 'aria-label': t('Use the folder {folder}', { folder: label }), ...({ 'data-act': 'pick-folder' } as Record<string, string>) }} />
+                  <button type="button" className="mdp-persona-lib-toggle" onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n; })} aria-expanded={shown} data-act="open-folder">
+                    <span aria-hidden>{shown ? '▾' : '▸'}</span> <span className="mdp-persona-lib-folder-name">{label}</span>
+                  </button>
+                  <span className="mdp-ai-muted">
+                    {[audience ? t('{n} audience', { n: audience }) : '', presenter ? t('{n} presenter', { n: presenter }) : ''].filter(Boolean).join(' · ')}
+                  </span>
+                </div>
+                {shown && f.personas.map((x) => {
+                  const fileEntry = entryAt(x.path);
+                  const viaFolder = !!folderEntry;
+                  const twice = twiceOf.get(x.path);
+                  return (
+                    <div key={x.path} className="mdp-persona-lib-persona" data-persona={x.name}>
+                      <Tooltip title={viaFolder ? t('Comes with the folder') : ''}>
+                        <span>
+                          <Checkbox size="small" sx={{ p: 0.25 }} checked={viaFolder || !!fileEntry} disabled={busy || viaFolder}
+                            onChange={(e) => void toggle(x.path, false, e.target.checked)}
+                            inputProps={{ 'aria-label': t('Use {name}', { name: x.title || x.name }), ...({ 'data-act': 'pick-persona' } as Record<string, string>) }} />
+                        </span>
+                      </Tooltip>
+                      <PersonaAvatar persona={x} size={20} />
+                      <span className="mdp-persona-lib-persona-text">
+                        <span className="mdp-persona-lib-persona-name">
+                          {x.title || x.name}
+                          <span className="mdp-ai-chip">{t(KIND_LABEL[x.kind])}</span>
+                          {x.primary && <span className="mdp-ai-chip" title={t('In a deck\'s default when the deck names it')}>{t('primary')}</span>}
+                          {twice && (
+                            <span className="mdp-ai-chip warn" data-chip="twice" data-used={twice}
+                              title={twice === 'used' ? t('Two of the deck\'s entries bring a persona of this name — this one counts (the first).') : t('Two of the deck\'s entries bring a persona of this name — this one is not used (the first counts).')}>
+                              {twice === 'used' ? t('twice · used') : t('twice · not used')}
+                            </span>
+                          )}
+                        </span>
+                        <span className="mdp-ai-hint">{x.summary || ''}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {l.truncated && <div className="mdp-ai-hint">{t('Only the first part of this library is listed.')}</div>}
         </div>
-      ) : (
-        <button type="button" className="mdp-ai-link" style={{ marginTop: 4 }} onClick={() => setAdding(true)} data-act="add-source">{t('Add personas to this deck…')}</button>
-      )}
+      ))}
     </div>
   );
 };

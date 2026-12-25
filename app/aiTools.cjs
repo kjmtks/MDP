@@ -307,7 +307,7 @@ function createAiTools(h) {
           ...(r.always.length ? { alwaysParadigms: r.always } : {}),
           personas: { audience: r.personas.audience.map((x) => ({ name: x.name, summary: x.summary, ...(x.target != null ? { target: x.target } : {}), ...(x.primary ? { primary: true } : {}), from: x.from })), presenter: r.personas.presenter.map((x) => ({ name: x.name, summary: x.summary, ...(x.target != null ? { target: x.target } : {}), from: x.from })), defaults: r.personas.defaults },
           ...(r.personas.problems ? { personaProblems: r.personas.problems } : {}),
-          paradigms: r.paradigms.map((x) => ({ name: x.name, description: x.description, ...(x.always ? { always: true } : {}) })),
+          paradigms: r.paradigms.map((x) => ({ name: x.name, description: x.description, ...(x.always ? { always: true } : {}), ...(x.kind === 'skill' ? { kind: 'skill' } : {}) })),
           ...(r.problems.length ? { problems: r.problems } : {}),
           note: `${PLAN_NOTE} ${SOURCES_NOTE} Change it with set_slide_plan (\`personas\` = the deck's @personas).`,
         };
@@ -366,7 +366,22 @@ function createAiTools(h) {
       case 'get_paradigm': {
         const t = await paradigmIn(baseDir, p);
         const s = t.current || t.other;
-        if (!s) throw new Error(`No slide paradigm "${p.name}" for this deck's folder.`);
+        if (!s) {
+          // a deck may name a slide SKILL of its folders in @paradigm too (it follows it then):
+          // read here as well, so what the deck names is always found
+          const sk = skills.findSkill(await skills.listSkills(t.chain, (rel) => vres(baseDir, rel), mdplink).catch(() => []), p.name);
+          if (!sk) throw new Error(`No slide paradigm or skill "${p.name}" for this deck's folder.`);
+          if (p.file) return { ...(await skills.readSkillFile(sk, p.file, (rel) => vres(baseDir, rel), mdplink)), skill: sk.name };
+          markSkillsRead(baseDir, [sk]);
+          const files = await skills.listSkillFiles(sk, (rel) => vres(baseDir, rel), mdplink);
+          return {
+            name: sk.name, skill: true, ...(sk.title ? { title: sk.title } : {}), description: sk.description, ...(sk.always ? { always: true } : {}),
+            path: sk.path, from: sk.configDir, ...(sk.problem ? { problem: sk.problem } : {}),
+            ...(sk.link ? { link: sk.link, readOnly: sk.readOnly, ...(sk.web ? { web: sk.web } : {}) } : {}),
+            content: sk.body, ...(sk.checklist.length ? { checklist: sk.checklist } : {}), ...(files.length ? { files } : {}),
+            note: `"${sk.name}" is a slide SKILL of this folder (get_skill reads it too). A deck that names it in @paradigm follows it on the pages it names it for.${files.length ? ' Reference files: get_paradigm(name, file) or get_skill(name, file).' : ''}`,
+          };
+        }
         if (p.file) return skills.readSkillFile(s, p.file, (rel) => vres(baseDir, rel), mdplink);
         markSkillsRead(baseDir, [s]);
         const files = await skills.listSkillFiles(s, (rel) => vres(baseDir, rel), mdplink);
@@ -596,25 +611,33 @@ function createAiTools(h) {
   }
 
   // For check_deck: the plan's problems (unknown names, numbers out of range) and the
-  // checklists of the paradigms in effect (always, or named by the deck / a slide).
+  // checklists of the paradigms in effect (always, or named by the deck / a slide). A SKILL the
+  // deck names (2026-12-25) is in effect where it names it: its checklist comes with check_deck's
+  // `skills` once it is read, so here it is only said when it has not been read yet.
   async function planReview(baseDir, deckPath, text) {
     const chain = await chainOf(baseDir, deckPath);
     const svc = serviceFor(baseDir);
-    const [v, pars] = await Promise.all([svc.compute({ area: 'plan', op: 'view', deck: deckPath, text, dirs: chain }), svc.listParadigms(chain)]);
+    const [v, guides] = await Promise.all([svc.compute({ area: 'plan', op: 'view', deck: deckPath, text, dirs: chain }), svc.listNamable(chain)]);
+    const pars = guides.filter((g) => g.kind === 'paradigm');
     const lc = (s) => String(s).toLowerCase();
     const slidesOf = (name) => v.slides.filter((s) => s.paradigms.some((n) => lc(n) === lc(name))).map((s) => s.slide);
     // a paradigm the AI read this session counts too (a skill moved into a paradigm was
     // picked by its description before; the deck may not name it yet)
     const inPlay = pars.filter((p) => p.always || slidesOf(p.name).length || skillWasRead(baseDir, p));
     const checklist = inPlay.filter((p) => p.checklist.length).map((p) => ({ paradigm: p.name, slides: p.always ? 'all' : slidesOf(p.name).length ? slidesOf(p.name) : 'read, not named by the deck', items: p.checklist }));
-    const unread = pars.filter((p) => !inPlay.includes(p)).map((p) => p.name);
+    // a deck that names its guides has chosen: the others are not offered (they were, one by
+    // one, for every deck beneath a folder with many paradigms)
+    const names = v.deck.paradigms != null || v.slides.some((s) => s.own && s.own.paradigms !== undefined);
+    const unread = names ? [] : pars.filter((p) => !inPlay.includes(p)).map((p) => p.name);
+    const namedSkills = guides.filter((g) => g.kind === 'skill' && slidesOf(g.name).length && !skillWasRead(baseDir, g)).map((g) => ({ skill: g.name, slides: slidesOf(g.name) }));
     const written = v.deck.audience != null || v.deck.presenter != null || v.deck.paradigms != null || v.slides.some((s) => Object.keys(s.own).length) || v.personas.sourcesWritten;
-    if (!checklist.length && !v.problems.length && !written && !unread.length) return null;
+    if (!checklist.length && !v.problems.length && !written && !unread.length && !namedSkills.length) return null;
     return {
       ...(v.problems.length ? { problems: v.problems } : {}),
       ...(v.personas.sourcesWritten ? { personaSources: v.personas.sources.map((x) => ({ entry: x.entry, ...(x.personas ? { personas: x.personas.length } : {}), ...(x.problem ? { problem: x.problem } : {}) })) } : {}),
       audience: v.deck.effective.audience, presenter: v.deck.effective.presenter,
       ...(checklist.length ? { checklist } : {}),
+      ...(namedSkills.length ? { unreadNamedSkills: namedSkills, unreadNamedSkillsNote: 'Slide skills this deck names in @paradigm that you have not read — read each with get_skill(name) and review those slides against its checklist (check_deck\'s skills.checklist carries it once read).' } : {}),
       ...(unread.length ? { unreadParadigms: unread, unreadNote: 'Slide paradigms of this folder that this deck does not name and you have not read — get_paradigm(name) and check whether they apply; one that does is named on the meta page (set_slide_plan).' } : {}),
       note: 'plan = the deck\'s @personas / @audience / @presenter-persona / @paradigm directives (get_slide_plan has every slide); review each slide against the checklists of the paradigms it follows.',
     };

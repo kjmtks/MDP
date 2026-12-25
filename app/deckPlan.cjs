@@ -305,7 +305,7 @@ function deckPlan(deckText, ctx = {}) {
   const checkNames = (slide, own) => {
     if (aud && Array.isArray(own.audience)) for (const a of own.audience) if (!findIn(aud, a.name)) problems.push({ slide, message: `@audience: no audience persona "${a.name}" for this deck (its folders' .mdp, its @personas)` });
     if (pres && own.presenter && own.presenter !== 'none' && !findIn(pres, own.presenter.name)) problems.push({ slide, message: `@presenter-persona: no presenter persona "${own.presenter.name}" for this deck (its folders' .mdp, its @personas)` });
-    if (pars && Array.isArray(own.paradigms)) for (const n of own.paradigms) if (!findIn(pars, n)) problems.push({ slide, message: `@paradigm: no slide paradigm "${n}" for this deck's folders` });
+    if (pars && Array.isArray(own.paradigms)) for (const n of own.paradigms) if (!findIn(pars, n)) problems.push({ slide, message: `@paradigm: no slide paradigm or skill "${n}" for this deck's folders` });
   };
   checkNames(0, meta);
   const defaults = ctx.defaults || {};

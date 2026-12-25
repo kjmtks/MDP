@@ -268,7 +268,7 @@ function relativeSource(deckPath, path, isFolder) {
  * The personas a deck can use: its folders' `.mdp`s (`chain`, root → nearest) and the
  * files and folders its `@personas` names (`deck` = {path, text}: the deck's workspace path —
  * its entries are read from its folder — and its text). → {audience, presenter (primary
- * first), sources: [{entry, path, type: 'file'|'folder', personas: [{name, kind}],
+ * first), sources: [{entry, path, type: 'file'|'folder', personas: [{name, kind}], shadowed?: [{name, kind, path, first}] (a name an earlier entry brought already: not used),
  * readOnly?, problem?, truncated?}], written (the deck writes @personas), problems:
  * [{slide?, message}]}. Each persona: the parsed fields + path, iconPath, from ('deck' or
  * its `.mdp`), configDir (a `.mdp`'s), source (the deck's entry), layout, legacy, readOnly,
@@ -352,7 +352,11 @@ async function listPool({ chain = [], deck = null } = {}, resolveTarget, vfs) {
         if (p.skip) { problems.push({ slide: 0, message: `@personas ${entry}: ${p.skip}` }); return; }
         const key = p.name.toLowerCase();
         const first = picked[p.kind].get(key);
-        if (first) { problems.push({ slide: 0, message: `@personas: ${p.path} is a second ${p.kind === 'presenter' ? 'presenter' : 'audience'} persona "${p.name}" (the first is ${first.path}, from ${first.source}) — the first counts` }); return; }
+        if (first) {
+          problems.push({ slide: 0, message: `@personas: ${p.path} is a second ${p.kind === 'presenter' ? 'presenter' : 'audience'} persona "${p.name}" (the first is ${first.path}, from ${first.source}) — the first counts` });
+          (src.shadowed || (src.shadowed = [])).push({ name: p.name, kind: p.kind, path: p.path, first: first.path });
+          return;
+        }
         picked[p.kind].set(key, p);
         src.personas.push({ name: p.name, kind: p.kind });
       });

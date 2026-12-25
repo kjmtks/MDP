@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AI_CHANGED_EVENT } from '../aiEvents';
-import { listPersonas, listParadigms } from './personaApi';
-import type { PersonaList, Paradigm } from './personaTypes';
+import { GIT_LINK_CHANGED_EVENT } from '../../fileTree/gitLinkPaths';
+import { listPersonas, listParadigms, listPersonaLibraries } from './personaApi';
+import type { PersonaList, Paradigm, PersonaLibrary } from './personaTypes';
 
 // a persona file anywhere, a `.mdp`'s personas/ (an icon too) and the older folders
 export const PERSONA_RE = /\.persona\.md$|(^|\/)\.mdp\/(personas|audience-persona|presenter-persona|audience)\//;
@@ -55,7 +56,33 @@ export function usePersonaList(dirs: string[], deck?: string | null, deckText?: 
     return () => { live = false; };
   }, [key, chainKey, deck, deckText, version]);
   const fresh = state.key === key;
-  return { list: fresh ? state.list : null, error: fresh ? state.error : null, version };
+  // While only the deck's @personas changed (a tick in the panel's picker), the last list stays
+  // until the new one is read: the panel must not empty itself (and lose its open picker) meanwhile.
+  const keep = !fresh && state.list != null && !!chainKey && state.key.startsWith(`${chainKey}\u0000${deck || ''}\u0000`);
+  return { list: fresh || keep ? state.list : null, error: fresh ? state.error : null, version };
+}
+
+/** The persona libraries (git links) a chain's folders can see, read again when a link shows a
+ *  new commit or a persona may have changed. `on` = load them at all (the picker is open). */
+export function usePersonaLibraries(dirs: string[], on: boolean): { libraries: PersonaLibrary[] | null; error: string | null } {
+  const key = on ? dirs.join('\n') : '';
+  const version = useAiChangeVersion(PERSONA_RE);
+  const [linkVersion, setLinkVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setLinkVersion((n) => n + 1);
+    window.addEventListener(GIT_LINK_CHANGED_EVENT, bump);
+    return () => window.removeEventListener(GIT_LINK_CHANGED_EVENT, bump);
+  }, []);
+  const [state, setState] = useState<{ key: string; libraries: PersonaLibrary[] | null; error: string | null }>({ key: '', libraries: null, error: null });
+  useEffect(() => {
+    if (!key) return undefined;
+    let live = true;
+    listPersonaLibraries(key.split('\n'))
+      .then((libraries) => { if (live) setState({ key, libraries, error: null }); })
+      .catch((e) => { if (live) setState({ key, libraries: [], error: e instanceof Error ? e.message : String(e) }); });
+    return () => { live = false; };
+  }, [key, version, linkVersion]);
+  return state.key === key ? { libraries: state.libraries, error: state.error } : { libraries: null, error: null };
 }
 
 /** The slide paradigms of a chain, read again when they change. */

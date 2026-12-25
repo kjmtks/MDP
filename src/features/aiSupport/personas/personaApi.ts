@@ -1,11 +1,15 @@
 import { apiClient } from '../../../api/apiClient';
-import type { PersonaList, Paradigm } from './personaTypes';
+import type { PersonaList, Paradigm, PersonaLibrary } from './personaTypes';
 import type { PersonasForAI, ParadigmForAI } from '../../ai/slideSpecPrompt';
 
 /** The personas a deck can use: its folders' (`dirs`, the `.mdp` chain) and, with `deck`, the
  *  persona files its @personas names (`text` = the editor's text; else its file is read). */
 export const listPersonas = (dirs: string[], deck?: { path: string; text?: string } | null) =>
   apiClient.aiCompute<PersonaList>({ area: 'personas', op: 'list', dirs, ...(deck && deck.path ? { deck: deck.path, text: deck.text } : {}) });
+/** The persona libraries inside the git links the chain's folders can see (the workspace root,
+ *  each `.mdp`, each `.mdp`'s folder) — for the picker of a deck's @personas. */
+export const listPersonaLibraries = (dirs: string[]) =>
+  apiClient.aiCompute<{ libraries: PersonaLibrary[] }>({ area: 'personas', op: 'offer', dirs }).then((r) => r.libraries);
 /** `moved`: also say which old skill copies changed after they became these paradigms (a listing of each). */
 export const listParadigms = (dirs: string[], withBody?: boolean | 'all', moved?: boolean) =>
   apiClient.aiCompute<{ paradigms: Paradigm[] }>({ area: 'paradigms', op: 'list', dirs, withBody, ...(moved ? { moved: true } : {}) }).then((r) => r.paradigms);

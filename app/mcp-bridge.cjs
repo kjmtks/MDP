@@ -1105,8 +1105,8 @@ async function slideStepsOf(baseDir, text) {
 const BOM = '\uFEFF';
 
 // Current text of a deck (BOM-stripped) + its encoding profile: the live editor
-// content when open, else the file. `nonUtf8` flags a file that decoded with
-// U+FFFD replacement chars — i.e. it is NOT valid UTF-8 (e.g. Shift_JIS/CP932).
+// content when open, else the file. `nonUtf8` flags a file that is NOT valid UTF-8
+// (e.g. Shift_JIS/CP932) — judged by a strict decoding, never by a U+FFFD in the text.
 async function currentDeckText(baseDir, deckPath) {
   try {
     // The editor first compares an open tab with the file on disk: a tab without
@@ -1130,7 +1130,10 @@ async function currentDeckText(baseDir, deckPath) {
   let text = buf.toString('utf-8');
   const bom = text.charCodeAt(0) === 0xFEFF;
   if (bom) text = text.slice(1);
-  return { text, open: false, bom, crlf: /\r\n/.test(text), nonUtf8: text.includes('�') };
+  // strictly: a U+FFFD written in a valid UTF-8 deck (a lecture on mojibake) is text (fileTools' isUtf8)
+  let nonUtf8 = false;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { nonUtf8 = true; }
+  return { text, open: false, bom, crlf: /\r\n/.test(text), nonUtf8 };
 }
 
 // What a tool reading or writing an OPEN deck reports about the editor: the file
@@ -2047,7 +2050,7 @@ async function callToolInner(method, p, baseDir) {
             name: par.name, paradigm: true, description: par.description, ...(par.always ? { always: true } : {}),
             path: par.path, from: par.configDir, content: par.body, ...(moved ? { warning: skillsLib.movedSkillNote(moved) } : {}),
             ...(par.checklist.length ? { checklist: par.checklist } : {}), ...(files.length ? { files } : {}),
-            note: `"${par.name}" is now a SLIDE PARADIGM (.mdp/paradigm/${par.name}/PARADIGM.md) — get_paradigm reads it too. Follow it where it applies (always: every slide; else the slides whose @paradigm names it).${files.length ? ' Reference files: get_paradigm(name, file) or get_skill(name, file).' : ''}`,
+            note: `"${par.name}" is a SLIDE PARADIGM (${par.path}) — get_paradigm reads it too. Follow it where it applies (always: every slide; else the slides whose @paradigm names it).${files.length ? ' Reference files: get_paradigm(name, file) or get_skill(name, file).' : ''}`,
           };
         }
         const parNames = (await paradigmsForChain(baseDir, chain)).map((k) => k.name);

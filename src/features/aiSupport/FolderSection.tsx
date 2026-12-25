@@ -10,6 +10,7 @@ import { resolveMdpConfigDirs } from '../workspace/mdpScope';
 import { buildScopedPrompt } from '../ai/scopedPrompt';
 import { SkillsSection } from '../skills/SkillsSection';
 import { ParadigmsSection } from './paradigms/ParadigmsSection';
+import { DeckGuidesBox } from './paradigms/DeckGuidesBox';
 import { OPEN_CONFIGURE_MDP_EVENT, showAiPanel } from '../../pages/EditorPage/dock/dockShared';
 import { t, tRich, useLang } from '../../i18n';
 
@@ -108,6 +109,7 @@ export const FolderSection: React.FC<{ requestedDir: string | null }> = ({ reque
   }
   return (
     <div className="mdp-ai-pad">
+      {ai?.deckPath && <DeckGuidesBox />}
       <div className="mdp-ai-row" style={{ marginBottom: 6 }}>
         {choices.length > 1 ? (
           <TextField select size="small" fullWidth label={t('Folder')} value={configDir} onChange={(e) => setPicked(e.target.value)}

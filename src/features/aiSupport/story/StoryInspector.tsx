@@ -970,7 +970,11 @@ const Graphs: React.FC<StoryInspectorProps> = (p) => {
       {adding === 'attach' && candidates.length > 0 && (
         <div className="mdp-story-form">
           <Select size="small" fullWidth value={pick} onChange={(e) => setPick(String(e.target.value))} sx={selectSx} MenuProps={menuProps} inputProps={{ 'aria-label': t('Knowledge graph') }}>
-            {candidates.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 12.5 }}>{c}</MenuItem>)}
+            {candidates.map((c) => (
+              <MenuItem key={c} value={c} sx={{ fontSize: 12.5 }} data-kg-candidate={c}>
+                {c}{/\.mdpgitrepos(\/|$)/i.test(c) ? <span className="mdp-ai-muted" style={{ marginLeft: 6 }}>{t('read only (a git link)')}</span> : null}
+              </MenuItem>
+            ))}
           </Select>
           <Button size="small" variant="contained" disableElevation disabled={busy || !pick} sx={{ textTransform: 'none', mt: 0.5 }} onClick={() => void attach(pick)}>{t('Attach')}</Button>
         </div>

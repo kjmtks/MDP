@@ -41,6 +41,7 @@ const knowledge = require('./knowledge.cjs');
 const review = require('./review.cjs');
 const { splitBlocks } = require('./deckBlocks.cjs');
 const { withLock, targetKey, aiPathFor } = require('./storyService.cjs');
+const linkOffer = require('./linkOffer.cjs');
 
 const { PARADIGM_DIR, PARADIGM_FILE } = skills;
 // the checks kept in the deck's records that a strategy's check step needs (`TYPES[type].check`)
@@ -176,6 +177,46 @@ function createAiService(io) {
 
   const personaOps = {
     async list(req) { return listAll(req.dirs, req.deck ? { path: req.deck, text: req.text } : null); },
+    // The persona libraries a deck may name with @personas that its folders do not bring
+    // (2026-12-25): the persona files inside the git links at the workspace root, directly in
+    // each `.mdp` of the chain and in each such `.mdp`'s folder (app/linkOffer.cjs) — a link in
+    // a `.mdp`'s personas/ is the folder's own already. Per link its folders (`rel` = inside the
+    // link, '' = its root), each with its personas — what a folder entry brings, read as the
+    // deck would read them (app/personas.cjs personaFilesIn). The file tree lists a link's
+    // contents only once it is opened, so the Personas panel's picker asks here.
+    async offer(req) {
+      const chain = Array.isArray(req.dirs) && req.dirs.length ? req.dirs : ['.mdp'];
+      const list = (rel) => vfs.vfsList(R(rel));
+      const links = await linkOffer.gitLinksIn(linkOffer.linkPlaces(chain), list);
+      const libraries = [];
+      for (const l of links) {
+        let found;
+        try { found = await personas.personaFilesIn(l.path, R, vfs); }
+        catch (e) { libraries.push({ link: l.path, name: l.name, place: l.place, error: String((e && e.message) || e).slice(0, 300) }); continue; }
+        if (!found.files.length) continue;     // a repository without persona files (a knowledge graph's)
+        const read = await Promise.all(found.files.map((f) => personas.readPersonaFile(f, R, vfs, null, {}).catch(() => null)));
+        const folders = new Map();
+        for (const x of read) {
+          if (!x || x.skip) continue;
+          const dir = linkOffer.dirOf(x.path);
+          const rel = linkOffer.relIn(l.path, dir);
+          if (!folders.has(rel)) folders.set(rel, { path: dir, rel, personas: [] });
+          folders.get(rel).personas.push({
+            name: x.name, kind: x.kind, title: x.title, summary: x.summary, color: x.color, primary: !!x.primary, path: x.path,
+            ...(x.iconPath ? { iconPath: x.iconPath } : {}), ...(x.target != null ? { target: x.target } : {}), ...(x.problem ? { problem: x.problem } : {}),
+          });
+        }
+        const t = R(l.path);
+        const web = typeof vfs.webUrlOf === 'function' ? await Promise.resolve(vfs.webUrlOf(t)).catch(() => null) : null;
+        const why = typeof vfs.readOnlyReasonOf === 'function' ? await Promise.resolve(vfs.readOnlyReasonOf(t)).catch(() => null) : null;
+        libraries.push({
+          link: l.path, name: l.name, place: l.place, ...(web ? { web } : {}), readOnly: why || 'read through a git link',
+          folders: [...folders.values()].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0)),
+          ...(found.truncated ? { truncated: true } : {}),
+        });
+      }
+      return { libraries };
+    },
     // The audience in effect for a deck (app/audience.cjs: its @personas' audience, else the
     // nearest .mdp's) — what the slide spec and a reviewer read.
     async audience(req) {
@@ -397,11 +438,26 @@ function createAiService(io) {
 
   // ---- slide paradigms ------------------------------------------------------------
   const listParadigms = (dirs, withFiles) => skills.listGuides(Array.isArray(dirs) && dirs.length ? dirs : ['.mdp'], R, vfs, { withFiles: !!withFiles, sub: PARADIGM_DIR, file: PARADIGM_FILE });
+  // The guides a deck may name in @paradigm (2026-12-25, the author: どのスキルを使うかを UI で
+  // 選んでデッキに書き込む): its folders' slide paradigms (`kind: 'paradigm'`) and their slide
+  // skills that are not `always` (`kind: 'skill'` — an always one applies anyway; one hidden by
+  // a paradigm of the same name is left out, skills.cjs listSkills). A deck that names a skill
+  // follows it as it follows a paradigm.
+  async function listNamable(dirs) {
+    const chain = Array.isArray(dirs) && dirs.length ? dirs : ['.mdp'];
+    const [pars, sks] = await Promise.all([listParadigms(chain), skills.listSkills(chain, R, vfs).catch(() => [])]);
+    const have = new Set(pars.map((p) => p.name.toLowerCase()));
+    return [
+      ...pars.map((p) => ({ ...p, kind: 'paradigm' })),
+      ...sks.filter((x) => !x.always && !have.has(x.name.toLowerCase())).map((x) => ({ ...x, kind: 'skill' })),
+    ];
+  }
   function paradigmDirOf(path) {
     const m = /^(.*?\.mdp)\/paradigm\/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?:\/PARADIGM\.md)?$/.exec(String(path || ''));
     if (m) return { cdir: m[1], name: m[2], dir: `${m[1]}/paradigm/${m[2]}` };
-    // one read through a git link in the paradigm folder (skills.cjs listGuides): read only
-    const g = /^(.*?\.mdp)\/paradigm\/([^/]+\.mdpgitrepos)\/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?:\/PARADIGM\.md)?$/i.exec(String(path || ''));
+    // one read through a git link in the paradigm folder (skills.cjs listGuides): read only;
+    // a repository of skills linked there has SKILL.md as its folders' main file
+    const g = /^(.*?\.mdp)\/paradigm\/([^/]+\.mdpgitrepos)\/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?:\/(?:PARADIGM|SKILL)\.md)?$/i.exec(String(path || ''));
     if (g) return { cdir: g[1], name: g[3], dir: `${g[1]}/paradigm/${g[2]}/${g[3]}`, link: `${g[1]}/paradigm/${g[2]}` };
     throw new Error('Not a paradigm: <folder>/.mdp/paradigm/<name>[/PARADIGM.md].');
   }
@@ -421,8 +477,15 @@ function createAiService(io) {
       let p;
       if (req.path) {
         const d = paradigmDirOf(req.path);
-        const text = await readText(`${d.dir}/${PARADIGM_FILE}`);
-        p = { ...skills.parseSkill(text, d.name), path: `${d.dir}/${PARADIGM_FILE}`, dir: d.dir, configDir: d.cdir };
+        let main = PARADIGM_FILE;
+        let text;
+        try { text = await readText(`${d.dir}/${PARADIGM_FILE}`); }
+        catch (e) {
+          if (!d.link) throw e;
+          main = skills.SKILL_FILE;            // a repository of skills linked into paradigm/
+          text = await readText(`${d.dir}/${main}`);
+        }
+        p = { ...skills.parseSkill(text, d.name), path: `${d.dir}/${main}`, dir: d.dir, configDir: d.cdir };
         if (d.link) {
           const t = R(d.dir);
           const why = typeof vfs.readOnlyReasonOf === 'function' ? await Promise.resolve(vfs.readOnlyReasonOf(t)).catch(() => null) : null;
@@ -482,8 +545,8 @@ function createAiService(io) {
   // ---- the deck's plan ------------------------------------------------------------
   // `deck` = {path, text}: its @personas count (app/personas.cjs listPool)
   async function planContext(dirs, deck) {
-    const [all, pars] = await Promise.all([listAll(dirs, deck), listParadigms(dirs)]);
-    return { all, ctx: { audience: all.audience, presenter: all.presenter, defaults: all.defaults, paradigms: pars.map((p) => ({ name: p.name, always: p.always })) }, paradigms: pars };
+    const [all, pars] = await Promise.all([listAll(dirs, deck), listNamable(dirs)]);
+    return { all, ctx: { audience: all.audience, presenter: all.presenter, defaults: all.defaults, paradigms: pars.map((p) => ({ name: p.name, always: p.always, kind: p.kind })) }, paradigms: pars };
   }
   const planOps = {
     // The plan of a deck: its text (the editor's when given), with the personas it can use
@@ -504,7 +567,7 @@ function createAiService(io) {
           sources: all.sources || [], sourcesWritten: !!all.sourcesWritten,
           ...(all.problems ? { problems: all.problems } : {}),
         },
-        paradigms: paradigms.map((p) => ({ name: p.name, description: p.description, always: p.always, configDir: p.configDir, path: p.path })),
+        paradigms: paradigms.map((p) => ({ name: p.name, description: p.description, always: p.always, configDir: p.configDir, path: p.path, kind: p.kind, ...(p.link ? { link: p.link } : {}) })),
       };
     },
     // Pure: the deck's text with one page's plan changed → {text, changed, edit}.
@@ -1226,7 +1289,7 @@ function createAiService(io) {
     return op(r);
   }
 
-  return { compute, listAll, listParadigms, listStrategies, personaOps, paradigmOps, planOps, checkOps, storyCheckOps, slideCheckOps, strategyOps, personaPathParts, strategyPathParts };
+  return { compute, listAll, listParadigms, listNamable, listStrategies, personaOps, paradigmOps, planOps, checkOps, storyCheckOps, slideCheckOps, strategyOps, personaPathParts, strategyPathParts };
 }
 
 module.exports = { createAiService, paradigmTemplate };

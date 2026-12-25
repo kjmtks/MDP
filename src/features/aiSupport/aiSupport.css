@@ -38,3 +38,11 @@
 .mdp-ai-state { font-size: 11px; padding: 0 6px; border-radius: 8px; color: #fff; white-space: nowrap; }
 .mdp-ai-section-title { font-size: 12px; font-weight: 700; color: var(--app-text-secondary); margin: 12px 0 4px; }
 .mdp-ai-section-title:first-child { margin-top: 2px; }
+/* AI Folder: what the previewed deck follows (@paradigm) — a tick per paradigm and skill */
+.mdp-deck-guides { font-size: 12.5px; }
+.mdp-deck-guides-group { font-size: 11px; font-weight: 700; color: var(--app-text-muted); margin: 6px 0 1px; }
+.mdp-deck-guide { display: flex; align-items: flex-start; gap: 4px; padding: 1px 0; }
+.mdp-deck-guide-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.mdp-deck-guide-name { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; margin-top: 3px; }
+.mdp-deck-guide-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdp-deck-guide.bad .mdp-ai-hint { color: var(--app-warning, #b26a00); }

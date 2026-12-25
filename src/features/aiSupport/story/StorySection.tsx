@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Divider, IconButton, ListSubheader, Menu, MenuItem, TextField, Tooltip } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import UndoIcon from '@mui/icons-material/Undo';
@@ -12,6 +12,8 @@ import RouteIcon from '@mui/icons-material/Route';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import { usePreview } from '../../../pages/EditorPage/dock/DockContext';
 import type { FileNode } from '../../../types';
+import { apiClient } from '../../../api/apiClient';
+import { GIT_LINK_CHANGED_EVENT } from '../../fileTree/gitLinkPaths';
 import { notify, reportError } from '../../../components/error/errorReporter';
 import { useStory } from './useStory';
 import { StoryInspector } from './StoryInspector';
@@ -53,6 +55,30 @@ const kgFilesOf = (tree: FileNode[] | undefined): string[] => {
   walk(tree);
   return out.sort();
 };
+const NO_FILES: string[] = [];
+
+/** The knowledge graphs inside the git links the deck's folders can see — at the workspace
+ *  root, in each `.mdp` of `dirs` and beside it (app/storyService.cjs kgOffer, 2026-12-25): the
+ *  file tree lists a link's contents only once it is opened, so Attach would not offer them.
+ *  Read again when a link shows a new commit. */
+function useLinkedGraphs(dirs: string[]): string[] {
+  const key = dirs.join('\n');
+  const [v, setV] = useState(0);
+  useEffect(() => {
+    const bump = () => setV((n) => n + 1);
+    window.addEventListener(GIT_LINK_CHANGED_EVENT, bump);
+    return () => window.removeEventListener(GIT_LINK_CHANGED_EVENT, bump);
+  }, []);
+  const [state, setState] = useState<{ key: string; files: string[] }>({ key: '\u0000', files: NO_FILES });
+  useEffect(() => {
+    let live = true;
+    apiClient.storyCompute<{ libraries: { files?: string[] }[] }>({ fn: 'kgOffer', dirs: key ? key.split('\n') : [] })
+      .then((r) => { if (live) setState({ key, files: (r.libraries || []).flatMap((l) => l.files || []) }); })
+      .catch(() => { if (live) setState({ key, files: NO_FILES }); });
+    return () => { live = false; };
+  }, [key, v]);
+  return state.key === key ? state.files : NO_FILES;
+}
 
 /** The Story panel: the deck's story as a route through its knowledge graphs. The map
  *  shows the graphs' nodes and links with the route drawn over them — numbered steps, one
@@ -150,7 +176,8 @@ export const StorySection: React.FC<{ max?: { on: boolean; toggle: () => void } 
   const [selDeck, setSelDeck] = useState(deckPath);
   if (selDeck !== deckPath) { setSelDeck(deckPath); setSelState(null); setFocus(null); setRouteModeState(false); setTagToolState(null); setNodeMenu(null); setNewKind(null); }
 
-  const kgFiles = useMemo(() => kgFilesOf(ai?.fileTree), [ai?.fileTree]);
+  const linkedGraphs = useLinkedGraphs(ai?.scopeDirs || NO_FILES);
+  const kgFiles = useMemo(() => [...new Set([...kgFilesOf(ai?.fileTree), ...linkedGraphs])].sort(), [ai?.fileTree, linkedGraphs]);
   const currentSlide = view && p.currentSlideIndex >= 0 && p.currentSlideIndex < view.slides.length ? p.currentSlideIndex + 1 : null;
   const currentStep = currentSlide && view ? view.slides[currentSlide - 1]?.step || null : null;
   const goto = useCallback((slide: number) => { p.gotoSlide?.(slide - 1); }, [p]);

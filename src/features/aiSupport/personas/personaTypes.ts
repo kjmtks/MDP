@@ -52,6 +52,8 @@ export interface PersonaSource {
   path?: string;           // workspace path ('' = the root)
   type?: 'file' | 'folder';
   personas?: { name: string; kind: PersonaKind }[];
+  /** personas of a name an earlier entry brought already: not used (the first counts) */
+  shadowed?: { name: string; kind: PersonaKind; path: string; first: string }[];
   readOnly?: string;
   truncated?: boolean;
   problem?: string;
@@ -69,6 +71,32 @@ export interface PersonaList {
   sources?: PersonaSource[];
   sourcesWritten?: boolean;
   problems?: { slide?: number; message: string }[];
+}
+
+/** A persona library read through a git link that the deck's folders can see (app/aiService.cjs
+ *  personas offer): its folders and the personas in each — what a deck's @personas may name. */
+export interface LibraryPersona {
+  name: string;
+  kind: PersonaKind;
+  title: string;
+  summary: string;
+  color: string;
+  primary: boolean;
+  path: string;
+  iconPath?: string;
+  target?: number;
+  problem?: string;
+}
+export interface LibraryFolder { path: string; rel: string; personas: LibraryPersona[] }
+export interface PersonaLibrary {
+  link: string;            // the link file's workspace path (…/<name>.mdpgitrepos)
+  name: string;
+  place: string;           // the folder it is in ('' = the workspace root)
+  web?: string;
+  readOnly?: string;
+  folders?: LibraryFolder[];
+  truncated?: boolean;
+  error?: string;
 }
 
 export interface Paradigm {
@@ -119,7 +147,9 @@ export interface PlanView {
   slides: PlanSlide[];
   problems: { slide: number; message: string }[];
   personas: { audience: Persona[]; presenter: Persona[]; defaults: { audience: string[]; presenter: string[] }; sources: PersonaSource[]; sourcesWritten: boolean; problems?: { slide?: number; message: string }[] };
-  paradigms: { name: string; description: string; always: boolean; configDir: string; path: string }[];
+  /** what a deck may name in @paradigm: the folders' slide paradigms, and their slide skills
+   *  that are not `always` (`kind: 'skill'`) */
+  paradigms: { name: string; description: string; always: boolean; configDir: string; path: string; kind?: 'paradigm' | 'skill'; link?: string }[];
 }
 
 /** A change of one page's plan: undefined = leave, null = inherit, 'none', or the value. */

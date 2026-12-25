@@ -252,6 +252,9 @@ async function listFilesUnder(vfs, resolveTarget, dir, prefix = '', depth = 0, o
 // link earlier in name order over a later one); a nearer `.mdp` wins over a parent as before.
 // A link inside a git link is not followed. `links` (an array) gets one entry per link read:
 // {link, configDir, guides} or {link, configDir, error}.
+// A repository of SKILLS may be linked into `paradigm/` too (2026-12-25, the author's own
+// guides moved into a KJPortal project's skill library, which holds `<name>/SKILL.md`): a
+// linked folder without PARADIGM.md is read from its SKILL.md — the same format.
 const GITLINK_RE = /\.mdpgitrepos$/i;
 const byEntryName = (a, b) => a.name.localeCompare(b.name);
 
@@ -298,7 +301,15 @@ async function listGuides(chain, resolveTarget, vfs, { withFiles = false, sub = 
         if (links) links.push({ link: linkPath, configDir: cdir, error: String((err && err.message) || err).slice(0, 300) });
         continue;
       }
-      const got = await Promise.all(inside.map((d) => readGuide(vfs, resolveTarget, { cdir, dir: `${linkPath}/${d.name}`, name: d.name, file, withFiles, link: linkPath })));
+      const mains = file === PARADIGM_FILE ? [PARADIGM_FILE, SKILL_FILE] : [file];
+      const readLinked = async (d) => {
+        for (const main of mains) {
+          const g = await readGuide(vfs, resolveTarget, { cdir, dir: `${linkPath}/${d.name}`, name: d.name, file: main, withFiles, link: linkPath });
+          if (g) return g;
+        }
+        return null;
+      };
+      const got = await Promise.all(inside.map(readLinked));
       let n = 0;
       for (const g of got) {
         if (!g || here.has(g.name.toLowerCase())) continue;

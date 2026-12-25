@@ -143,12 +143,19 @@ function refuse(rel, action, where = '') {
   if (why) throw new Error(`${where}"${rel}" is ${why}. Nothing was ${action === 'delete' ? 'deleted' : 'written'}.`);
 }
 
+// Whether the bytes are valid UTF-8 — decoded strictly: a U+FFFD WRITTEN in a valid file (a
+// lecture on mojibake shows one) is text, not a sign of Shift_JIS (2026-12-25: such a deck was
+// refused as "not UTF-8" because the check looked for U+FFFD in a lenient decoding).
+function isUtf8(buf) {
+  try { new TextDecoder('utf-8', { fatal: true }).decode(buf); return true; } catch { return false; }
+}
+
 // Text in, text out: LF inside, the file's own BOM and line endings on disk.
 function decodeText(buf, BOM) {
   const raw = buf.toString('utf-8');
   const bom = raw.startsWith(BOM);
   const body = bom ? raw.slice(1) : raw;
-  return { text: body.replace(/\r\n?/g, '\n'), bom, crlf: /\r\n/.test(body), nonUtf8: body.includes('\uFFFD') };
+  return { text: body.replace(/\r\n?/g, '\n'), bom, crlf: /\r\n/.test(body), nonUtf8: !isUtf8(buf) };
 }
 const encodeText = (text, fmt, BOM) => Buffer.from((fmt.bom ? BOM : '') + (fmt.crlf ? text.replace(/\n/g, '\r\n') : text), 'utf-8');
 const normalizeIn = (s, BOM) => { const t = String(s ?? '').replace(/\r\n?/g, '\n'); return t.startsWith(BOM) ? t.slice(1) : t; };

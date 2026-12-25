@@ -443,13 +443,16 @@ const CellEditor: React.FC<{ view: PlanView; row: Row; col: Col; editable: boole
   }
   return (
     <div data-editor="paradigms">
-      {head(t('Slide paradigms'), t('The ways of making slides that apply to this page (several allowed). "always" ones apply everywhere.'))}
+      {head(t('Slide paradigms'), t('The ways of making slides that apply to this page (several allowed). "always" ones apply everywhere. A slide skill may be named too: the page then follows it.'))}
       {!view.paradigms.length && <div className="mdp-ai-hint">{t('No slide paradigms in this folder (AI Folder → Slide paradigms).')}</div>}
-      {view.paradigms.map((x) => (
-        <FormControlLabel key={x.name} sx={{ display: 'flex', m: 0, '& .MuiFormControlLabel-label': { fontSize: 12.5, minWidth: 0 } }}
-          control={<Checkbox size="small" sx={{ p: 0.25, mr: 0.5 }} disabled={disabled || x.always} checked={x.always || pars.has(x.name.toLowerCase())}
-            onChange={(e) => setPars((s) => { const n = new Set(s); if (e.target.checked) n.add(x.name.toLowerCase()); else n.delete(x.name.toLowerCase()); return n; })} />}
-          label={<span title={x.description}>{x.name}{x.always ? <span className="mdp-ai-hint"> · {t('always')}</span> : null}</span>} />
+      {view.paradigms.map((x, i) => (
+        <React.Fragment key={`${x.kind || 'paradigm'}:${x.name}`}>
+          {x.kind === 'skill' && (i === 0 || view.paradigms[i - 1].kind !== 'skill') && <div className="mdp-ai-hint" style={{ fontWeight: 700, marginTop: 4 }}>{t('Slide skills')}</div>}
+          <FormControlLabel sx={{ display: 'flex', m: 0, '& .MuiFormControlLabel-label': { fontSize: 12.5, minWidth: 0 } }}
+            control={<Checkbox size="small" sx={{ p: 0.25, mr: 0.5 }} disabled={disabled || x.always} checked={x.always || pars.has(x.name.toLowerCase())}
+              onChange={(e) => setPars((s) => { const n = new Set(s); if (e.target.checked) n.add(x.name.toLowerCase()); else n.delete(x.name.toLowerCase()); return n; })} />}
+            label={<span title={x.description}>{x.name}{x.always ? <span className="mdp-ai-hint"> · {t('always')}</span> : null}</span>} />
+        </React.Fragment>
       ))}
       {foot(() => {
         const names = view.paradigms.filter((x) => !x.always && pars.has(x.name.toLowerCase())).map((x) => x.name);

@@ -261,8 +261,9 @@ block on a single slide OVERRIDES the global one for that slide; an EMPTY block
   persona's own target, else 80; \`none\` = no audience check here);
   \`<!-- @presenter-persona 兒島: 80 -->\` — who presents it and the comfort to exceed
   (one name); \`<!-- @paradigm craft-math, activity -->\` — the slide paradigms it
-  follows (several; \`none\` = none here). Names are the deck's personas / the folder's
-  paradigms (see their sections below); set_slide_plan writes these for you.
+  follows (several; \`none\` = none here; a slide SKILL of the folder may be named too —
+  it is then followed like a paradigm). Names are the deck's personas / the folder's
+  paradigms and skills (see their sections below); set_slide_plan writes these for you.
   WHICH personas a deck can name: the persona FILES its meta page lists with
   \`<!-- @personas ../聴衆/, /共有/兒島.persona.md -->\` (from the deck's folder, \`/x\` =
   from the workspace root; a folder = every \`*.persona.md\` in it, a git link's too —
@@ -1146,7 +1147,8 @@ function describeParadigmsForAI(paradigms: ParadigmForAI[], inlineAll = false): 
     'The author keeps PARADIGMS — ways of making a kind of slide or deck (a derivation, an exercise, a case, a lecture, a ' +
     'conference talk, the house style …) — in `.mdp/paradigm/<name>/PARADIGM.md`. `always` ones apply to every slide; the ' +
     'others apply where the deck names them: `<!-- @paradigm a, b -->` on the meta page (the whole deck) or on a slide ' +
-    '(that slide; it replaces the deck\'s list there). Where a paradigm and the generic rules above disagree, FOLLOW THE PARADIGM.',
+    '(that slide; it replaces the deck\'s list there; a slide skill named there is followed like a paradigm). Where a paradigm ' +
+    'and the generic rules above disagree, FOLLOW THE PARADIGM.',
     index,
     inlineAll
       ? 'Follow the paradigms the deck and each slide name, and review the result against each one\'s **Checklist**.'

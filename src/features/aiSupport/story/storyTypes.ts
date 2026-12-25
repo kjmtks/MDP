@@ -576,6 +576,8 @@ export type StoryRequest =
   | { fn: 'kgApply'; path: string; ops: KgOp[]; expect?: string; create?: boolean; label?: string; lang?: string }
   | { fn: 'kgWrite'; path: string; text: string; expect: string }
   | { fn: 'kgRelative'; deckPath: string; path: string }
+  // the knowledge graphs inside the git links a deck's folders can see (the .mdp chain)
+  | { fn: 'kgOffer'; dirs: string[] }
   | { fn: 'kgChecks'; path: string; run?: string }
   | { fn: 'kgCheckDecide'; path: string; run: string; finding: number; status: KgFinding['status']; note?: string }
   | { fn: 'kgCheckApply'; path: string; run: string; finding: number }
